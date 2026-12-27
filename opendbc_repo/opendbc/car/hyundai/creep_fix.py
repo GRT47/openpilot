@@ -134,7 +134,6 @@ _ALIASES = {"v12": "v12a"}
 _runtime_cache = {
   "last_check_frame": -RELOAD_INTERVAL_FRAMES,
   "last_mtime_ns": None,
-  "pending_params": None,
   "active_params": None,
   "active_cfg": None,
 }
@@ -249,7 +248,6 @@ def _get_runtime_cfg(cc, actuators, version=None):
     return _cfg(version)
 
   frame = int(getattr(cc, "frame", 0))
-  is_off = actuators.longControlState == LongCtrlState.off
   if (
     _runtime_cache["active_cfg"] is None
     or frame < _runtime_cache["last_check_frame"]
@@ -261,22 +259,12 @@ def _get_runtime_cfg(cc, actuators, version=None):
     except OSError:
       mtime_ns = -1
 
-    if mtime_ns != _runtime_cache["last_mtime_ns"]:
+    if _runtime_cache["active_cfg"] is None or mtime_ns != _runtime_cache["last_mtime_ns"]:
       _runtime_cache["last_mtime_ns"] = mtime_ns
       new_params = _read_params_file() if mtime_ns > 0 else normalize_params({"mode": ACTIVE_VERSION})
-      _runtime_cache["pending_params"] = new_params
+      _runtime_cache["active_params"] = new_params
+      _runtime_cache["active_cfg"] = _build_cfg(new_params)
 
-  # Swap parameters only when longitudinal control is off (or on initial load)
-  if _runtime_cache["pending_params"] is not None and (_runtime_cache["active_cfg"] is None or is_off):
-    p = _runtime_cache["pending_params"]
-    _runtime_cache["pending_params"] = None
-    _runtime_cache["active_params"] = p
-    _runtime_cache["active_cfg"] = _build_cfg(p)
-
-  if _runtime_cache["active_cfg"] is None:
-    p = normalize_params({"mode": ACTIVE_VERSION})
-    _runtime_cache["active_params"] = p
-    _runtime_cache["active_cfg"] = _build_cfg(p)
   return _runtime_cache["active_cfg"]
 
 

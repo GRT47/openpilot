@@ -833,7 +833,7 @@
         </div>
       </div>
       <div class="banner">
-        <strong>크루즈를 끈 상태(정차·대기 중)</strong>라면 재부팅 없이 <strong>1초 안에</strong> 바로 적용됩니다.
+        <strong>크루즈 상태와 무관하게</strong> 저장하면 재부팅 없이 <strong>1초 안에</strong> 바로 적용됩니다.
         급하게 멈춰야 할 때는 이 설정과 상관없이 항상 즉시 최대 힘으로 브레이크를 잡습니다.
       </div>
     </section>
@@ -1399,7 +1399,7 @@
         document.getElementById("meta-mode").textContent = state.params.mode;
         document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
         renderAll();
-        showToast("기기에 저장됨 (크루즈를 끈 상태에서 1초 내 반영)");
+        showToast("기기에 저장됨 (크루즈 상태와 무관하게 1초 내 반영)");
       } catch (err) {
         showToast(`저장 실패: ${err.message}`, true);
       }
