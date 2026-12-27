@@ -15,13 +15,45 @@ import urllib.parse
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_THIS_DIR)
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
-_WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "creep_fix.html")
+_WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
 _PARAMS_PATH = os.path.join(
   os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
   "state",
   "creep_fix_params.json",
 )
+_LANE_BIAS_CONFIG_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "lane_bias_config.json",
+)
+_LANE_BIAS_STATE_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "lane_bias_state.json",
+)
+_MODELS_DIR = os.environ.get(
+  "CARROT_BIG_MODEL_DIR",
+  "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
+)
 _PARAMS_DIR = os.environ.get("PARAMS_ROOT", "/data/params/d")
+
+DEFAULT_LANE_BIAS_CONFIG = {
+  "enabled": False,
+  "max_bias_cm": 20,
+  "tau_sec": 45,
+  "min_speed_kph": 35,
+  "min_lane_prob": 70,
+  "lookahead_sec": 8,
+  "model_overrides": {},
+}
+
+LANE_BIAS_SPECS = (
+  ("max_bias_cm", 5, 30, 1, "cm", 1.0, "최대 보정 범위"),
+  ("tau_sec", 15, 120, 5, "초", 1.0, "보정 학습 속도"),
+  ("min_speed_kph", 20, 70, 5, "km/h", 1.0, "보정 시작 최소 속도"),
+  ("min_lane_prob", 50, 90, 5, "%", 1.0, "차선 인식 신뢰도 기준"),
+  ("lookahead_sec", 5, 15, 1, "초", 0.1, "미리 보는 앞 시간"),
+)
 
 if _REPO_ROOT not in sys.path:
   sys.path.insert(0, _REPO_ROOT)
@@ -139,15 +171,101 @@ def _read_param_file(key: str) -> str | None:
     return None
 
 
+def normalize_lane_bias_config(raw) -> dict:
+  src = raw if isinstance(raw, dict) else {}
+  out = {
+    "enabled": bool(src.get("enabled", DEFAULT_LANE_BIAS_CONFIG["enabled"])),
+    "max_bias_cm": DEFAULT_LANE_BIAS_CONFIG["max_bias_cm"],
+    "tau_sec": DEFAULT_LANE_BIAS_CONFIG["tau_sec"],
+    "min_speed_kph": DEFAULT_LANE_BIAS_CONFIG["min_speed_kph"],
+    "min_lane_prob": DEFAULT_LANE_BIAS_CONFIG["min_lane_prob"],
+    "lookahead_sec": DEFAULT_LANE_BIAS_CONFIG["lookahead_sec"],
+    "model_overrides": {},
+  }
+  for key, lo, hi, *_ in LANE_BIAS_SPECS:
+    if key in src and not isinstance(src[key], bool):
+      try:
+        out[key] = max(lo, min(hi, int(round(float(src[key])))))
+      except (TypeError, ValueError):
+        pass
+  overrides = src.get("model_overrides")
+  if isinstance(overrides, dict):
+    clean = {}
+    for k, v in overrides.items():
+      if isinstance(k, str) and 1 <= len(k) <= 96 and not isinstance(v, bool):
+        try:
+          clean[k.strip()] = max(-30, min(30, int(round(float(v)))))
+        except (TypeError, ValueError):
+          pass
+    out["model_overrides"] = clean
+  return out
+
+
+def _read_json_file(path: str) -> tuple[dict, float | None]:
+  try:
+    st = os.stat(path)
+    with open(path, "r", encoding="utf-8") as f:
+      data = json.load(f)
+      return (data if isinstance(data, dict) else {}), round(st.st_mtime, 3)
+  except Exception:
+    return {}, None
+
+
+def _write_json_atomic(path: str, data: dict) -> float:
+  parent = os.path.dirname(path)
+  os.makedirs(parent, exist_ok=True)
+  payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+  fd, tmp_path = tempfile.mkstemp(prefix=".grt_cfg_", suffix=".tmp", dir=parent)
+  try:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+      f.write(payload)
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(tmp_path, path)
+  finally:
+    if os.path.exists(tmp_path):
+      try:
+        os.unlink(tmp_path)
+      except OSError:
+        pass
+  return round(os.stat(path).st_mtime, 3)
+
+
+def _detect_active_model() -> dict:
+  usbgpu_raw = _read_param_file("UsbGpuActive")
+  usbgpu_active = usbgpu_raw in ("1", "true", "True")
+  boot_sel, _ = _read_json_file(os.path.join(_MODELS_DIR, "boot-selection.json"))
+  sel = boot_sel.get("selected") if isinstance(boot_sel.get("selected"), str) else None
+  internal = boot_sel.get("internal") if isinstance(boot_sel.get("internal"), str) else "cd210"
+  if usbgpu_active and sel:
+    key = f"egpu:{sel}"
+  elif usbgpu_active:
+    st, _ = _read_json_file(os.path.join(_MODELS_DIR, "state.json"))
+    active = st.get("active") if isinstance(st.get("active"), dict) else {}
+    mid = active.get("model_id") if isinstance(active.get("model_id"), str) else "default"
+    key = f"egpu:{mid}"
+  else:
+    key = f"internal:{internal}"
+  return {
+    "key": key,
+    "usbgpu_active": usbgpu_active,
+    "selected": sel,
+    "internal": internal,
+  }
+
+
 def _device_meta() -> dict:
   return {
     "VEgoStopping": _read_param_file("VEgoStopping"),
     "StoppingAccel": _read_param_file("StoppingAccel"),
+    "PathOffset": _read_param_file("PathOffset"),
+    "AdjustLaneOffset": _read_param_file("AdjustLaneOffset"),
+    "UseLaneLineSpeed": _read_param_file("UseLaneLineSpeed"),
     "CarName": "configured" if os.path.exists(os.path.join(_PARAMS_DIR, "CarParamsPersistent")) else None,
   }
 
 
-def _serialize_specs() -> list[dict]:
+def _serialize_specs(specs=PARAM_SPECS) -> list[dict]:
   return [
     {
       "key": key,
@@ -158,7 +276,7 @@ def _serialize_specs() -> list[dict]:
       "scale": scale,
       "label": label,
     }
-    for key, lo, hi, step, unit, scale, label in PARAM_SPECS
+    for key, lo, hi, step, unit, scale, label in specs
   ]
 
 
@@ -177,7 +295,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
 
   def _send_html(self) -> None:
     if not os.path.isfile(_WEB_HTML_PATH):
-      self.send_error(404, "creep_fix.html not found")
+      self.send_error(404, "grt_config.html not found")
       return
     with open(_WEB_HTML_PATH, "rb") as f:
       body = f.read()
@@ -190,7 +308,13 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
 
   def do_GET(self) -> None:
     path = urllib.parse.urlsplit(self.path).path
-    if path in ("/", "/creep_fix", "/creep_fix/"):
+    if path in ("/creep_fix", "/creep_fix/"):
+      self.send_response(302)
+      self.send_header("Location", "/grt_config")
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      return
+    if path in ("/", "/grt_config", "/grt_config/"):
       self._send_html()
       return
     if path == "/api/creep_fix":
@@ -201,14 +325,56 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "defaults": DEFAULT_PARAMS,
         "presets": PRESETS,
         "labels": VERSION_LABELS,
-        "specs": _serialize_specs(),
+        "specs": _serialize_specs(PARAM_SPECS),
         "path": _PARAMS_PATH,
         "updated_at": mtime,
         "device": _device_meta(),
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/lane_bias":
+      raw_cfg, mtime = _read_json_file(_LANE_BIAS_CONFIG_PATH)
+      cfg = normalize_lane_bias_config(raw_cfg) if mtime is not None else dict(DEFAULT_LANE_BIAS_CONFIG)
+      raw_state, st_mtime = _read_json_file(_LANE_BIAS_STATE_PATH)
+      models = raw_state.get("models") if isinstance(raw_state.get("models"), dict) else {}
+      self._send_json({
+        "ok": True,
+        "config": cfg,
+        "defaults": DEFAULT_LANE_BIAS_CONFIG,
+        "specs": _serialize_specs(LANE_BIAS_SPECS),
+        "config_path": _LANE_BIAS_CONFIG_PATH,
+        "state_path": _LANE_BIAS_STATE_PATH,
+        "updated_at": mtime,
+        "state_updated_at": st_mtime,
+        "active_model": _detect_active_model(),
+        "learned_models": models,
+        "device": _device_meta(),
+        "server_ts": round(time.time(), 3),
+      })
+      return
     self.send_error(404, "Not Found")
+
+  def _read_json_body(self) -> dict | None:
+    try:
+      length = int(self.headers.get("Content-Length", "0"))
+    except ValueError:
+      self._send_json({"ok": False, "error": "invalid content-length"}, status=400)
+      return None
+    if length < 0 or length > 65536:
+      self._send_json({"ok": False, "error": "payload too large"}, status=400)
+      return None
+    if length == 0:
+      return {}
+    try:
+      raw_body = self.rfile.read(length).decode("utf-8")
+      body = json.loads(raw_body)
+    except Exception:
+      self._send_json({"ok": False, "error": "invalid json"}, status=400)
+      return None
+    if not isinstance(body, dict):
+      self._send_json({"ok": False, "error": "json object required"}, status=400)
+      return None
+    return body
 
   def do_POST(self) -> None:
     path = urllib.parse.urlsplit(self.path).path
@@ -223,22 +389,8 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       return
 
     if path == "/api/creep_fix":
-      try:
-        length = int(self.headers.get("Content-Length", "0"))
-      except ValueError:
-        self._send_json({"ok": False, "error": "invalid content-length"}, status=400)
-        return
-      if length < 0 or length > 65536:
-        self._send_json({"ok": False, "error": "payload too large"}, status=400)
-        return
-      try:
-        raw_body = self.rfile.read(length).decode("utf-8")
-        body = json.loads(raw_body)
-      except Exception:
-        self._send_json({"ok": False, "error": "invalid json"}, status=400)
-        return
-      if not isinstance(body, dict):
-        self._send_json({"ok": False, "error": "json object required"}, status=400)
+      body = self._read_json_body()
+      if body is None:
         return
       params = normalize_params(body)
       try:
@@ -247,6 +399,48 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "params": params, "path": _PARAMS_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/lane_bias/reset":
+      cfg = normalize_lane_bias_config(DEFAULT_LANE_BIAS_CONFIG)
+      try:
+        mtime = _write_json_atomic(_LANE_BIAS_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _LANE_BIAS_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/lane_bias/clear":
+      body = self._read_json_body()
+      if body is None:
+        return
+      target_model = body.get("model")
+      raw_state, _ = _read_json_file(_LANE_BIAS_STATE_PATH)
+      models = dict(raw_state.get("models")) if isinstance(raw_state.get("models"), dict) else {}
+      if isinstance(target_model, str) and target_model:
+        models.pop(target_model, None)
+      else:
+        models = {}
+      try:
+        mtime = _write_json_atomic(_LANE_BIAS_STATE_PATH, {"models": models})
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "learned_models": models, "state_updated_at": mtime})
+      return
+
+    if path == "/api/lane_bias":
+      body = self._read_json_body()
+      if body is None:
+        return
+      cfg = normalize_lane_bias_config(body)
+      try:
+        mtime = _write_json_atomic(_LANE_BIAS_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _LANE_BIAS_CONFIG_PATH, "updated_at": mtime})
       return
 
     self.send_error(404, "Not Found")
@@ -259,7 +453,7 @@ def main() -> None:
   args = parser.parse_args()
 
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
-  print(f"[creep_fix_web] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
+  print(f"[grt_config] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
   try:
     server.serve_forever()
   except KeyboardInterrupt:

@@ -14,6 +14,7 @@ from openpilot.common.params import Params
 #from openpilot.selfdrive.controls.lib.lane_planner import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_planner_2 import LanePlanner
 from openpilot.selfdrive.controls.lib.lane_model_speed import LaneModelSpeedGuard
+from openpilot.selfdrive.controls.lib.lane_bias_auto import LaneBiasAuto
 from collections import deque
 
 TRAJECTORY_SIZE = 33
@@ -77,6 +78,8 @@ class LateralPlanner:
     self.curve_speed = 0
     self.lane_model_speed_guard = LaneModelSpeedGuard(recovery_frames=int(1 / DT_MDL))
     self.laneless_only = True
+    self.lane_bias = LaneBiasAuto(self.params)
+    self.lane_bias_offset = 0.0
 
   def reset_mpc(self, x0=None):
     if x0 is None:
@@ -128,6 +131,7 @@ class LateralPlanner:
       self.laneless_only = True
 
     # Parse model predictions
+    raw_model_y = self.path_xyz[:, 1].copy()
     self.LP.parse_model(md)
     #lane_change_prob = self.LP.l_lane_change_prob + self.LP.r_lane_change_prob
     #self.DH.update(sm['carState'], md, sm['carControl'].latActive, lane_change_prob, sm)
@@ -165,7 +169,18 @@ class LateralPlanner:
     self.latDebugText = self.LP.debugText
     #self.lanelines_active = True if self.LP.d_prob > 0.3 and self.LP.lanefull_mode else False
 
-    self.path_xyz[:, 1] += self.pathOffset
+    self.lane_bias_offset = self.lane_bias.update(
+      raw_model_y,
+      self.t_idxs,
+      self.LP,
+      measured_curvature,
+      v_ego_car,
+      self.curve_speed,
+      md.meta.desire,
+      carrot.atc_active,
+      model_valid=model_active,
+    )
+    self.path_xyz[:, 1] += self.pathOffset + (0.0 if self.lanelines_active else self.lane_bias_offset)
 
     self.lat_mpc.set_weights(self.lateralPathCost, self.lateralMotionCost,
                              LATERAL_ACCEL_COST, LATERAL_JERK_COST,
@@ -270,6 +285,7 @@ class LateralPlanner:
       f"{self.LP.lane_width:.1f}m | " +
       f"{self.LP.lane_width_right:.1f}m | " +
       f"{f'offset={self.LP.offset_total * 100.0:.1f}cm turn={np.clip(self.curve_speed, -200, 200):.0f}km/h' if self.lanelines_active else ''}"
+      f"{f' lb={self.lane_bias_offset * 100.0:+.1f}cm' if self.lane_bias_offset != 0.0 else ''}"
     )
 
     # Keep the exit decision in the reduced log even after the full log expires.

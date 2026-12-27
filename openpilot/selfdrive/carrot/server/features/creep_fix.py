@@ -84,7 +84,7 @@ except Exception:
     return out
 
 
-_PAGE_PATH = os.path.join(WEB_DIR, "creep_fix.html")
+_PAGE_PATH = os.path.join(WEB_DIR, "grt_config.html")
 
 
 def _read_saved() -> tuple[dict, float | None]:
@@ -156,7 +156,7 @@ def _serialize_specs() -> list[dict]:
 
 async def handle_page(request: web.Request) -> web.Response:
   if not os.path.isfile(_PAGE_PATH):
-    return web.Response(text="creep_fix.html not found", status=404)
+    return web.Response(text="grt_config.html not found", status=404)
   with open(_PAGE_PATH, "r", encoding="utf-8") as f:
     html = f.read()
   return web.Response(text=html, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
@@ -222,6 +222,7 @@ async def api_reset_creep_fix(request: web.Request) -> web.Response:
 
 
 def register(app: web.Application) -> None:
+  app.router.add_get("/grt_config", handle_page)
   app.router.add_get("/creep_fix", handle_page)
   app.router.add_get("/api/creep_fix", api_get_creep_fix)
   app.router.add_post("/api/creep_fix", api_post_creep_fix)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Creep Fix · Carrot Web</title>
+  <title>GRT Config · Carrot Web</title>
   <style>
     /* Modern Carrot Web design tokens (semantic.dark + primitive) */
     :root {
@@ -672,6 +672,101 @@
     }
     .toast.show { opacity: 1; }
     .toast.err { border-color: var(--cw-danger-border); color: var(--cw-danger-fg); }
+
+    .top-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+      padding: 4px;
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-lg);
+    }
+    .top-tab {
+      height: 40px;
+      border-radius: var(--cw-radius-md);
+      border: 0;
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-sans);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    .top-tab:hover { color: var(--cw-fg-default); background: rgba(255,255,255,0.04); }
+    .top-tab.active {
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      box-shadow: inset 0 0 0 1px var(--cw-accent);
+    }
+    .tab-panel[hidden] { display: none !important; }
+    .banner.warn {
+      border-color: var(--cw-warn-border);
+      background: var(--cw-warn-bg);
+      color: var(--cw-warn-fg);
+    }
+    .banner.warn strong { color: #fef3c7; }
+    .model-row {
+      padding: 12px 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px 12px;
+      align-items: center;
+    }
+    .model-row + .model-row { border-top: 1px solid var(--cw-border-subtle); }
+    .model-name {
+      font-family: var(--cw-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+      word-break: break-all;
+    }
+    .model-tag {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: var(--cw-radius-full);
+      font-family: var(--cw-sans);
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--cw-accent-soft);
+      color: var(--cw-accent-fg);
+      border: 1px solid rgba(245, 131, 79, 0.35);
+    }
+    .model-sub {
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+      margin-top: 2px;
+    }
+    .model-ctl {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .num-input {
+      width: 78px;
+      height: 34px;
+      padding: 0 8px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-mono);
+      font-size: 12.5px;
+      text-align: right;
+    }
+    .btn-sm {
+      height: 34px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+    @media (max-width: 560px) {
+      .model-row { grid-template-columns: 1fr; }
+      .model-ctl { justify-content: flex-start; }
+    }
   </style>
 </head>
 <body>
@@ -679,7 +774,7 @@
     <div class="appbar__inner">
       <div class="appbar__left">
         <a class="back-btn" id="home-link" href="/">← Carrot Web</a>
-        <h1 class="appbar__title">Creep Fix 튜닝</h1>
+        <h1 class="appbar__title">GRT Config</h1>
       </div>
       <div class="conn-badge" id="status-badge">
         <span class="conn-dot"></span>
@@ -689,6 +784,12 @@
   </header>
 
   <main class="container">
+    <nav class="top-tabs" role="tablist" aria-label="GRT 설정 메뉴">
+      <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립 (Creep Fix)</button>
+      <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 중앙 보정 (모델별)</button>
+    </nav>
+
+    <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
     <!-- Device info -->
     <section class="section">
       <div class="meta-grid">
@@ -829,6 +930,93 @@
         </div>
       </div>
     </section>
+    </div>
+
+    <div id="panel-lane" class="tab-panel" hidden style="display:grid; gap:22px;">
+      <section class="section">
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <div class="meta-cell__label">현재 주행 모델</div>
+            <div class="meta-cell__value" id="lb-active-model">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">현재 적용 보정값</div>
+            <div class="meta-cell__value" id="lb-active-val">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">기기 전역 PathOffset</div>
+            <div class="meta-cell__value" id="lb-path-offset">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">차선 기준 모드 속도</div>
+            <div class="meta-cell__value" id="lb-laneline-spd">-</div>
+          </div>
+        </div>
+        <div class="banner warn" id="lb-path-warn" hidden>
+          <strong>주의:</strong> 지금 기기에 전역 좌우 보정(<code id="lb-warn-val">PathOffset</code>)이 설정되어 있습니다.
+          이 값은 모든 모델에 같이 더해지므로, 모델마다 따로 중앙을 맞추려면 기기 설정에서 <code>0</code>으로 바꿔 주세요.
+        </div>
+        <div class="banner">
+          <strong>작동 방식:</strong> 차가 직선으로 달리고 양쪽 차선이 다 뚜렷할 때만, 모델이 가는 길과 차선 정중앙 사이의 차이를 <strong>아주 천천히 기억</strong>해 모델별로 따로 맞춰 줍니다.
+          커브·차선 변경·한쪽 차선만 보일 때는 절대 배우지 않으며, 급하게 핸들이 흔들리지 않도록 보정 폭을 제한합니다.
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">기본 설정</h2>
+          <span class="section__hint">저장하면 1초 안에 주행 계획기에 반영됩니다</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">모델별 차선 중앙 자동 보정<span class="row-key">enabled</span></div>
+              <p class="row-desc">
+                <strong>켬:</strong> 모델을 바꿀 때마다 그 모델의 치우침을 자동으로 기억하고 보정합니다.<br />
+                <strong>끔:</strong> 아무 보정도 하지 않고 원래 주행 경로 그대로 갑니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="모델별 차선 중앙 자동 보정">
+              <input type="checkbox" id="sw-lb-enabled" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">세부 조정 (5개)</h2>
+          <span class="section__hint">잘 모르면 기본값 그대로 켜서 써 보세요</span>
+        </div>
+        <div class="settings-list" id="lb-slider-grid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">모델별 기억된 값 &amp; 수동 고정</h2>
+          <span class="section__hint">수동 값을 넣으면 자동 학습 대신 그 값을 고정 사용합니다 (cm, -좌 / +우)</span>
+        </div>
+        <div class="settings-list" id="lb-models-list"></div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">백업 · 초기화</h2>
+          <span class="section__hint" id="lb-cfg-path">/data/carrot/state/lane_bias_config.json</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="util-row">
+              <button type="button" class="btn" id="btn-lb-copy">JSON 복사</button>
+              <button type="button" class="btn btn-danger" id="btn-lb-clear">학습한 모델 값 모두 지우기</button>
+              <button type="button" class="btn btn-danger" id="btn-lb-reset">기본값 복원</button>
+            </div>
+            <pre class="json-box" id="lb-json-preview">{}</pre>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <div class="savebar">
@@ -1222,7 +1410,333 @@
     if (window.location.port === "7001") {
       document.getElementById("home-link").href = `${window.location.protocol}//${window.location.hostname}:7000/`;
     }
+
+    const LB_DEFAULT = {
+      enabled: false,
+      max_bias_cm: 20,
+      tau_sec: 45,
+      min_speed_kph: 35,
+      min_lane_prob: 70,
+      lookahead_sec: 8,
+      model_overrides: {},
+    };
+
+    const LB_FALLBACK_SPECS = [
+      { key: "max_bias_cm", min: 5, max: 30, step: 1, unit: "cm", scale: 1, label: "최대 보정 범위" },
+      { key: "tau_sec", min: 15, max: 120, step: 5, unit: "초", scale: 1, label: "보정 학습 속도" },
+      { key: "min_speed_kph", min: 20, max: 70, step: 5, unit: "km/h", scale: 1, label: "보정 시작 최소 속도" },
+      { key: "min_lane_prob", min: 50, max: 90, step: 5, unit: "%", scale: 1, label: "차선 인식 신뢰도 기준" },
+      { key: "lookahead_sec", min: 5, max: 15, step: 1, unit: "초", scale: 0.1, label: "미리 보는 앞 시간" },
+    ];
+
+    const LB_DOCS = {
+      max_bias_cm: {
+        title: "최대로 옆으로 옮겨줄 거리",
+        desc: "잘못 배워도 차가 너무 많이 옆으로 치우치지 않게 한도를 걸어 둡니다.",
+        low: "▼ 작게 (5~15cm): 안전하지만 쏠림이 큰 모델은 덜 맞춰질 수 있음",
+        high: "▲ 크게 (25~30cm): 큰 치우침도 맞추지만 이상 학습 시 위험 폭이 커짐",
+        detail: "기본값 20cm(±0.20m)입니다. 대부분의 모델 치우침은 5~18cm 안쪽에 들어옵니다.",
+      },
+      tau_sec: {
+        title: "치우침을 따라가는 빠르기",
+        desc: "한 번에 확 바꾸지 않고, 몇 초 동안 평균을 내며 천천히 맞출지 정합니다.",
+        low: "▼ 짧게 (15~30초): 빨리 맞춰지지만 도로 흔들림에 조금씩 따라갈 수 있음",
+        high: "▲ 길게 (60~120초): 아주 차분하고 안정적이지만 새 모델 맞추는 데 오래 걸림",
+        detail: "기본값 45초입니다. 직진 고신뢰 구간만 누적되므로 실제 주행 몇 분이면 자연스럽게 안정됩니다.",
+      },
+      min_speed_kph: {
+        title: "자동 보정을 시작하는 최소 속도",
+        desc: "이 속도보다 빠를 때만 치우침을 배웁니다. 저속·정차·골목에서는 배우지 않습니다.",
+        low: "▼ 낮게 (20~30km/h): 시내에서도 자주 배우지만 신호 대기·서행 노이즈가 섞일 수 있음",
+        high: "▲ 높게 (50~70km/h): 간선·고속도로에서만 깔끔하게 배워 정확도가 높음",
+        detail: "기본값 35km/h입니다. 적용(보정값 더하기)은 시속 0km 이상 주행 내내 유지됩니다.",
+      },
+      min_lane_prob: {
+        title: "양쪽 차선이 얼마나 또렷해야 배울지",
+        desc: "차선이 흐리거나 공사 구간일 때는 잘못 배우지 않도록 쉬게 하는 기준입니다.",
+        low: "▼ 낮게 (50~65%): 더 자주 배우지만 흐린 차선 오차가 섞일 수 있음",
+        high: "▲ 높게 (80~90%): 양쪽 차선이 아주 선명할 때만 배워 가장 정확함",
+        detail: "기본값 70%입니다. 차선 폭이 2.8~3.8m 범위 밖이거나 커브·차선 변경 중일 때는 이 값과 무관하게 자동으로 멈춥니다.",
+      },
+      lookahead_sec: {
+        title: "몇 초 앞의 길을 기준으로 비교할지",
+        desc: "내 차 바로 앞이 아니라, 몇 초 앞의 차선 중앙과 모델 경로를 비교할지 정합니다.",
+        low: "▼ 가깝게 (0.5~0.6초): 차체 위치 기준에 민감하게 반응",
+        high: "▲ 멀게 (1.0~1.5초): 더 부드럽지만 미세한 커브 영향이 섞일 수 있음",
+        detail: "기본값 0.8초입니다. (기존 당근 내부 주석 기준 0.5초~1.0초 사이 추천값)",
+      },
+    };
+
+    let activeTab = "creep";
+    let lbState = {
+      specs: LB_FALLBACK_SPECS,
+      config: { ...LB_DEFAULT },
+      savedJson: JSON.stringify(LB_DEFAULT),
+      activeModel: { key: "internal:cd210", usbgpu_active: false },
+      learned: {},
+      device: {},
+    };
+
+    function isLbDirty() {
+      return JSON.stringify(lbState.config) !== lbState.savedJson;
+    }
+
+    const _origUpdateDirtyUi = updateDirtyUi;
+    updateDirtyUi = function () {
+      const el = document.getElementById("dirty-label");
+      const dirty = activeTab === "lane" ? isLbDirty() : isDirty();
+      el.classList.toggle("dirty", dirty);
+      el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
+    };
+
+    function switchTab(tab) {
+      activeTab = tab === "lane" ? "lane" : "creep";
+      const isLane = activeTab === "lane";
+      document.getElementById("panel-creep").hidden = isLane;
+      document.getElementById("panel-lane").hidden = !isLane;
+      document.getElementById("tab-btn-creep").classList.toggle("active", !isLane);
+      document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
+      document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(!isLane));
+      document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
+      try { window.location.hash = isLane ? "lane" : "creep"; } catch (_) {}
+      updateDirtyUi();
+    }
+
+    function lbFmtVal(spec, raw) {
+      if (spec.scale === 0.1) return `${(raw * 0.1).toFixed(1)} ${spec.unit}`;
+      return `${Math.round(raw)} ${spec.unit}`;
+    }
+
+    function renderLbSliders() {
+      const grid = document.getElementById("lb-slider-grid");
+      grid.innerHTML = "";
+      lbState.specs.forEach((spec) => {
+        const doc = LB_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
+        const val = lbState.config[spec.key];
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${doc.title}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="lb-val-${spec.key}">${lbFmtVal(spec, val)}</span>
+          </div>
+          <div class="slider-wrap">
+            <span class="slider-bound">${spec.scale === 0.1 ? (spec.min * 0.1).toFixed(1) : spec.min}</span>
+            <input type="range" id="lb-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
+            <span class="slider-bound right">${spec.scale === 0.1 ? (spec.max * 0.1).toFixed(1) : spec.max}</span>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값 안내</summary><p>${doc.detail}</p></details>` : ""}
+        `;
+        const rng = row.querySelector("input");
+        rng.addEventListener("input", () => {
+          lbState.config[spec.key] = Number(rng.value);
+          document.getElementById(`lb-val-${spec.key}`).textContent = lbFmtVal(spec, lbState.config[spec.key]);
+          renderLbJson();
+          updateDirtyUi();
+        });
+        grid.appendChild(row);
+      });
+    }
+
+    function renderLbModels() {
+      const box = document.getElementById("lb-models-list");
+      box.innerHTML = "";
+      const keys = new Set([
+        lbState.activeModel.key,
+        ...Object.keys(lbState.learned || {}),
+        ...Object.keys(lbState.config.model_overrides || {}),
+      ]);
+      const sorted = [...keys].filter(Boolean).sort((a, b) => {
+        if (a === lbState.activeModel.key) return -1;
+        if (b === lbState.activeModel.key) return 1;
+        return a.localeCompare(b);
+      });
+      sorted.forEach((key) => {
+        const entry = lbState.learned[key];
+        const ov = lbState.config.model_overrides[key];
+        const learnedCm = entry ? `${(Number(entry.bias) * 100).toFixed(1)} cm (${entry.samples || 0}회)` : "아직 학습 없음";
+        const row = document.createElement("div");
+        row.className = "model-row";
+        row.innerHTML = `
+          <div>
+            <div class="model-name">${key}${key === lbState.activeModel.key ? '<span class="model-tag">현재 모델</span>' : ""}</div>
+            <div class="model-sub">자동 학습: ${learnedCm}${ov !== undefined ? ` · 수동 고정: ${ov > 0 ? "+" : ""}${ov} cm` : ""}</div>
+          </div>
+          <div class="model-ctl">
+            <input type="number" class="num-input" min="-30" max="30" step="1" placeholder="자동" value="${ov !== undefined ? ov : ""}" aria-label="${key} 수동 고정값(cm)" />
+            <span style="font-size:12px;color:var(--cw-fg-subtle);">cm</span>
+            ${entry ? '<button type="button" class="btn btn-sm btn-danger" data-clear-model="1">학습 지우기</button>' : ""}
+          </div>
+        `;
+        const inp = row.querySelector("input");
+        inp.addEventListener("input", () => {
+          const raw = inp.value.trim();
+          if (raw === "") {
+            delete lbState.config.model_overrides[key];
+          } else {
+            const n = Math.max(-30, Math.min(30, Math.round(Number(raw))));
+            if (Number.isFinite(n)) lbState.config.model_overrides[key] = n;
+          }
+          renderLbMeta();
+          renderLbJson();
+          updateDirtyUi();
+        });
+        const clr = row.querySelector("[data-clear-model]");
+        if (clr) clr.addEventListener("click", () => clearLaneBias(key));
+        box.appendChild(row);
+      });
+    }
+
+    function renderLbMeta() {
+      const key = lbState.activeModel.key || "-";
+      document.getElementById("lb-active-model").textContent = key;
+      const ov = lbState.config.model_overrides[key];
+      const entry = lbState.learned[key];
+      let valText = "꺼짐 (0.0 cm)";
+      if (lbState.config.enabled) {
+        if (ov !== undefined) valText = `${ov > 0 ? "+" : ""}${ov}.0 cm (수동)`;
+        else if (entry) valText = `${(Number(entry.bias) * 100 >= 0 ? "+" : "")}${(Number(entry.bias) * 100).toFixed(1)} cm (자동)`;
+        else valText = "0.0 cm (학습 대기)";
+      }
+      document.getElementById("lb-active-val").textContent = valText;
+      const po = lbState.device?.PathOffset ?? "-";
+      document.getElementById("lb-path-offset").textContent = po === "-" ? "-" : `${po} cm`;
+      document.getElementById("lb-laneline-spd").textContent = lbState.device?.UseLaneLineSpeed ?? "-";
+      const warnEl = document.getElementById("lb-path-warn");
+      const poNum = Number(po);
+      const showWarn = po !== "-" && Number.isFinite(poNum) && poNum !== 0;
+      warnEl.hidden = !showWarn;
+      if (showWarn) document.getElementById("lb-warn-val").textContent = `PathOffset = ${po}`;
+    }
+
+    function renderLbJson() {
+      document.getElementById("lb-json-preview").textContent = JSON.stringify(lbState.config, null, 2);
+    }
+
+    function renderLbAll() {
+      document.getElementById("sw-lb-enabled").checked = !!lbState.config.enabled;
+      renderLbMeta();
+      renderLbSliders();
+      renderLbModels();
+      renderLbJson();
+      updateDirtyUi();
+    }
+
+    async function loadLaneBias() {
+      try {
+        const res = await fetch("/api/lane_bias", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        lbState.specs = data.specs || LB_FALLBACK_SPECS;
+        lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: { ...(data.config?.model_overrides || {}) } };
+        lbState.savedJson = JSON.stringify(lbState.config);
+        lbState.activeModel = data.active_model || { key: "internal:cd210" };
+        lbState.learned = data.learned_models || {};
+        lbState.device = data.device || {};
+        if (data.config_path) document.getElementById("lb-cfg-path").textContent = data.config_path;
+        renderLbAll();
+      } catch (err) {
+        showToast(`차선 보정 로드 실패: ${err.message}`, true);
+        renderLbAll();
+      }
+    }
+
+    async function saveLaneBias() {
+      try {
+        const res = await fetch("/api/lane_bias", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(lbState.config),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: { ...(data.config?.model_overrides || {}) } };
+        lbState.savedJson = JSON.stringify(lbState.config);
+        setBadge("ok", "저장됨");
+        renderLbAll();
+        showToast("차선 보정 설정 저장됨 (1초 내 자동 반영)");
+      } catch (err) {
+        showToast(`저장 실패: ${err.message}`, true);
+      }
+    }
+
+    async function resetLaneBias() {
+      try {
+        const res = await fetch("/api/lane_bias/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: {} };
+        lbState.savedJson = JSON.stringify(lbState.config);
+        renderLbAll();
+        showToast("차선 보정 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    }
+
+    async function clearLaneBias(modelKey = "") {
+      try {
+        const res = await fetch("/api/lane_bias/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(modelKey ? { model: modelKey } : {}),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        lbState.learned = data.learned_models || {};
+        renderLbAll();
+        showToast(modelKey ? `${modelKey} 학습값을 지웠습니다` : "모든 모델 학습값을 지웠습니다");
+      } catch (err) {
+        showToast(`삭제 실패: ${err.message}`, true);
+      }
+    }
+
+    document.getElementById("tab-btn-creep").addEventListener("click", () => switchTab("creep"));
+    document.getElementById("tab-btn-lane").addEventListener("click", () => switchTab("lane"));
+    document.getElementById("sw-lb-enabled").addEventListener("change", (e) => {
+      lbState.config.enabled = e.target.checked;
+      renderLbMeta();
+      renderLbJson();
+      updateDirtyUi();
+    });
+    document.getElementById("btn-lb-reset").addEventListener("click", resetLaneBias);
+    document.getElementById("btn-lb-clear").addEventListener("click", () => clearLaneBias(""));
+    document.getElementById("btn-lb-copy").addEventListener("click", async () => {
+      const text = JSON.stringify(lbState.config, null, 2);
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? "차선 보정 JSON 복사 완료" : "복사 실패", !ok);
+    });
+
+    // Route sticky save/reload buttons to the active tab
+    document.getElementById("btn-save").removeEventListener("click", saveToDevice);
+    document.getElementById("btn-reload").removeEventListener("click", loadFromDevice);
+    document.getElementById("btn-save").addEventListener("click", () => (activeTab === "lane" ? saveLaneBias() : saveToDevice()));
+    document.getElementById("btn-reload").addEventListener("click", () => (activeTab === "lane" ? loadLaneBias() : loadFromDevice()));
+
+    if (window.location.hash === "#lane") switchTab("lane");
     loadFromDevice();
+    loadLaneBias();
   </script>
 </body>
 </html>
