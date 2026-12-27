@@ -21,6 +21,9 @@ VALID_MODES = ("off", "v12a", "v12b", "v11", "custom")
 DEFAULT_PARAMS = {
   "mode": "v12a",
   "zero_cb": True,
+  "cb_split_kph": 10,
+  "cb_low_pct": 0,
+  "cb_high_pct": 0,
   "feather_hold": True,
   "creep_comp_gain": -22,
   "creep_comp_end_kph": 52,
@@ -41,6 +44,9 @@ PARAM_SPECS = (
   ("hold_ramp_rate", 10, 40, 1, "m/s³", -0.01, "홀드 증압 기울기"),
   ("stop_boost_max", 0, 30, 1, "m/s²", -0.01, "감속 부족 시 추가 증압 한도"),
   ("launch_tqi_thresh", 0, 200, 5, "%", 0.1, "재출발 감지 TQI_SCC (0=끔)"),
+  ("cb_split_kph", 5, 50, 1, "km/h", 1.0, "저속/일반 기준 속도"),
+  ("cb_low_pct", 0, 100, 5, "%", 1.0, "저속 브레이크 여유 폭"),
+  ("cb_high_pct", 0, 100, 5, "%", 1.0, "일반 주행 브레이크 여유 폭"),
 )
 
 VERSION_LABELS = {
@@ -52,7 +58,14 @@ VERSION_LABELS = {
 }
 
 PRESETS = {
-  "off": {**DEFAULT_PARAMS, "mode": "off", "zero_cb": False, "feather_hold": False},
+  "off": {
+    **DEFAULT_PARAMS,
+    "mode": "off",
+    "zero_cb": False,
+    "cb_low_pct": 100,
+    "cb_high_pct": 100,
+    "feather_hold": False,
+  },
   "v12a": {**DEFAULT_PARAMS, "mode": "v12a"},
   "v12b": {**DEFAULT_PARAMS, "mode": "v12b", "standstill_debounce_ms": 160},
   "v11": {
@@ -166,6 +179,9 @@ def _build_cfg(params: dict) -> tuple[str, dict]:
     return mode, {
       **_CFGS[mode],
       "zero_cb": bool(params["zero_cb"]),
+      "cb_split_kph": int(params["cb_split_kph"]),
+      "cb_low_pct": int(params["cb_low_pct"]),
+      "cb_high_pct": int(params["cb_high_pct"]),
       "feather_hold": bool(params["feather_hold"]),
     }
 
@@ -202,6 +218,9 @@ def _build_cfg(params: dict) -> tuple[str, dict]:
     "launch_tqi": launch_tqi,
     "unlatch_tqi": None if launch_tqi is None else launch_tqi + 0.5,
     "zero_cb": bool(params["zero_cb"]),
+    "cb_split_kph": int(params["cb_split_kph"]),
+    "cb_low_pct": int(params["cb_low_pct"]),
+    "cb_high_pct": int(params["cb_high_pct"]),
     "feather_hold": bool(params["feather_hold"]),
   }
   return "custom", cfg
@@ -439,8 +458,15 @@ def apply_jerk(hj, CP, CS, accel, actuators, jerk_max_l, version=None):
       hj.jerk_l = max(hj.jerk_l, float(np.interp(CS.out.vEgo, *c["jl"])))
 
   if c.get("zero_cb", True):
-    hj.cb_upper = 0.0
-    hj.cb_lower = 0.0
+    base_u = float(np.clip(0.9 + accel * 0.2, 0.0, 1.2))
+    base_l = float(np.clip(0.8 + accel * 0.2, 0.0, 1.2))
+    speed_kph = float(CS.out.vEgo) * 3.6
+    split_kph = float(c.get("cb_split_kph", 10))
+    low_s = float(c.get("cb_low_pct", 0)) * 0.01
+    high_s = float(c.get("cb_high_pct", 0)) * 0.01
+    cb_scale = float(np.interp(speed_kph, [max(0.0, split_kph - 2.0), split_kph + 2.0], [low_s, high_s]))
+    hj.cb_upper = float(np.clip(base_u * cb_scale, 0.0, 1.26))
+    hj.cb_lower = float(np.clip(base_l * cb_scale, 0.0, 1.26))
   else:
-    hj.cb_upper = np.clip(0.9 + accel * 0.2, 0, 1.2)
-    hj.cb_lower = np.clip(0.8 + accel * 0.2, 0, 1.2)
+    hj.cb_upper = float(np.clip(0.9 + accel * 0.2, 0.0, 1.2))
+    hj.cb_lower = float(np.clip(0.8 + accel * 0.2, 0.0, 1.2))

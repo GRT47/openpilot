@@ -195,6 +195,28 @@
       align-items: center;
       gap: 16px;
     }
+    .cb-subcontrols {
+      border-top: 1px dashed var(--cw-border-subtle);
+      background: rgba(2, 2, 2, 0.25);
+      transition: opacity 0.15s ease;
+    }
+    .cb-subcontrols.is-off {
+      opacity: 0.45;
+    }
+    .cb-subcontrols .setting-row + .setting-row {
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .cb-preview {
+      margin: 0;
+      padding: 8px 11px;
+      border-radius: var(--cw-radius-md);
+      background: var(--cw-bg-raised);
+      border: 1px solid var(--cw-border-subtle);
+      font-family: var(--cw-mono);
+      font-size: 11.8px;
+      color: var(--cw-fg-muted);
+      line-height: 1.5;
+    }
     @media (hover: hover) {
       .setting-row:hover {
         background: rgba(40, 39, 38, 0.35);
@@ -838,14 +860,21 @@
           <div>
             <div class="row-title">감속 시작할 때 바로 브레이크 반응<span class="row-key">zero_cb</span></div>
             <p class="row-desc">
-              <strong>켬:</strong> 앞차가 느려지면 망설이지 않고 바로 속도를 줄이기 시작합니다.<br />
-              <strong>끔:</strong> 원래 차량 설정으로 돌아갑니다. 처음 2~5초쯤 잘 안 줄이다가 뒤늦게 세게 잡을 수 있습니다.
+              <strong>켬:</strong> 아래에서 <strong>저속</strong>과 <strong>일반 주행</strong>의 반응 강도를 따로 조절합니다(0% = 즉시 반응, 100% = 순정).<br />
+              <strong>끔:</strong> 속도와 상관없이 원래 차량 설정(100%)으로 돌아갑니다.
             </p>
           </div>
           <label class="switch" aria-label="감속 시작할 때 바로 브레이크 반응">
             <input type="checkbox" id="sw-zero-cb" />
             <span class="switch__track"></span>
           </label>
+        </div>
+
+        <div class="cb-subcontrols" id="cb-controls">
+          <div id="cb-slider-grid"></div>
+          <div class="setting-row">
+            <p class="cb-preview" id="cb-preview">-</p>
+          </div>
         </div>
 
         <div class="setting-row setting-row--inline">
@@ -907,6 +936,10 @@
             <tr data-jump="launch_tqi_thresh">
               <td>차가 서 있는데 브레이크가 안 잠김 / 다른 차종 첫 테스트<span class="guide-arrow">↗</span></td>
               <td>차종마다 엔진·모터 힘 표시 숫자가 다릅니다. <button type="button" class="guide-link" data-jump-btn="launch_tqi_thresh">출발하려는 힘 감지 기준</button>을 먼저 <code>0 (끄기)</code>으로 두고 확인해 보세요.</td>
+            </tr>
+            <tr data-jump="cb_high_pct" data-related="cb_split_kph,cb_low_pct">
+              <td>일반 주행 감속이 너무 예민하거나, 정차 반응은 살리고 싶음<span class="guide-arrow">↗</span></td>
+              <td><button type="button" class="guide-link" data-jump-btn="cb_low_pct">저속 여유 폭</button>은 <code>0%</code>로 두고, <button type="button" class="guide-link" data-jump-btn="cb_high_pct">일반 주행 여유 폭</button>만 <code>20~50%</code>로 올려 보세요. 전환 지점은 <button type="button" class="guide-link" data-jump-btn="cb_split_kph">기준 속도</button>로 조정합니다.</td>
             </tr>
           </tbody>
         </table>
@@ -1032,6 +1065,8 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    const CB_KEYS = new Set(["cb_split_kph", "cb_low_pct", "cb_high_pct"]);
+
     const FALLBACK_SPECS = [
       { key: "creep_comp_gain", min: -40, max: 0, step: 1, unit: "m/s²", scale: 0.01, label: "크립 상쇄 강도" },
       { key: "creep_comp_end_kph", min: 30, max: 90, step: 1, unit: "km/h", scale: 1, label: "크립 상쇄 종료 차속" },
@@ -1041,6 +1076,9 @@
       { key: "hold_ramp_rate", min: 10, max: 40, step: 1, unit: "m/s³", scale: -0.01, label: "홀드 증압 기울기" },
       { key: "stop_boost_max", min: 0, max: 30, step: 1, unit: "m/s²", scale: -0.01, label: "감속 부족 시 추가 증압 한도" },
       { key: "launch_tqi_thresh", min: 0, max: 200, step: 5, unit: "%", scale: 0.1, label: "재출발 감지 TQI_SCC (0=끔)" },
+      { key: "cb_split_kph", min: 5, max: 50, step: 1, unit: "km/h", scale: 1, label: "저속/일반 기준 속도" },
+      { key: "cb_low_pct", min: 0, max: 100, step: 5, unit: "%", scale: 1, label: "저속 브레이크 여유 폭" },
+      { key: "cb_high_pct", min: 0, max: 100, step: 5, unit: "%", scale: 1, label: "일반 주행 브레이크 여유 폭" },
     ];
 
     const MODE_TEXT = {
@@ -1116,11 +1154,35 @@
         high: "▲ 더 높게 (70~200): 확실히 출발할 때만 반응. 아주 살살 출발할 땐 반응이 조금 늦어짐",
         detail: "다른 차종에서 테스트할 때 가장 먼저 확인해야 합니다. 가만히 있을 때 나오는 숫자(TCS13.TQI_SCC)가 차종마다 다르기 때문입니다. 니로 EV는 정차 크립이 5.9, 출발이 6.5 이상이라 65(6.5%)를 씁니다. 다른 차종은 먼저 0(끄기)으로 두고 테스트해 보세요.",
       },
+      cb_split_kph: {
+        title: "저속 / 일반 주행 구분 속도",
+        desc: "이 속도보다 느리면 저속 값, 빠르면 일반 주행 값을 씁니다. 기준 앞뒤 2km/h 구간에서는 부드럽게 섞여 바뀝니다.",
+        low: "▼ 더 낮게 (5~8km/h): 거의 멈출 때만 저속 설정을 쓰고, 나머지는 일반 주행 설정 적용",
+        high: "▲ 더 높게 (15~50km/h): 정체 구간·서행 속도까지 넓게 저속 설정 적용",
+        detail: "예: 10km/h로 두면 8km/h 이하에서 저속 값 100%, 12km/h 이상에서 일반 주행 값 100%, 8~12km/h 사이는 선형으로 자연스럽게 전환됩니다.",
+      },
+      cb_low_pct: {
+        title: "저속 브레이크 여유 폭 (낮을수록 즉시 반응)",
+        desc: "정차 직전 저속에서 차량이 목표 감속도를 얼마나 느슨하게 따라갈지 정합니다. 0%가 가장 빠르고 강한 zero_cb입니다.",
+        low: "▼ 더 낮게 (0%쪽): 오차 허용 없이 바로 브레이크 반응(기존 zero_cb 켜짐과 동일)",
+        high: "▲ 더 높게 (100%쪽): 여유 폭이 커져 부드럽지만, 느리게 밟거나 뒤늦게 세게 잡을 수 있음",
+        detail: "ComfortBandUpper/Lower 순정 식(0.9+accel×0.2 / 0.8+accel×0.2)에 이 비율을 곱합니다. 정차 직전 반응이 생명이라 보통 0% 유지를 권장합니다.",
+      },
+      cb_high_pct: {
+        title: "일반 주행 브레이크 여유 폭 (낮을수록 즉시 반응)",
+        desc: "기준 속도 이상으로 달릴 때 브레이크 여유 폭을 정합니다. 일반 주행 감속이 너무 예민하면 이 값만 올려 보세요.",
+        low: "▼ 더 낮게 (0%쪽): 앞차가 줄자마자 바로 감속 시작(기존 zero_cb 켜짐과 동일)",
+        high: "▲ 더 높게 (100%쪽): 순정과 같은 여유 폭(약 0.7~0.9 m/s²). 부드럽지만 첫 반응이 느릴 수 있음",
+        detail: "예: 저속 0% + 일반 30~50%로 두면 정차 직전은 칼같이 반응하면서 시속 30~80km 감속 느낌만 순정에 가깝게 누그러뜨릴 수 있습니다.",
+      },
     };
 
     const DEFAULT_OBJ = {
       mode: "v12a",
       zero_cb: true,
+      cb_split_kph: 10,
+      cb_low_pct: 0,
+      cb_high_pct: 0,
       feather_hold: true,
       creep_comp_gain: -22,
       creep_comp_end_kph: 52,
@@ -1192,51 +1254,88 @@
       document.getElementById("mode-summary").innerHTML = MODE_DESC[state.params.mode] || "";
     }
 
+    function updateCbPreview() {
+      const wrap = document.getElementById("cb-controls");
+      const el = document.getElementById("cb-preview");
+      if (!wrap || !el) return;
+      const on = !!state.params.zero_cb;
+      wrap.classList.toggle("is-off", !on);
+      const split = Number(state.params.cb_split_kph ?? 10);
+      const lowP = Number(state.params.cb_low_pct ?? 0);
+      const highP = Number(state.params.cb_high_pct ?? 0);
+      const baseU = 0.80, baseL = 0.70; // accel = -0.50 m/s^2
+      if (!on) {
+        el.textContent = `zero_cb 꺼짐 (순정 적용 중) · 감속 -0.50 m/s² 기준 전 속도 여유 폭 ${baseU.toFixed(2)} / ${baseL.toFixed(2)} m/s²`;
+        return;
+      }
+      const loEnd = Math.max(0, split - 2);
+      const hiStart = split + 2;
+      el.textContent =
+        `감속 -0.50 m/s² 예시 · ${loEnd} km/h 이하: ${(baseU * lowP / 100).toFixed(2)} / ${(baseL * lowP / 100).toFixed(2)} m/s²` +
+        ` · ${hiStart} km/h 이상: ${(baseU * highP / 100).toFixed(2)} / ${(baseL * highP / 100).toFixed(2)} m/s²`;
+    }
+
+    function buildSliderRow(spec, changeModeToCustom) {
+      const doc = PARAM_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
+      const title = doc.title || spec.label;
+      const val = state.params[spec.key] ?? 0;
+      const row = document.createElement("div");
+      row.className = "setting-row";
+      row.id = `row-${spec.key}`;
+      row.innerHTML = `
+        <div class="row-head">
+          <div>
+            <div class="row-title">${title}<span class="row-key">${spec.key}</span></div>
+            <p class="row-desc">${doc.desc}</p>
+          </div>
+          <span class="val-chip" id="val-${spec.key}">${fmtVal(spec, val)}</span>
+        </div>
+        <div class="slider-wrap">
+          <span class="slider-bound">${spec.min}</span>
+          <input type="range" id="rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${title}" />
+          <span class="slider-bound right">${spec.max}</span>
+        </div>
+        <div class="impact-grid">
+          <div class="impact-box">${doc.low}</div>
+          <div class="impact-box">${doc.high}</div>
+        </div>
+        ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값과 기술 참고</summary><p>${doc.detail}</p></details>` : ""}
+      `;
+      const rng = row.querySelector("input");
+      rng.addEventListener("input", () => {
+        state.params[spec.key] = Number(rng.value);
+        if (changeModeToCustom) {
+          state.params.mode = "custom";
+          renderModes();
+        } else {
+          updateCbPreview();
+        }
+        document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, state.params[spec.key]);
+        renderJson();
+        updateDirtyUi();
+      });
+      return row;
+    }
+
     function renderSliders() {
       const grid = document.getElementById("slider-grid");
+      const cbGrid = document.getElementById("cb-slider-grid");
       grid.innerHTML = "";
+      cbGrid.innerHTML = "";
       state.specs.forEach((spec) => {
-        const doc = PARAM_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
-        const title = doc.title || spec.label;
-        const val = state.params[spec.key];
-        const row = document.createElement("div");
-        row.className = "setting-row";
-        row.id = `row-${spec.key}`;
-        row.innerHTML = `
-          <div class="row-head">
-            <div>
-              <div class="row-title">${title}<span class="row-key">${spec.key}</span></div>
-              <p class="row-desc">${doc.desc}</p>
-            </div>
-            <span class="val-chip" id="val-${spec.key}">${fmtVal(spec, val)}</span>
-          </div>
-          <div class="slider-wrap">
-            <span class="slider-bound">${spec.min}</span>
-            <input type="range" id="rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${title}" />
-            <span class="slider-bound right">${spec.max}</span>
-          </div>
-          <div class="impact-grid">
-            <div class="impact-box">${doc.low}</div>
-            <div class="impact-box">${doc.high}</div>
-          </div>
-          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값과 기술 참고</summary><p>${doc.detail}</p></details>` : ""}
-        `;
-        const rng = row.querySelector("input");
-        rng.addEventListener("input", () => {
-          state.params[spec.key] = Number(rng.value);
-          state.params.mode = "custom";
-          document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, state.params[spec.key]);
-          renderModes();
-          renderJson();
-          updateDirtyUi();
-        });
-        grid.appendChild(row);
+        if (CB_KEYS.has(spec.key)) {
+          cbGrid.appendChild(buildSliderRow(spec, false));
+        } else {
+          grid.appendChild(buildSliderRow(spec, true));
+        }
       });
+      updateCbPreview();
     }
 
     function renderSwitches() {
       document.getElementById("sw-zero-cb").checked = !!state.params.zero_cb;
       document.getElementById("sw-feather-hold").checked = !!state.params.feather_hold;
+      updateCbPreview();
     }
 
     function renderJson() {
@@ -1345,6 +1444,7 @@
 
     document.getElementById("sw-zero-cb").addEventListener("change", (e) => {
       state.params.zero_cb = e.target.checked;
+      updateCbPreview();
       renderJson();
       updateDirtyUi();
     });

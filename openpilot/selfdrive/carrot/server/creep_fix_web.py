@@ -61,6 +61,9 @@ if _REPO_ROOT not in sys.path:
 DEFAULT_PARAMS = {
   "mode": "v12a",
   "zero_cb": True,
+  "cb_split_kph": 10,
+  "cb_low_pct": 0,
+  "cb_high_pct": 0,
   "feather_hold": True,
   "creep_comp_gain": -22,
   "creep_comp_end_kph": 52,
@@ -81,6 +84,9 @@ PARAM_SPECS = (
   ("hold_ramp_rate", 10, 40, 1, "m/s³", -0.01, "홀드 증압 기울기"),
   ("stop_boost_max", 0, 30, 1, "m/s²", -0.01, "감속 부족 시 추가 증압 한도"),
   ("launch_tqi_thresh", 0, 200, 5, "%", 0.1, "재출발 감지 TQI_SCC (0=끔)"),
+  ("cb_split_kph", 5, 50, 1, "km/h", 1.0, "저속/일반 기준 속도"),
+  ("cb_low_pct", 0, 100, 5, "%", 1.0, "저속 브레이크 여유 폭"),
+  ("cb_high_pct", 0, 100, 5, "%", 1.0, "일반 주행 브레이크 여유 폭"),
 )
 
 VERSION_LABELS = {
@@ -92,7 +98,14 @@ VERSION_LABELS = {
 }
 
 PRESETS = {
-  "off": {**DEFAULT_PARAMS, "mode": "off", "zero_cb": False, "feather_hold": False},
+  "off": {
+    **DEFAULT_PARAMS,
+    "mode": "off",
+    "zero_cb": False,
+    "cb_low_pct": 100,
+    "cb_high_pct": 100,
+    "feather_hold": False,
+  },
   "v12a": {**DEFAULT_PARAMS, "mode": "v12a"},
   "v12b": {**DEFAULT_PARAMS, "mode": "v12b", "standstill_debounce_ms": 160},
   "v11": {
