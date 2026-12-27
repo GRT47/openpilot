@@ -248,7 +248,7 @@
         <h1 class="title">🥕 구형 CAN Creep Fix 실시간 튜닝</h1>
         <p class="sub">브라우저에서 값을 조정해 저장하면 재부팅 없이 <strong>1Hz</strong> 주기로 기기에 반영됩니다.</p>
       </div>
-      <a href="/">← Carrot Web 홈</a>
+      <a id="home-link" href="/">← Carrot Web 홈</a>
     </header>
 
     <section class="card">
@@ -550,6 +550,9 @@
       }
     });
 
+    if (window.location.port === "7001") {
+      document.getElementById("home-link").href = `${window.location.protocol}//${window.location.hostname}:7000/`;
+    }
     loadFromDevice();
   </script>
 </body>

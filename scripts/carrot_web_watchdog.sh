@@ -8,6 +8,17 @@ LOCK_FILE="${CARROT_WEB_LOCK_FILE:-/tmp/carrot_web_watchdog.lock}"
 PORT="${CARROT_WEB_PORT:-7000}"
 RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 
+# Start the zero-dependency creep_fix live tuning sidecar (port 7001) so
+# /creep_fix works on every boot alongside Modern (Rust :7000) Carrot Web.
+CREEP_FIX_WEB_PORT="${CREEP_FIX_WEB_PORT:-7001}"
+if [ -n "$PY_BIN" ] && [ -f "$DIR/openpilot/selfdrive/carrot/server/creep_fix_web.py" ]; then
+  if command -v flock >/dev/null 2>&1; then
+    nohup flock -n /tmp/creep_fix_web.lock "$PY_BIN" "$DIR/openpilot/selfdrive/carrot/server/creep_fix_web.py" --host 0.0.0.0 --port "$CREEP_FIX_WEB_PORT" </dev/null >/tmp/creep_fix_web.log 2>&1 9>&- &
+  else
+    nohup "$PY_BIN" "$DIR/openpilot/selfdrive/carrot/server/creep_fix_web.py" --host 0.0.0.0 --port "$CREEP_FIX_WEB_PORT" </dev/null >/tmp/creep_fix_web.log 2>&1 9>&- &
+  fi
+fi
+
 # The watchdog can start before manager writes defaults. Only an absent setting
 # or an explicit 1 selects Modern on a supported device. Keep recovery on Legacy.
 if [[ $DIR == /data/openpilot && $PORT == 7000 && -f /AGNOS && -f /TICI &&
