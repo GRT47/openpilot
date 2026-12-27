@@ -8,6 +8,7 @@ from opendbc.car import Bus, CanData, DT_CTRL, apply_driver_steer_torque_limits,
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai import hyundaicanfd, hyundaican
 from opendbc.car.hyundai import creep_fix
+from opendbc.car.hyundai import steer_delta_auto
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.stopping import CanfdStopping
 from opendbc.car.hyundai.steering_handover import SteeringHandover
@@ -416,8 +417,9 @@ class CarController(CarControllerBase):
       self.params.STEER_DELTA_UP = self.steerDeltaUpLC
       self.params.STEER_DELTA_DOWN = self.steerDeltaDownLC
     else:
-      self.params.STEER_DELTA_UP = self.steerDeltaUp
-      self.params.STEER_DELTA_DOWN = self.steerDeltaDown
+      self.params.STEER_DELTA_UP, self.params.STEER_DELTA_DOWN = steer_delta_auto.apply_deltas(
+        self.frame, self.steerDeltaUp, self.steerDeltaDown, CS.out.steeringAngleDeg, actuators.torque,
+      )
 
     angle_control = self.CP.flags & HyundaiFlags.ANGLE_CONTROL
 

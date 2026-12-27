@@ -31,6 +31,11 @@ _LANE_BIAS_STATE_PATH = os.path.join(
   "state",
   "lane_bias_state.json",
 )
+_STEER_DELTA_CONFIG_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "steer_delta_config.json",
+)
 _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
@@ -78,6 +83,29 @@ _STEER_CONTEXT_KEYS = (
   "LateralTorqueKiV",
   "LateralTorqueFriction",
   "MaxAngleFrames",
+)
+
+DEFAULT_STEER_DELTA_CONFIG = {
+  "enabled": False,
+  "straight_delta_up": 3,
+  "straight_delta_down": 7,
+  "turn_delta_up": 5,
+  "turn_delta_down": 7,
+  "straight_angle_deg": 15,
+  "turn_angle_deg": 30,
+  "straight_torque_pct": 35,
+  "turn_torque_pct": 70,
+}
+
+STEER_DELTA_SPECS = (
+  ("straight_delta_up", 1, 10, 1, "", 1.0, "직진 핸들 감는 속도"),
+  ("straight_delta_down", 1, 10, 1, "", 1.0, "직진 핸들 푸는 속도"),
+  ("turn_delta_up", 1, 10, 1, "", 1.0, "큰 회전 핸들 감는 속도"),
+  ("turn_delta_down", 1, 10, 1, "", 1.0, "큰 회전 핸들 푸는 속도"),
+  ("straight_angle_deg", 5, 45, 1, "°", 1.0, "직진 판정 최대 각도"),
+  ("turn_angle_deg", 10, 80, 1, "°", 1.0, "큰 회전 판정 각도"),
+  ("straight_torque_pct", 10, 70, 5, "%", 1.0, "직진 판정 목표 힘"),
+  ("turn_torque_pct", 25, 100, 5, "%", 1.0, "큰 회전 판정 목표 힘"),
 )
 
 if _REPO_ROOT not in sys.path:
@@ -261,6 +289,27 @@ def _read_steer_params() -> dict:
 
 def _read_steer_context() -> dict:
   return {key: _read_param_file(key) for key in _STEER_CONTEXT_KEYS}
+
+
+def normalize_steer_delta_config(raw) -> dict:
+  src = raw if isinstance(raw, dict) else {}
+  out = dict(DEFAULT_STEER_DELTA_CONFIG)
+  out["enabled"] = bool(src.get("enabled", DEFAULT_STEER_DELTA_CONFIG["enabled"]))
+  for key, lo, hi, *_ in STEER_DELTA_SPECS:
+    if key in src and not isinstance(src[key], bool):
+      try:
+        out[key] = max(lo, min(hi, int(round(float(src[key])))))
+      except (TypeError, ValueError):
+        pass
+  if out["turn_angle_deg"] < out["straight_angle_deg"] + 5:
+    out["turn_angle_deg"] = min(80, out["straight_angle_deg"] + 5)
+    if out["turn_angle_deg"] <= out["straight_angle_deg"]:
+      out["straight_angle_deg"] = max(5, out["turn_angle_deg"] - 5)
+  if out["turn_torque_pct"] < out["straight_torque_pct"] + 5:
+    out["turn_torque_pct"] = min(100, out["straight_torque_pct"] + 5)
+    if out["turn_torque_pct"] <= out["straight_torque_pct"]:
+      out["straight_torque_pct"] = max(10, out["turn_torque_pct"] - 5)
+  return out
 
 
 def normalize_lane_bias_config(raw) -> dict:
@@ -455,6 +504,19 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/steer_delta":
+      raw_cfg, mtime = _read_json_file(_STEER_DELTA_CONFIG_PATH)
+      cfg = normalize_steer_delta_config(raw_cfg) if mtime is not None else dict(DEFAULT_STEER_DELTA_CONFIG)
+      self._send_json({
+        "ok": True,
+        "config": cfg,
+        "defaults": DEFAULT_STEER_DELTA_CONFIG,
+        "specs": _serialize_specs(STEER_DELTA_SPECS),
+        "config_path": _STEER_DELTA_CONFIG_PATH,
+        "updated_at": mtime,
+        "server_ts": round(time.time(), 3),
+      })
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -570,6 +632,29 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "params": params, "context": _read_steer_context(), "params_dir": _PARAMS_DIR})
+      return
+
+    if path == "/api/steer_delta/reset":
+      cfg = dict(DEFAULT_STEER_DELTA_CONFIG)
+      try:
+        mtime = _write_json_atomic(_STEER_DELTA_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _STEER_DELTA_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/steer_delta":
+      body = self._read_json_body()
+      if body is None:
+        return
+      cfg = normalize_steer_delta_config(body)
+      try:
+        mtime = _write_json_atomic(_STEER_DELTA_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _STEER_DELTA_CONFIG_PATH, "updated_at": mtime})
       return
 
     self.send_error(404, "Not Found")

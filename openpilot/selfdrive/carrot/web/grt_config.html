@@ -1153,6 +1153,41 @@
 
       <section class="section">
         <div class="section__header">
+          <h2 class="section__title">직진 / 큰 회전 반응 속도 자동 분리 (핑퐁 방지)</h2>
+          <span class="section__hint">크루즈 상태와 무관하게 1초 내 바로 반영 · 기본 꺼짐</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">직진과 큰 회전의 감는/푸는 속도 따로 쓰기<span class="row-key">steer_delta_auto</span></div>
+              <p class="row-desc">
+                <strong>켬:</strong> 직진·완만한 커브에선 낮게 두어 <strong>핑퐁을 막고</strong>, 교차로 좌·우회전처럼 핸들이 많이 꺾이거나 목표 힘이 커질 때만 빠르게 감아줍니다.<br />
+                <strong>끔:</strong> 위 <code>CustomSteerDeltaUp</code> / <code>Down</code> 고정값만 사용합니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="직진과 큰 회전 반응 속도 자동 분리">
+              <input type="checkbox" id="sw-sd-enabled" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="cb-subcontrols" id="sd-controls">
+            <div id="sd-slider-grid"></div>
+            <div class="setting-row">
+              <p class="cb-preview" id="sd-preview">-</p>
+            </div>
+            <div class="setting-row">
+              <div class="util-row">
+                <button type="button" class="btn" id="btn-sd-copy">분리 설정 JSON 복사</button>
+                <button type="button" class="btn btn-danger" id="btn-sd-reset">분리 설정 기본값 복원</button>
+              </div>
+              <pre class="json-box" id="sd-json-preview">{}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
           <h2 class="section__title">증상별 빠른 이동</h2>
           <span class="section__hint">항목을 누르면 해당 슬라이더로 이동합니다</span>
         </div>
@@ -1176,6 +1211,10 @@
               <tr data-jump-st="CustomSteerMax">
                 <td>위 조정 후에도 최대 팔 힘 자체가 천장에 걸림<span class="guide-arrow">↗</span></td>
                 <td><button type="button" class="guide-link" data-jump-st-btn="CustomSteerMax">최대 팔 힘(천장)</button>을 <code>409 → 430 → 450</code>처럼 조금씩만 올려 조향 경고가 안 뜨는지 확인하세요.</td>
+              </tr>
+              <tr data-jump-st="sd-turn_delta_up">
+                <td>직진에서는 핑퐁 없이, 교차로 큰 회전에서만 빠르게 감고 싶음<span class="guide-arrow">↗</span></td>
+                <td><button type="button" class="guide-link" data-jump-st-btn="sd-turn_delta_up">직진/큰 회전 자동 분리</button>를 켜고 직진은 <code>3</code>, 큰 회전은 <code>5~6</code>으로 나눠 쓰세요.</td>
               </tr>
             </tbody>
           </table>
@@ -1831,8 +1870,92 @@
       savedJson: JSON.stringify(ST_DEFAULT),
       context: {},
     };
+    const SD_FALLBACK_SPECS = [
+      { key: "straight_delta_up", min: 1, max: 10, step: 1, unit: "", scale: 1, label: "직진 핸들 감는 속도" },
+      { key: "straight_delta_down", min: 1, max: 10, step: 1, unit: "", scale: 1, label: "직진 핸들 푸는 속도" },
+      { key: "turn_delta_up", min: 1, max: 10, step: 1, unit: "", scale: 1, label: "큰 회전 핸들 감는 속도" },
+      { key: "turn_delta_down", min: 1, max: 10, step: 1, unit: "", scale: 1, label: "큰 회전 핸들 푸는 속도" },
+      { key: "straight_angle_deg", min: 5, max: 45, step: 1, unit: "°", scale: 1, label: "직진 판정 최대 각도" },
+      { key: "turn_angle_deg", min: 10, max: 80, step: 1, unit: "°", scale: 1, label: "큰 회전 판정 각도" },
+      { key: "straight_torque_pct", min: 10, max: 70, step: 5, unit: "%", scale: 1, label: "직진 판정 목표 힘" },
+      { key: "turn_torque_pct", min: 25, max: 100, step: 5, unit: "%", scale: 1, label: "큰 회전 판정 목표 힘" },
+    ];
+    const SD_DEFAULT = {
+      enabled: false,
+      straight_delta_up: 3,
+      straight_delta_down: 7,
+      turn_delta_up: 5,
+      turn_delta_down: 7,
+      straight_angle_deg: 15,
+      turn_angle_deg: 30,
+      straight_torque_pct: 35,
+      turn_torque_pct: 70,
+    };
+    const SD_DOCS = {
+      straight_delta_up: {
+        title: "직진 · 완만한 커브에서 감는 속도",
+        desc: "평소 직진할 때 핸들이 미세하게 흔들리지 않도록 천천히 반응하는 속도입니다.",
+        low: "▼ 낮게 (1~2): 직진 핑퐁이 거의 없고 묵직함",
+        high: "▲ 높게 (4~5): 직진 반응이 빠르지만 미세 흔들림 가능",
+        detail: "니로 EV 기본값은 3입니다. 직진에서 살짝이라도 좌우로 까딱이면 2로 낮춰 보세요.",
+      },
+      straight_delta_down: {
+        title: "직진 · 완만한 커브에서 푸는 속도",
+        desc: "직진 중 보정하던 힘을 얼마나 빨리 놓아줄지 정합니다.",
+        low: "▼ 낮게 (3~5): 차분하게 풀림",
+        high: "▲ 높게 (7~10): 빠르게 풀리지만 반동이 생길 수 있음",
+        detail: "니로 EV 기본값은 7입니다.",
+      },
+      turn_delta_up: {
+        title: "교차로 · 큰 회전에서 감는 속도",
+        desc: "핸들을 많이 돌려야 하거나 회전 초입에 큰 힘이 필요할 때 빠르게 감아주는 속도입니다.",
+        low: "▼ 낮게 (3~4): 부드럽지만 큰 회전이 늦어 밀릴 수 있음",
+        high: "▲ 높게 (5~8): 교차로 진입에서 바로 강하게 감아줌",
+        detail: "보통 직진값보다 +2 ~ +3 높게(예: 직진 3 / 회전 5~6) 두면 핑퐁 없이 회전력만 좋아집니다. Panda 안전 상한은 10입니다.",
+      },
+      turn_delta_down: {
+        title: "교차로 · 큰 회전에서 푸는 속도",
+        desc: "큰 회전이 끝나고 핸들을 직선으로 되돌릴 때의 속도입니다.",
+        low: "▼ 낮게 (4~6): 부드럽게 펴짐",
+        high: "▲ 높게 (7~10): 빠르게 펴지지만 너무 높으면 출구에서 툭 풀림",
+        detail: "기본값은 7입니다. 직진값과 같거나 조금 높게 두는 것이 자연스럽습니다.",
+      },
+      straight_angle_deg: {
+        title: "직진으로 볼 최대 핸들 각도",
+        desc: "핸들 각도가 이 값 이하이면 위 '직진' 속도를 씁니다.",
+        low: "▼ 낮게 (8~12°): 조금만 꺾어도 회전 속도로 넘어가기 시작",
+        high: "▲ 높게 (18~30°): 완만한 커브까지 넓게 직진 안정 모드 유지",
+        detail: "기본값은 15°입니다. 큰 회전 각도보다 항상 최소 5° 작게 유지됩니다.",
+      },
+      turn_angle_deg: {
+        title: "큰 회전으로 볼 핸들 각도",
+        desc: "핸들 각도가 이 값 이상이면 '큰 회전' 속도를 100% 사용합니다.",
+        low: "▼ 낮게 (20~25°): 작은 커브에서도 일찍 회전 모드 진입",
+        high: "▲ 높게 (35~60°): 진짜 교차로 급회전에서만 회전 모드 사용",
+        detail: "기본값은 30°입니다. 직진~큰 회전 사이 구간에서는 비율대로 부드럽게 섞여 바뀝니다.",
+      },
+      straight_torque_pct: {
+        title: "직진으로 볼 목표 힘 비율",
+        desc: "핸들이 아직 0°라도 목표 힘이 이 비율 이하이면 직진 속도를 유지합니다.",
+        low: "▼ 낮게 (15~25%): 작은 커브 진입부터 반응이 빨라짐",
+        high: "▲ 높게 (40~55%): 평범한 고속도로 커브는 전부 직진 안정 모드 유지",
+        detail: "기본값은 35%입니다. 직진 중 핑퐁이 느껴지면 이 값을 40~45%로 살짝 올려 보세요.",
+      },
+      turn_torque_pct: {
+        title: "큰 회전으로 볼 목표 힘 비율",
+        desc: "교차로 진입 첫 순간처럼 핸들은 아직 0°지만 큰 힘이 필요할 때 바로 회전 모드를 켜는 기준입니다.",
+        low: "▼ 낮게 (45~60%): 회전 진입 반응이 더 빨라짐",
+        high: "▲ 높게 (75~95%): 거의 최대 힘이 필요할 때만 회전 모드 사용",
+        detail: "기본값은 70%입니다. 각도 조건과 목표 힘 조건 중 더 큰 쪽을 기준으로 즉시 전환됩니다.",
+      },
+    };
+    let sdState = {
+      specs: SD_FALLBACK_SPECS,
+      config: { ...SD_DEFAULT },
+      savedJson: JSON.stringify(SD_DEFAULT),
+    };
     function isStDirty() {
-      return JSON.stringify(stState.params) !== stState.savedJson;
+      return JSON.stringify(stState.params) !== stState.savedJson || JSON.stringify(sdState.config) !== sdState.savedJson;
     }
 
     const _origUpdateDirtyUi = updateDirtyUi;
@@ -2209,7 +2332,7 @@
 
     let jumpStTimer = null;
     function jumpToStParam(key, relatedKeys = []) {
-      const targetRow = document.getElementById(`st-row-${key}`);
+      const targetRow = document.getElementById(key.startsWith("sd-") ? `sd-row-${key.slice(3)}` : `st-row-${key}`);
       if (!targetRow) return;
       document.querySelectorAll("#panel-steer .setting-row.jump-highlight, #panel-steer .setting-row.jump-related").forEach((el) => {
         el.classList.remove("jump-highlight", "jump-related");
@@ -2217,21 +2340,165 @@
       targetRow.classList.add("jump-highlight");
       relatedKeys.forEach((rk) => {
         if (rk && rk !== key) {
-          const relRow = document.getElementById(`st-row-${rk}`);
+          const relRow = document.getElementById(rk.startsWith("sd-") ? `sd-row-${rk.slice(3)}` : `st-row-${rk}`);
           if (relRow) relRow.classList.add("jump-related");
         }
       });
       targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
-      const rng = document.getElementById(`st-rng-${key}`);
+      const rng = document.getElementById(key.startsWith("sd-") ? `sd-rng-${key.slice(3)}` : `st-rng-${key}`);
       if (rng) rng.focus({ preventScroll: true });
       clearTimeout(jumpStTimer);
       jumpStTimer = setTimeout(() => {
         targetRow.classList.remove("jump-highlight");
         relatedKeys.forEach((rk) => {
-          const relRow = document.getElementById(`st-row-${rk}`);
+          const relRow = document.getElementById(rk.startsWith("sd-") ? `sd-row-${rk.slice(3)}` : `st-row-${rk}`);
           if (relRow) relRow.classList.remove("jump-related");
         });
       }, 2200);
+    }
+
+    function updateSdPreview() {
+      const wrap = document.getElementById("sd-controls");
+      const el = document.getElementById("sd-preview");
+      if (!wrap || !el) return;
+      const c = sdState.config;
+      wrap.classList.toggle("is-off", !c.enabled);
+      if (!c.enabled) {
+        el.textContent = "꺼짐 · 위 CustomSteerDeltaUp / Down 고정값만 사용 중";
+        return;
+      }
+      el.textContent =
+        `직진 (각도 ≤ ${c.straight_angle_deg}° · 힘 ≤ ${c.straight_torque_pct}%): 감기 ${c.straight_delta_up} / 풀기 ${c.straight_delta_down}` +
+        `  →  큰 회전 (각도 ≥ ${c.turn_angle_deg}° 또는 힘 ≥ ${c.turn_torque_pct}%): 감기 ${c.turn_delta_up} / 풀기 ${c.turn_delta_down}`;
+    }
+
+    function renderSdSliders() {
+      const grid = document.getElementById("sd-slider-grid");
+      grid.innerHTML = "";
+      sdState.specs.forEach((spec) => {
+        const doc = SD_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
+        const val = sdState.config[spec.key] ?? 0;
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.id = `sd-row-${spec.key}`;
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${doc.title}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="sd-val-${spec.key}">${spec.unit ? `${Math.round(val)} ${spec.unit}` : Math.round(val)}</span>
+          </div>
+          <div class="slider-wrap">
+            <button type="button" class="step-btn" data-dir="-1" aria-label="${doc.title} 감소">−</button>
+            <span class="slider-bound">${spec.min}</span>
+            <input type="range" id="sd-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
+            <span class="slider-bound right">${spec.max}</span>
+            <button type="button" class="step-btn" data-dir="1" aria-label="${doc.title} 증가">+</button>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값 안내</summary><p>${doc.detail}</p></details>` : ""}
+        `;
+        const rng = row.querySelector("input");
+        const btnDec = row.querySelector('[data-dir="-1"]');
+        const btnInc = row.querySelector('[data-dir="1"]');
+        const syncBtns = (cur) => {
+          btnDec.disabled = cur <= spec.min;
+          btnInc.disabled = cur >= spec.max;
+        };
+        const applyVal = (next) => {
+          const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+          sdState.config[spec.key] = clamped;
+          rng.value = String(clamped);
+          syncBtns(clamped);
+          document.getElementById(`sd-val-${spec.key}`).textContent = spec.unit ? `${Math.round(clamped)} ${spec.unit}` : `${Math.round(clamped)}`;
+          updateSdPreview();
+          renderSdJson();
+          updateDirtyUi();
+        };
+        syncBtns(Number(val));
+        rng.addEventListener("input", () => applyVal(rng.value));
+        bindStepperButton(btnDec, -spec.step, (d) => applyVal(sdState.config[spec.key] + d));
+        bindStepperButton(btnInc, spec.step, (d) => applyVal(sdState.config[spec.key] + d));
+        grid.appendChild(row);
+      });
+      updateSdPreview();
+    }
+
+    function renderSdJson() {
+      document.getElementById("sd-json-preview").textContent = JSON.stringify(sdState.config, null, 2);
+    }
+
+    function renderSdAll() {
+      document.getElementById("sw-sd-enabled").checked = !!sdState.config.enabled;
+      renderSdSliders();
+      renderSdJson();
+      updateDirtyUi();
+    }
+
+    async function loadSteerDelta() {
+      try {
+        const res = await fetch("/api/steer_delta", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        sdState.specs = data.specs || SD_FALLBACK_SPECS;
+        sdState.config = { ...SD_DEFAULT, ...data.config };
+        sdState.savedJson = JSON.stringify(sdState.config);
+        renderSdAll();
+      } catch (err) {
+        showToast(`분리 설정 로드 실패: ${err.message}`, true);
+        renderSdAll();
+      }
+    }
+
+    async function saveSteerDelta() {
+      const res = await fetch("/api/steer_delta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sdState.config),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      sdState.config = { ...SD_DEFAULT, ...data.config };
+      sdState.savedJson = JSON.stringify(sdState.config);
+      renderSdAll();
+    }
+
+    async function resetSteerDelta() {
+      try {
+        const res = await fetch("/api/steer_delta/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        sdState.config = { ...SD_DEFAULT, ...data.config };
+        sdState.savedJson = JSON.stringify(sdState.config);
+        renderSdAll();
+        showToast("직진/큰 회전 분리 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    }
+
+    async function saveSteerTab() {
+      try {
+        const steerDirty = JSON.stringify(stState.params) !== stState.savedJson;
+        const sdDirty = JSON.stringify(sdState.config) !== sdState.savedJson;
+        if (steerDirty || !sdDirty) await saveSteer();
+        if (sdDirty) {
+          await saveSteerDelta();
+          showToast("직진/큰 회전 분리 설정 저장됨 (1초 내 반영)");
+        }
+        setBadge("ok", "저장됨");
+        updateDirtyUi();
+      } catch (err) {
+        showToast(`저장 실패: ${err.message}`, true);
+      }
+    }
+
+    async function reloadSteerTab() {
+      await Promise.all([loadSteer(), loadSteerDelta()]);
     }
 
     document.querySelectorAll("[data-jump-st]").forEach((tr) => {
@@ -2300,21 +2567,48 @@
       showToast(ok ? "차선 보정 JSON 복사 완료" : "복사 실패", !ok);
     });
 
+    document.getElementById("sw-sd-enabled").addEventListener("change", (e) => {
+      sdState.config.enabled = e.target.checked;
+      updateSdPreview();
+      renderSdJson();
+      updateDirtyUi();
+    });
+    document.getElementById("btn-sd-reset").addEventListener("click", resetSteerDelta);
+    document.getElementById("btn-sd-copy").addEventListener("click", async () => {
+      const text = JSON.stringify(sdState.config, null, 2);
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? "분리 설정 JSON 복사 완료" : "복사 실패", !ok);
+    });
+
     // Route sticky save/reload buttons to the active tab
     document.getElementById("btn-save").removeEventListener("click", saveToDevice);
     document.getElementById("btn-reload").removeEventListener("click", loadFromDevice);
     document.getElementById("btn-save").addEventListener("click", () => (
-      activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteer() : saveToDevice())
+      activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteerTab() : saveToDevice())
     ));
     document.getElementById("btn-reload").addEventListener("click", () => (
-      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? loadSteer() : loadFromDevice())
+      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? reloadSteerTab() : loadFromDevice())
     ));
 
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     loadFromDevice();
     loadLaneBias();
-    loadSteer();
+    reloadSteerTab();
   </script>
 </body>
 </html>
