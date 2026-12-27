@@ -758,7 +758,7 @@
 
     .top-tabs {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 4px;
       padding: 4px;
       background: var(--cw-bg-surface);
@@ -868,8 +868,9 @@
 
   <main class="container">
     <nav class="top-tabs" role="tablist" aria-label="GRT 설정 메뉴">
-      <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립 (Creep Fix)</button>
-      <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 중앙 보정 (모델별)</button>
+      <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립</button>
+      <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
+      <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
     </nav>
 
     <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
@@ -1107,6 +1108,96 @@
               <button type="button" class="btn btn-danger" id="btn-lb-reset">기본값 복원</button>
             </div>
             <pre class="json-box" id="lb-json-preview">{}</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="panel-steer" class="tab-panel" hidden style="display:grid; gap:22px;">
+      <section class="section">
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <div class="meta-cell__label">LateralTorqueCustom</div>
+            <div class="meta-cell__value" id="st-ctx-custom">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">AccelFactor (기기)</div>
+            <div class="meta-cell__value" id="st-ctx-af">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">순정내비 ATC 턴속도</div>
+            <div class="meta-cell__value" id="st-ctx-naviturn">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">MaxAngleFrames</div>
+            <div class="meta-cell__value" id="st-ctx-maf">-</div>
+          </div>
+        </div>
+        <div class="banner warn" id="st-custom-warn" hidden>
+          <strong>주의:</strong> 지금 기기의 <code>LateralTorqueCustom</code>이 꺼져 있어 <code>LateralTorqueKf</code> 값이 반영되지 않습니다.
+          <code>:7000</code> 설정에서 <code>LateralTorqueCustom = 1</code>로 켜야 적용됩니다.
+        </div>
+        <div class="banner">
+          <strong>공유 안내:</strong> 여기 값은 기기의 <code>/data/params/d/</code>에 직접 저장되어 <code>:7000</code>(Carrot Web)과 같은 값을 공유하며, 저장 후 약 0.5초 내 주행 제어에 반영됩니다.
+          <br /><code>CustomSteerMax</code>를 <code>409</code> 이상으로 올릴 때는 주차장·한산한 도로에서 조향 경고 여부를 먼저 확인하세요 (Panda 안전 상한 <code>512</code>).
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">좌·우회전 조향 조정 (6개)</h2>
+          <span class="section__hint">슬라이더 또는 − / + 버튼으로 1단계씩 미세 조정</span>
+        </div>
+        <div class="settings-list" id="st-slider-grid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">증상별 빠른 이동</h2>
+          <span class="section__hint">항목을 누르면 해당 슬라이더로 이동합니다</span>
+        </div>
+        <div class="settings-list">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th>느껴지는 증상 (클릭 시 이동)</th>
+                <th>추천 조정 순서</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-jump-st="AutoTurnControlSpeedTurn" data-related-st="CustomSteerDeltaUp">
+                <td>좌·우회전 속도가 빨라 바깥으로 밀림<span class="guide-arrow">↗</span></td>
+                <td><button type="button" class="guide-link" data-jump-st-btn="AutoTurnControlSpeedTurn">ATC 회전 목표 속도</button>를 <code>30 → 20~23</code>으로 먼저 낮춰 보세요.</td>
+              </tr>
+              <tr data-jump-st="CustomSteerDeltaUp" data-related-st="LateralTorqueKf">
+                <td>핸들이 천천히 감겨서 회전 타이밍을 놓침<span class="guide-arrow">↗</span></td>
+                <td><button type="button" class="guide-link" data-jump-st-btn="CustomSteerDeltaUp">핸들 감는 속도</button>를 <code>0(기본 3) → 4~5</code>로 올리고, 진입이 약하면 <button type="button" class="guide-link" data-jump-st-btn="LateralTorqueKf">진입 선제 토크</button>를 <code>100</code> 이상으로 맞춰 보세요.</td>
+              </tr>
+              <tr data-jump-st="SteerRatioRate">
+                <td>저속 회전에서 덜 꺾였는데 힘이 일찍 빠짐<span class="guide-arrow">↗</span></td>
+                <td><button type="button" class="guide-link" data-jump-st-btn="SteerRatioRate">조향비 배율</button>이 낮으면(예: <code>81</code>) 저속에서 과회전으로 오판할 수 있어 <code>95~100</code>으로 비교해 보세요.</td>
+              </tr>
+              <tr data-jump-st="CustomSteerMax">
+                <td>위 조정 후에도 최대 힘 자체가 부족함<span class="guide-arrow">↗</span></td>
+                <td><button type="button" class="guide-link" data-jump-st-btn="CustomSteerMax">최대 조향 토크 상한</button>을 <code>409 → 430 → 450</code>처럼 소폭씩만 올려 경고 여부를 확인하세요.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">백업 · 기본값</h2>
+          <span class="section__hint" id="st-params-dir">/data/params/d</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="util-row">
+              <button type="button" class="btn" id="btn-st-copy">JSON 복사</button>
+              <button type="button" class="btn btn-danger" id="btn-st-reset">기본값 복원</button>
+            </div>
+            <pre class="json-box" id="st-json-preview">{}</pre>
           </div>
         </div>
       </section>
@@ -1687,24 +1778,99 @@
       return JSON.stringify(lbState.config) !== lbState.savedJson;
     }
 
+    const ST_FALLBACK_SPECS = [
+      { key: "AutoTurnControlSpeedTurn", min: 0, max: 60, step: 1, unit: "km/h", scale: 1, label: "ATC 좌·우회전 목표 속도" },
+      { key: "CustomSteerDeltaUp", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 시 핸들 감는 속도 (0=기본 3)" },
+      { key: "CustomSteerDeltaDown", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 후 핸들 푸는 속도 (0=기본 7)" },
+      { key: "LateralTorqueKf", min: 0, max: 200, step: 1, unit: "", scale: 0.01, label: "커브/회전 진입 선제 토크" },
+      { key: "SteerRatioRate", min: 50, max: 150, step: 1, unit: "%", scale: 1, label: "조향비 배율" },
+      { key: "CustomSteerMax", min: 0, max: 512, step: 1, unit: "", scale: 1, label: "최대 조향 토크 상한 (0=기본 409)" },
+    ];
+    const ST_DEFAULT = {
+      AutoTurnControlSpeedTurn: 20,
+      CustomSteerDeltaUp: 0,
+      CustomSteerDeltaDown: 0,
+      LateralTorqueKf: 100,
+      SteerRatioRate: 100,
+      CustomSteerMax: 0,
+    };
+    const ST_DOCS = {
+      AutoTurnControlSpeedTurn: {
+        title: "좌·우회전 목표 속도 (ATC)",
+        desc: "외부 내비 자동 회전(ATC) 때 교차로를 도는 목표 속도입니다. 빠를수록 더 큰 핸들 힘이 필요합니다.",
+        low: "▼ 낮게 (15~22): 천천히 안정적으로 회전. 밀림이 크게 줄어듦",
+        high: "▲ 높게 (28~40): 빠르게 회전. 힘이 부족하면 바깥으로 밀릴 수 있음",
+        detail: "기본값은 20 km/h입니다. 니로 EV는 순정내비 ATC 턴속도(VehicleNaviAtcTurnSpeed)와 비슷하게 20~23 km/h부터 비교해 보세요.",
+      },
+      CustomSteerDeltaUp: {
+        title: "회전 시 핸들 감는 속도 (0 = 기본 3)",
+        desc: "핸들에 주는 토크를 0.01초(1프레임)마다 얼마나 빠르게 올릴지 정합니다.",
+        low: "▼ 낮게 (1~2): 아주 부드럽지만 교차로 진입에서 늦게 꺾임",
+        high: "▲ 높게 (4~10): 확 빠르게 감아줌. 너무 높으면 회전 초입이 거칠 수 있음",
+        detail: "0이면 차종 기본값(니로 EV = 3)을 씁니다. 3이면 최대 토크 409까지 1.36초 걸리며, 5면 0.82초로 단축됩니다. Panda 안전 상한은 10입니다.",
+      },
+      CustomSteerDeltaDown: {
+        title: "회전 후 핸들 푸는 속도 (0 = 기본 7)",
+        desc: "회전이 끝나거나 방향을 바꿀 때 토크를 얼마나 빠르게 줄일지 정합니다.",
+        low: "▼ 낮게 (2~5): 부드럽게 풀어 줌. 너무 낮으면 출구에서 늦게 펴짐",
+        high: "▲ 높게 (8~10): 빠르게 되돌려 줌. 너무 높으면 툭 풀릴 수 있음",
+        detail: "0이면 차종 기본값(니로 EV = 7)을 씁니다. Panda 안전 상한은 10입니다.",
+      },
+      LateralTorqueKf: {
+        title: "커브·회전 진입 선제 토크",
+        desc: "회전할 때 오차가 생기기 전에 미리 밀어주는 기본 힘입니다 (LateralTorqueCustom = 1일 때 적용).",
+        low: "▼ 낮게 (0.6~0.85): 초입 힘이 약해 커브 바깥으로 밀리기 쉬움",
+        high: "▲ 높게 (1.00~1.30): 진입하자마자 든든하게 꺾음. 너무 높으면 안쪽으로 파고듦",
+        detail: "저장값 100은 실제 계수 1.00입니다. 기본값은 100(1.00)입니다.",
+      },
+      SteerRatioRate: {
+        title: "조향비 배율",
+        desc: "자동 학습된 조향비(steerRatio)에 곱하는 비율(%)입니다. 저속 회전 곡률 계산에도 영향을 줍니다.",
+        low: "▼ 낮게 (70~85%): 저속 회전에서 실제보다 많이 꺾인 것으로 봐 토크를 일찍 줄일 수 있음",
+        high: "▲ 높게 (95~120%): 저속 회전에서 보정이 더 적극적으로 들어감",
+        detail: "기본값은 100%입니다. 18 km/h 미만 좌·우회전에서는 차량 모델 곡률(각도 / 조향비)이 섞여 쓰입니다.",
+      },
+      CustomSteerMax: {
+        title: "최대 조향 토크 상한 (0 = 기본 409)",
+        desc: "좌·우회전처럼 크게 꺾을 때 보낼 수 있는 절대 힘의 천장입니다.",
+        low: "▼ 0 또는 350~409: 차종 기본 범위(안정적). 0을 넣으면 기본값 409 사용",
+        high: "▲ 420~512: 더 큰 힘 허용 (차량 MDPS 한도 초과 시 조향 경고/차단 주의)",
+        detail: "실제 오동작 방지를 위해 1~199 사이 값은 저장 시 0 또는 200으로 자동 보정됩니다. Panda 안전 상한은 512이며, 409 초과는 한산한 곳에서 먼저 시험하세요.",
+      },
+    };
+    let stState = {
+      specs: ST_FALLBACK_SPECS,
+      params: { ...ST_DEFAULT },
+      savedJson: JSON.stringify(ST_DEFAULT),
+      context: {},
+    };
+    function isStDirty() {
+      return JSON.stringify(stState.params) !== stState.savedJson;
+    }
+
     const _origUpdateDirtyUi = updateDirtyUi;
     updateDirtyUi = function () {
       const el = document.getElementById("dirty-label");
-      const dirty = activeTab === "lane" ? isLbDirty() : isDirty();
+      const dirty = activeTab === "lane" ? isLbDirty() : (activeTab === "steer" ? isStDirty() : isDirty());
       el.classList.toggle("dirty", dirty);
       el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
     };
 
     function switchTab(tab) {
-      activeTab = tab === "lane" ? "lane" : "creep";
+      activeTab = tab === "lane" ? "lane" : (tab === "steer" ? "steer" : "creep");
       const isLane = activeTab === "lane";
-      document.getElementById("panel-creep").hidden = isLane;
+      const isSteer = activeTab === "steer";
+      const isCreep = activeTab === "creep";
+      document.getElementById("panel-creep").hidden = !isCreep;
       document.getElementById("panel-lane").hidden = !isLane;
-      document.getElementById("tab-btn-creep").classList.toggle("active", !isLane);
+      document.getElementById("panel-steer").hidden = !isSteer;
+      document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
-      document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(!isLane));
+      document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
+      document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
-      try { window.location.hash = isLane ? "lane" : "creep"; } catch (_) {}
+      document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
+      try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
     }
 
@@ -1919,8 +2085,207 @@
       }
     }
 
+    function stFmtVal(spec, raw) {
+      const n = Number(raw);
+      if (spec.key === "CustomSteerDeltaUp" && n === 0) return "기본 (3)";
+      if (spec.key === "CustomSteerDeltaDown" && n === 0) return "기본 (7)";
+      if (spec.key === "CustomSteerMax" && n === 0) return "기본 (409)";
+      if (spec.key === "LateralTorqueKf") return `${(n * 0.01).toFixed(2)} (${n})`;
+      return spec.unit ? `${Math.round(n)} ${spec.unit}` : `${Math.round(n)}`;
+    }
+
+    function renderStMeta() {
+      const ctx = stState.context || {};
+      const customOn = ctx.LateralTorqueCustom === "1";
+      document.getElementById("st-ctx-custom").textContent = ctx.LateralTorqueCustom ?? "-";
+      document.getElementById("st-ctx-af").textContent = ctx.LateralTorqueAccelFactor ?? "-";
+      document.getElementById("st-ctx-naviturn").textContent = ctx.VehicleNaviAtcTurnSpeed ? `${ctx.VehicleNaviAtcTurnSpeed} km/h` : "-";
+      document.getElementById("st-ctx-maf").textContent = ctx.MaxAngleFrames ?? "-";
+      document.getElementById("st-custom-warn").hidden = ctx.LateralTorqueCustom === undefined || ctx.LateralTorqueCustom === null || customOn;
+    }
+
+    function renderStSliders() {
+      const grid = document.getElementById("st-slider-grid");
+      grid.innerHTML = "";
+      stState.specs.forEach((spec) => {
+        const doc = ST_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
+        const val = stState.params[spec.key] ?? 0;
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.id = `st-row-${spec.key}`;
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${doc.title}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="st-val-${spec.key}">${stFmtVal(spec, val)}</span>
+          </div>
+          <div class="slider-wrap">
+            <button type="button" class="step-btn" data-dir="-1" aria-label="${doc.title} 감소">−</button>
+            <span class="slider-bound">${spec.min}</span>
+            <input type="range" id="st-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
+            <span class="slider-bound right">${spec.max}</span>
+            <button type="button" class="step-btn" data-dir="1" aria-label="${doc.title} 증가">+</button>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값과 안전 안내</summary><p>${doc.detail}</p></details>` : ""}
+        `;
+        const rng = row.querySelector("input");
+        const btnDec = row.querySelector('[data-dir="-1"]');
+        const btnInc = row.querySelector('[data-dir="1"]');
+        const syncBtns = (cur) => {
+          btnDec.disabled = cur <= spec.min;
+          btnInc.disabled = cur >= spec.max;
+        };
+        const applyVal = (next) => {
+          const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+          stState.params[spec.key] = clamped;
+          rng.value = String(clamped);
+          syncBtns(clamped);
+          document.getElementById(`st-val-${spec.key}`).textContent = stFmtVal(spec, clamped);
+          renderStJson();
+          updateDirtyUi();
+        };
+        syncBtns(Number(val));
+        rng.addEventListener("input", () => applyVal(rng.value));
+        bindStepperButton(btnDec, -spec.step, (d) => applyVal(stState.params[spec.key] + d));
+        bindStepperButton(btnInc, spec.step, (d) => applyVal(stState.params[spec.key] + d));
+        grid.appendChild(row);
+      });
+    }
+
+    function renderStJson() {
+      document.getElementById("st-json-preview").textContent = JSON.stringify(stState.params, null, 2);
+    }
+
+    function renderStAll() {
+      renderStMeta();
+      renderStSliders();
+      renderStJson();
+      updateDirtyUi();
+    }
+
+    async function loadSteer() {
+      try {
+        const res = await fetch("/api/steer", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        stState.specs = data.specs || ST_FALLBACK_SPECS;
+        stState.params = { ...ST_DEFAULT, ...data.params };
+        stState.savedJson = JSON.stringify(stState.params);
+        stState.context = data.context || {};
+        if (data.params_dir) document.getElementById("st-params-dir").textContent = data.params_dir;
+        renderStAll();
+      } catch (err) {
+        showToast(`조향 설정 로드 실패: ${err.message}`, true);
+        renderStAll();
+      }
+    }
+
+    async function saveSteer() {
+      try {
+        const res = await fetch("/api/steer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(stState.params),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        stState.params = { ...ST_DEFAULT, ...data.params };
+        stState.savedJson = JSON.stringify(stState.params);
+        stState.context = data.context || {};
+        setBadge("ok", "저장됨");
+        renderStAll();
+        showToast("조향 설정 저장됨 (/data/params/d 직접 반영)");
+      } catch (err) {
+        showToast(`저장 실패: ${err.message}`, true);
+      }
+    }
+
+    async function resetSteer() {
+      try {
+        const res = await fetch("/api/steer/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        stState.params = { ...ST_DEFAULT, ...data.params };
+        stState.savedJson = JSON.stringify(stState.params);
+        stState.context = data.context || {};
+        renderStAll();
+        showToast("조향 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    }
+
+    let jumpStTimer = null;
+    function jumpToStParam(key, relatedKeys = []) {
+      const targetRow = document.getElementById(`st-row-${key}`);
+      if (!targetRow) return;
+      document.querySelectorAll("#panel-steer .setting-row.jump-highlight, #panel-steer .setting-row.jump-related").forEach((el) => {
+        el.classList.remove("jump-highlight", "jump-related");
+      });
+      targetRow.classList.add("jump-highlight");
+      relatedKeys.forEach((rk) => {
+        if (rk && rk !== key) {
+          const relRow = document.getElementById(`st-row-${rk}`);
+          if (relRow) relRow.classList.add("jump-related");
+        }
+      });
+      targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      const rng = document.getElementById(`st-rng-${key}`);
+      if (rng) rng.focus({ preventScroll: true });
+      clearTimeout(jumpStTimer);
+      jumpStTimer = setTimeout(() => {
+        targetRow.classList.remove("jump-highlight");
+        relatedKeys.forEach((rk) => {
+          const relRow = document.getElementById(`st-row-${rk}`);
+          if (relRow) relRow.classList.remove("jump-related");
+        });
+      }, 2200);
+    }
+
+    document.querySelectorAll("[data-jump-st]").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("[data-jump-st-btn]")) return;
+        const key = tr.getAttribute("data-jump-st");
+        const rel = (tr.getAttribute("data-related-st") || "").split(",").filter(Boolean);
+        jumpToStParam(key, rel);
+      });
+    });
+    document.querySelectorAll("[data-jump-st-btn]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        jumpToStParam(btn.getAttribute("data-jump-st-btn"));
+      });
+    });
+
     document.getElementById("tab-btn-creep").addEventListener("click", () => switchTab("creep"));
     document.getElementById("tab-btn-lane").addEventListener("click", () => switchTab("lane"));
+    document.getElementById("tab-btn-steer").addEventListener("click", () => switchTab("steer"));
+    document.getElementById("btn-st-reset").addEventListener("click", resetSteer);
+    document.getElementById("btn-st-copy").addEventListener("click", async () => {
+      const text = JSON.stringify(stState.params, null, 2);
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? "조향 설정 JSON 복사 완료" : "복사 실패", !ok);
+    });
     document.getElementById("sw-lb-enabled").addEventListener("change", (e) => {
       lbState.config.enabled = e.target.checked;
       renderLbMeta();
@@ -1952,12 +2317,18 @@
     // Route sticky save/reload buttons to the active tab
     document.getElementById("btn-save").removeEventListener("click", saveToDevice);
     document.getElementById("btn-reload").removeEventListener("click", loadFromDevice);
-    document.getElementById("btn-save").addEventListener("click", () => (activeTab === "lane" ? saveLaneBias() : saveToDevice()));
-    document.getElementById("btn-reload").addEventListener("click", () => (activeTab === "lane" ? loadLaneBias() : loadFromDevice()));
+    document.getElementById("btn-save").addEventListener("click", () => (
+      activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteer() : saveToDevice())
+    ));
+    document.getElementById("btn-reload").addEventListener("click", () => (
+      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? loadSteer() : loadFromDevice())
+    ));
 
     if (window.location.hash === "#lane") switchTab("lane");
+    else if (window.location.hash === "#steer") switchTab("steer");
     loadFromDevice();
     loadLaneBias();
+    loadSteer();
   </script>
 </body>
 </html>

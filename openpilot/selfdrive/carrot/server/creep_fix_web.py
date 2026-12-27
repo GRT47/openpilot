@@ -55,6 +55,34 @@ LANE_BIAS_SPECS = (
   ("lookahead_sec", 5, 15, 1, "초", 0.1, "미리 보는 앞 시간"),
 )
 
+DEFAULT_STEER_PARAMS = {
+  "AutoTurnControlSpeedTurn": 20,
+  "CustomSteerDeltaUp": 0,
+  "CustomSteerDeltaDown": 0,
+  "LateralTorqueKf": 100,
+  "SteerRatioRate": 100,
+  "CustomSteerMax": 0,
+}
+
+STEER_SPECS = (
+  ("AutoTurnControlSpeedTurn", 0, 60, 1, "km/h", 1.0, "ATC 좌·우회전 목표 속도"),
+  ("CustomSteerDeltaUp", 0, 10, 1, "", 1.0, "회전 시 핸들 감는 속도 (0=기본 3)"),
+  ("CustomSteerDeltaDown", 0, 10, 1, "", 1.0, "회전 후 핸들 푸는 속도 (0=기본 7)"),
+  ("LateralTorqueKf", 0, 200, 1, "", 0.01, "커브/회전 진입 선제 토크"),
+  ("SteerRatioRate", 50, 150, 1, "%", 1.0, "조향비 배율"),
+  ("CustomSteerMax", 0, 512, 1, "", 1.0, "최대 조향 토크 상한 (0=기본 409)"),
+)
+
+_STEER_CONTEXT_KEYS = (
+  "LateralTorqueCustom",
+  "LateralTorqueAccelFactor",
+  "LateralTorqueKpV",
+  "LateralTorqueKiV",
+  "LateralTorqueFriction",
+  "MaxAngleFrames",
+  "VehicleNaviAtcTurnSpeed",
+)
+
 if _REPO_ROOT not in sys.path:
   sys.path.insert(0, _REPO_ROOT)
 
@@ -182,6 +210,60 @@ def _read_param_file(key: str) -> str | None:
       return val or None
   except OSError:
     return None
+
+
+def _write_param_file_atomic(key: str, value: int) -> None:
+  if key not in DEFAULT_STEER_PARAMS:
+    raise ValueError(f"unsupported param key: {key}")
+  os.makedirs(_PARAMS_DIR, exist_ok=True)
+  target = os.path.join(_PARAMS_DIR, key)
+  fd, tmp_path = tempfile.mkstemp(prefix=f".{key}_", suffix=".tmp", dir=_PARAMS_DIR)
+  try:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+      f.write(str(int(value)))
+      f.flush()
+      os.fsync(f.fileno())
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, target)
+  finally:
+    if os.path.exists(tmp_path):
+      try:
+        os.unlink(tmp_path)
+      except OSError:
+        pass
+
+
+def normalize_steer_params(raw, base: dict | None = None) -> dict:
+  src = raw if isinstance(raw, dict) else {}
+  out = dict(DEFAULT_STEER_PARAMS if base is None else base)
+  for key, lo, hi, *_ in STEER_SPECS:
+    if key in src and not isinstance(src[key], bool):
+      try:
+        v = max(lo, min(hi, int(round(float(src[key])))))
+      except (TypeError, ValueError):
+        continue
+      # Avoid unsafe near-zero steering cap that disables torque control
+      if key == "CustomSteerMax" and 0 < v < 200:
+        v = 0 if v < 100 else 200
+      out[key] = v
+  return out
+
+
+def _read_steer_params() -> dict:
+  out = dict(DEFAULT_STEER_PARAMS)
+  for key, lo, hi, *_ in STEER_SPECS:
+    raw = _read_param_file(key)
+    if raw is not None:
+      try:
+        v = max(lo, min(hi, int(round(float(raw)))))
+        out[key] = v
+      except ValueError:
+        pass
+  return out
+
+
+def _read_steer_context() -> dict:
+  return {key: _read_param_file(key) for key in _STEER_CONTEXT_KEYS}
 
 
 def normalize_lane_bias_config(raw) -> dict:
@@ -365,6 +447,17 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/steer":
+      self._send_json({
+        "ok": True,
+        "params": _read_steer_params(),
+        "defaults": DEFAULT_STEER_PARAMS,
+        "specs": _serialize_specs(STEER_SPECS),
+        "context": _read_steer_context(),
+        "params_dir": _PARAMS_DIR,
+        "server_ts": round(time.time(), 3),
+      })
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -454,6 +547,32 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "config": cfg, "config_path": _LANE_BIAS_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/steer/reset":
+      params = dict(DEFAULT_STEER_PARAMS)
+      try:
+        for key, val in params.items():
+          _write_param_file_atomic(key, val)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "params": params, "context": _read_steer_context(), "params_dir": _PARAMS_DIR})
+      return
+
+    if path == "/api/steer":
+      body = self._read_json_body()
+      if body is None:
+        return
+      current = _read_steer_params()
+      params = normalize_steer_params(body, base=current)
+      try:
+        for key, val in params.items():
+          _write_param_file_atomic(key, val)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "params": params, "context": _read_steer_context(), "params_dir": _PARAMS_DIR})
       return
 
     self.send_error(404, "Not Found")
