@@ -1,4 +1,5 @@
 import datetime
+import os
 import time
 
 from openpilot.cereal import log
@@ -14,6 +15,30 @@ from openpilot.system.version import RELEASE_BRANCHES
 
 HEAD_BUTTON_FONT_SIZE = 40
 HOME_PADDING = 8
+
+
+def _custom_home_logo_path() -> str | None:
+  data_dir = os.environ.get("CARROT_DATA_DIR", "/data/carrot")
+  path = os.path.join(data_dir, "state", "home_logo.png")
+  return path if os.path.isfile(path) else None
+
+
+class _FileIconWidget(Widget):
+  def __init__(self, image_path: str, size: tuple[int, int], opacity: float = 1.0):
+    super().__init__()
+    image = gui_app._load_image_from_path(image_path, size[0], size[1])
+    texture = gui_app._load_texture_from_image(image)
+    if texture.id == 0:
+      raise RuntimeError(f"failed to load icon texture: {image_path}")
+    self._texture = texture
+    self._opacity = opacity
+    self.set_rect(rl.Rectangle(0, 0, float(size[0]), float(size[1])))
+    self.set_enabled(False)
+
+  def _render(self, _) -> None:
+    color = rl.Color(255, 255, 255, int(self._opacity * 255))
+    src = rl.Rectangle(0, 0, self._texture.width, self._texture.height)
+    rl.draw_texture_pro(self._texture, src, self._rect, rl.Vector2(0, 0), 0.0, color)
 
 NetworkType = log.DeviceState.NetworkType
 
@@ -98,7 +123,15 @@ class MiciHomeLayout(Widget):
     self._ip_address = "Offline"
 
     self._settings_icon = IconWidget("icons_mici/settings.png", (48, 48), opacity=0.9)
-    self._carrot_web_icon = IconWidget("icons/carrot_web.png", (48, 48), opacity=0.9)
+    custom_logo = _custom_home_logo_path()
+    self._carrot_web_icon = None
+    if custom_logo is not None:
+      try:
+        self._carrot_web_icon = _FileIconWidget(custom_logo, (48, 48), opacity=0.9)
+      except Exception:
+        self._carrot_web_icon = None
+    if self._carrot_web_icon is None:
+      self._carrot_web_icon = IconWidget("icons/carrot_web.png", (48, 48), opacity=0.9)
     self._experimental_icon = IconWidget("icons_mici/experimental_mode.png", (48, 48))
     self._mic_icon = IconWidget("icons_mici/microphone.png", (32, 46))
 
