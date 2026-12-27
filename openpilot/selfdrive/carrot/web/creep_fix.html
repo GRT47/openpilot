@@ -517,8 +517,49 @@
       font-weight: 600;
       width: 34%;
     }
-    .guide-table td:last-child {
-      color: var(--cw-fg-muted);
+    .guide-table tbody tr {
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+    @media (hover: hover) {
+      .guide-table tbody tr:hover {
+        background: rgba(40, 39, 38, 0.55);
+      }
+    }
+    .guide-link {
+      display: inline;
+      padding: 1px 6px;
+      margin: 0 1px;
+      border-radius: var(--cw-radius-sm);
+      border: 1px solid rgba(245, 131, 79, 0.35);
+      background: var(--cw-accent-soft);
+      color: var(--cw-accent-fg);
+      font-family: var(--cw-sans);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    .guide-link:hover {
+      background: rgba(245, 131, 79, 0.24);
+      border-color: var(--cw-accent);
+    }
+    .guide-arrow {
+      color: var(--cw-accent-fg);
+      font-weight: 700;
+      margin-left: 4px;
+    }
+    .setting-row.jump-highlight {
+      background: rgba(245, 131, 79, 0.12);
+      box-shadow: inset 0 0 0 2px var(--cw-accent);
+    }
+    .setting-row.jump-related {
+      background: rgba(245, 131, 79, 0.05);
+      box-shadow: inset 0 0 0 1px rgba(245, 131, 79, 0.45);
+    }
+    .setting-row {
+      scroll-margin-top: 76px;
+      scroll-margin-bottom: 96px;
     }
 
     /* JSON preview & utility buttons */
@@ -735,36 +776,36 @@
     <section class="section">
       <div class="section__header">
         <h2 class="section__title">증상별 빠른 조정 가이드</h2>
-        <span class="section__hint">한 번에 1개 항목만 소폭(2~4단계) 조정 후 확인 권장</span>
+        <span class="section__hint">증상이나 항목을 누르면 해당 슬라이더로 바로 이동합니다</span>
       </div>
       <div class="settings-list">
         <table class="guide-table">
           <thead>
             <tr>
-              <th>느껴지는 증상</th>
+              <th>느껴지는 증상 (클릭 시 이동)</th>
               <th>이 항목부터 조정해 보세요</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td>시속 5km 아래에서 계속 기어가며 늦게 멈춤</td>
-              <td><strong>아주 느릴 때 브레이크 더 밟는 힘</strong>을 낮춰(-22 → -26) 제동을 조금 더 주세요. 언덕에서도 밀리면 <strong>잘 안 멈출 때 추가로 더 밟는 힘</strong>을 소폭 올려 보세요.</td>
+            <tr data-jump="creep_comp_gain" data-related="stop_boost_max">
+              <td>시속 5km 아래에서 계속 기어가며 늦게 멈춤<span class="guide-arrow">↗</span></td>
+              <td><button type="button" class="guide-link" data-jump-btn="creep_comp_gain">아주 느릴 때 브레이크 더 밟는 힘</button>을 낮춰(-22 → -26) 제동을 조금 더 주세요. 언덕에서도 밀리면 <button type="button" class="guide-link" data-jump-btn="stop_boost_max">잘 안 멈출 때 추가로 더 밟는 힘</button>을 소폭 올려 보세요.</td>
             </tr>
-            <tr>
-              <td>속도 줄이다가 중간에 브레이크가 잠깐 풀림</td>
-              <td><strong>이 속도 아래부터 저속 브레이크 도움 켜기</strong>를 조금 올려(52 → 58) 더 높은 속도부터 부드럽게 이어 주세요.</td>
+            <tr data-jump="creep_comp_end_kph">
+              <td>속도 줄이다가 중간에 브레이크가 잠깐 풀림<span class="guide-arrow">↗</span></td>
+              <td><button type="button" class="guide-link" data-jump-btn="creep_comp_end_kph">이 속도 아래부터 저속 브레이크 도움 켜기</button>를 조금 올려(52 → 58) 더 높은 속도부터 부드럽게 이어 주세요.</td>
             </tr>
-            <tr>
-              <td>딱 멈추는 순간 '턱' 하며 앞으로 쏠림</td>
-              <td><strong>완전히 멈추기 직전 브레이크 힘</strong>을 약하게(-28 → -24) 하거나, <strong>바퀴 멈춘 뒤 브레이크 잠그기까지 기다림</strong>을 늘려(120 → 160ms) 보세요.</td>
+            <tr data-jump="stop_feather_floor" data-related="standstill_debounce_ms">
+              <td>딱 멈추는 순간 '턱' 하며 앞으로 쏠림<span class="guide-arrow">↗</span></td>
+              <td><button type="button" class="guide-link" data-jump-btn="stop_feather_floor">완전히 멈추기 직전 브레이크 힘</button>을 약하게(-28 → -24) 하거나, <button type="button" class="guide-link" data-jump-btn="standstill_debounce_ms">바퀴 멈춘 뒤 브레이크 잠그기까지 기다림</button>을 늘려(120 → 160ms) 보세요.</td>
             </tr>
-            <tr>
-              <td>멈춘 직후(0.5초쯤 뒤) 한 번 더 까딱거림</td>
-              <td><strong>정차 직후 힘을 그대로 유지하는 시간</strong>을 늘리거나(280 → 340ms), <strong>정차 후 브레이크를 꽉 눌러주는 속도</strong>를 낮춰(18 → 14) 보세요.</td>
+            <tr data-jump="hold_wait_ms" data-related="hold_ramp_rate">
+              <td>멈춘 직후(0.5초쯤 뒤) 한 번 더 까딱거림<span class="guide-arrow">↗</span></td>
+              <td><button type="button" class="guide-link" data-jump-btn="hold_wait_ms">정차 직후 힘을 그대로 유지하는 시간</button>을 늘리거나(280 → 340ms), <button type="button" class="guide-link" data-jump-btn="hold_ramp_rate">정차 후 브레이크를 꽉 눌러주는 속도</button>를 낮춰(18 → 14) 보세요.</td>
             </tr>
-            <tr>
-              <td>차가 서 있는데 브레이크가 안 잠김 / 다른 차종 첫 테스트</td>
-              <td>차종마다 엔진·모터 힘 표시 숫자가 다릅니다. <strong>출발하려는 힘 감지 기준</strong>을 먼저 <code>0 (끄기)</code>으로 두고 확인해 보세요.</td>
+            <tr data-jump="launch_tqi_thresh">
+              <td>차가 서 있는데 브레이크가 안 잠김 / 다른 차종 첫 테스트<span class="guide-arrow">↗</span></td>
+              <td>차종마다 엔진·모터 힘 표시 숫자가 다릅니다. <button type="button" class="guide-link" data-jump-btn="launch_tqi_thresh">출발하려는 힘 감지 기준</button>을 먼저 <code>0 (끄기)</code>으로 두고 확인해 보세요.</td>
             </tr>
           </tbody>
         </table>
@@ -972,6 +1013,7 @@
         const val = state.params[spec.key];
         const row = document.createElement("div");
         row.className = "setting-row";
+        row.id = `row-${spec.key}`;
         row.innerHTML = `
           <div class="row-head">
             <div>
@@ -1139,6 +1181,42 @@
       } catch (err) {
         showToast(`JSON 오류: ${err.message}`, true);
       }
+    });
+
+    let jumpTimer = null;
+    function jumpToParam(key, relatedKeys = []) {
+      const targetRow = document.getElementById(`row-${key}`);
+      if (!targetRow) return;
+      document.querySelectorAll(".setting-row.jump-highlight, .setting-row.jump-related").forEach((el) => {
+        el.classList.remove("jump-highlight", "jump-related");
+      });
+      targetRow.classList.add("jump-highlight");
+      relatedKeys.forEach((rk) => {
+        if (rk && rk !== key) {
+          const relRow = document.getElementById(`row-${rk}`);
+          if (relRow) relRow.classList.add("jump-related");
+        }
+      });
+      targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      const rng = document.getElementById(`rng-${key}`);
+      if (rng) rng.focus({ preventScroll: true });
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(() => {
+        targetRow.classList.remove("jump-highlight");
+        relatedKeys.forEach((rk) => {
+          const relRow = document.getElementById(`row-${rk}`);
+          if (relRow) relRow.classList.remove("jump-related");
+        });
+      }, 2200);
+    }
+
+    document.querySelectorAll(".guide-table tbody tr[data-jump]").forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-jump-btn]");
+        const primary = btn ? btn.getAttribute("data-jump-btn") : tr.getAttribute("data-jump");
+        const allKeys = [tr.getAttribute("data-jump"), ...(tr.getAttribute("data-related") || "").split(",")].filter(Boolean);
+        jumpToParam(primary, allKeys.filter((k) => k !== primary));
+      });
     });
 
     if (window.location.port === "7001") {
