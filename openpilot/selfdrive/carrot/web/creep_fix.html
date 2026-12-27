@@ -1,307 +1,803 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CarrotPilot Creep Fix 실시간 튜닝 (/creep_fix)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Creep Fix · Carrot Web</title>
   <style>
+    /* Modern Carrot Web design tokens (semantic.dark + primitive) */
     :root {
       color-scheme: dark;
-      --bg: #0b0f17;
-      --card: #131b2e;
-      --card-alt: #18233c;
-      --border: #263554;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #ff8a36;
-      --accent-hover: #ffa35c;
-      --green: #34d399;
-      --green-bg: rgba(52, 211, 153, 0.14);
-      --red: #f87171;
-      --red-bg: rgba(248, 113, 113, 0.14);
-      --blue: #38bdf8;
-      --blue-bg: rgba(56, 189, 248, 0.12);
-      --code-bg: #080c14;
+      --cw-bg-canvas: #080707;
+      --cw-bg-surface: #100f0e;
+      --cw-bg-raised: #1b1a19;
+      --cw-bg-inset: #020202;
+      --cw-bg-hover: #282726;
+      --cw-bg-active: #42413f;
+
+      --cw-fg-default: #f7f5f3;
+      --cw-fg-muted: #cccac8;
+      --cw-fg-subtle: #9a9895;
+
+      --cw-border-subtle: #282726;
+      --cw-border-default: #42413f;
+      --cw-border-strong: #73716e;
+
+      --cw-accent: #f5834f;
+      --cw-accent-hover: #ffa77c;
+      --cw-accent-active: #e1652c;
+      --cw-accent-soft: #2a140d;
+      --cw-accent-fg: #ffa77c;
+      --cw-on-accent: #160904;
+
+      --cw-ok-fg: #86efac;
+      --cw-ok-bg: rgba(134, 239, 172, 0.10);
+      --cw-ok-border: rgba(134, 239, 172, 0.24);
+      --cw-warn-fg: #fcd34d;
+      --cw-warn-bg: rgba(252, 211, 77, 0.10);
+      --cw-warn-border: rgba(252, 211, 77, 0.24);
+      --cw-danger-fg: #fca5a5;
+      --cw-danger-bg: rgba(248, 113, 113, 0.10);
+      --cw-danger-border: rgba(248, 113, 113, 0.28);
+
+      --cw-radius-sm: 6px;
+      --cw-radius-md: 10px;
+      --cw-radius-lg: 12px;
+      --cw-radius-xl: 16px;
+      --cw-radius-full: 999px;
+      --cw-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --cw-sans: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
     }
-    * { box-sizing: border-box; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html {
+      scroll-padding-top: 72px;
+      scroll-padding-bottom: 92px;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
+    }
     body {
       margin: 0;
-      padding: 0;
-      background: radial-gradient(circle at 10% 0%, rgba(255, 138, 54, 0.10), transparent 34rem), var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      min-height: 100dvh;
+      background: var(--cw-bg-canvas);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-sans);
+      font-size: 14px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap {
-      width: min(920px, calc(100% - 24px));
+
+    /* Sticky appbar matching Carrot Web */
+    .appbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(8, 7, 7, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    .appbar__inner {
+      width: min(860px, calc(100% - 24px));
       margin: 0 auto;
-      padding: 20px 0 64px;
-    }
-    .topbar {
+      height: 56px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      flex-wrap: wrap;
-      margin-bottom: 18px;
-      padding: 12px 16px;
-      background: rgba(19, 27, 46, 0.9);
-      border: 1px solid var(--border);
-      border-radius: 14px;
     }
-    .topbar a {
-      color: var(--blue);
-      text-decoration: none;
-      font-weight: 700;
-      font-size: 13.5px;
-      padding: 6px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      background: var(--blue-bg);
-    }
-    .title {
-      font-size: 20px;
-      font-weight: 800;
-      margin: 0;
-    }
-    .sub {
-      color: var(--muted);
-      font-size: 13px;
-      margin: 4px 0 0;
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-      margin-bottom: 16px;
-    }
-    .card h2 {
-      font-size: 15.5px;
-      margin: 0 0 12px;
-      color: var(--accent);
-    }
-    .meta-row {
+    .appbar__left {
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 12.5px;
-      color: var(--muted);
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
-    .pill {
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--card-alt);
-      border: 1px solid var(--border);
-      color: var(--text);
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: var(--cw-radius-full);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-muted);
+      text-decoration: none;
+      font-size: 13px;
       font-weight: 600;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, color 0.12s ease;
     }
-    .pill.ok { color: var(--green); border-color: rgba(52, 211, 153, 0.35); background: var(--green-bg); }
-    .pill.err { color: var(--red); border-color: rgba(248, 113, 113, 0.35); background: var(--red-bg); }
-    .mode-grid {
+    .back-btn:hover { background: var(--cw-bg-hover); color: var(--cw-fg-default); }
+    .appbar__title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .conn-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--cw-radius-full);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-surface);
+      color: var(--cw-fg-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .conn-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cw-fg-subtle);
+    }
+    .conn-badge.ok { color: var(--cw-ok-fg); border-color: var(--cw-ok-border); background: var(--cw-ok-bg); }
+    .conn-badge.ok .conn-dot { background: var(--cw-ok-fg); }
+    .conn-badge.err { color: var(--cw-danger-fg); border-color: var(--cw-danger-border); background: var(--cw-danger-bg); }
+    .conn-badge.err .conn-dot { background: var(--cw-danger-fg); }
+
+    .container {
+      width: min(860px, calc(100% - 24px));
+      margin: 0 auto;
+      padding: 18px 0 108px;
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 22px;
+    }
+
+    /* Section labels matching Carrot Web settings layout */
+    .section {
+      display: grid;
       gap: 8px;
+    }
+    .section__header {
+      padding: 0 4px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .section__title {
+      margin: 0;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--cw-fg-subtle);
+      letter-spacing: 0.01em;
+    }
+    .section__hint {
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+    }
+
+    /* Grouped settings-list card (mirrors Carrot Web setting-row.css) */
+    .settings-list {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-xl);
+      overflow: hidden;
+    }
+    .setting-row {
+      padding: 14px 16px;
+      display: grid;
+      gap: 10px;
+      transition: background-color 0.12s ease;
+    }
+    .setting-row + .setting-row {
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .setting-row--inline {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 16px;
+    }
+    @media (hover: hover) {
+      .setting-row:hover {
+        background: rgba(40, 39, 38, 0.35);
+      }
+    }
+
+    .row-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .row-title {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--cw-fg-default);
+      line-height: 1.35;
+      word-break: keep-all;
+    }
+    .row-key {
+      display: inline-block;
+      margin-left: 6px;
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--cw-fg-subtle);
+    }
+    .row-desc {
+      margin: 3px 0 0;
+      font-size: 12.8px;
+      color: var(--cw-fg-muted);
+      line-height: 1.48;
+      word-break: keep-all;
+    }
+    .val-chip {
+      flex-shrink: 0;
+      font-family: var(--cw-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: var(--cw-radius-md);
+      background: var(--cw-bg-raised);
+      border: 1px solid var(--cw-border-subtle);
+      color: var(--cw-accent-fg);
+      white-space: nowrap;
+    }
+
+    /* Info chips row */
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-xl);
+      overflow: hidden;
+    }
+    .meta-cell {
+      padding: 12px 15px;
+      border-right: 1px solid var(--cw-border-subtle);
+      border-bottom: 1px solid var(--cw-border-subtle);
+      min-width: 0;
+    }
+    .meta-cell__label {
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      margin-bottom: 2px;
+    }
+    .meta-cell__value {
+      font-family: var(--cw-mono);
+      font-size: 12.5px;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .banner {
+      padding: 12px 14px;
+      border-radius: var(--cw-radius-lg);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-surface);
+      color: var(--cw-fg-muted);
+      font-size: 12.5px;
+      line-height: 1.5;
+      word-break: keep-all;
+    }
+    .banner strong { color: var(--cw-fg-default); }
+    .banner code {
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+      color: var(--cw-accent-fg);
+      background: var(--cw-accent-soft);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Segmented mode control */
+    .mode-seg {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 4px;
+      padding: 4px;
+      background: var(--cw-bg-inset);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-lg);
+    }
+    @media (max-width: 560px) {
+      .mode-seg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     .mode-btn {
-      background: var(--card-alt);
-      border: 2px solid var(--border);
-      color: var(--text);
-      padding: 10px 12px;
-      border-radius: 12px;
-      font-weight: 700;
-      font-size: 13.5px;
+      height: 36px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: var(--cw-radius-md);
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-sans);
+      font-size: 13px;
+      font-weight: 600;
       cursor: pointer;
-      text-align: center;
-      transition: all 0.12s ease;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, color 0.12s ease;
     }
+    .mode-btn:hover { color: var(--cw-fg-default); background: rgba(255,255,255,0.04); }
     .mode-btn.active {
-      border-color: var(--accent);
-      background: rgba(255, 138, 54, 0.14);
-      color: #fff;
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      box-shadow: inset 0 0 0 1px var(--cw-accent);
     }
-    .switch-grid {
+    .mode-summary {
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      background: var(--cw-bg-raised);
+      border: 1px solid var(--cw-border-subtle);
+      font-size: 12.5px;
+      color: var(--cw-fg-muted);
+      line-height: 1.5;
+      word-break: keep-all;
+    }
+    .mode-summary strong { color: var(--cw-accent-fg); }
+
+    /* Tactile toggle switch (Carrot Web style) */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 46px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+    .switch__track {
+      position: absolute;
+      inset: 0;
+      border-radius: var(--cw-radius-full);
+      background: var(--cw-bg-active);
+      border: 1px solid var(--cw-border-default);
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .switch__track::before {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: var(--cw-fg-default);
+      transition: transform 0.16s ease, background-color 0.16s ease;
+    }
+    .switch input:checked + .switch__track {
+      background: var(--cw-accent);
+      border-color: var(--cw-accent);
+    }
+    .switch input:checked + .switch__track::before {
+      transform: translateX(20px);
+      background: var(--cw-on-accent);
+    }
+    .switch input:focus-visible + .switch__track {
+      outline: 2px solid var(--cw-accent);
+      outline-offset: 2px;
+    }
+
+    /* Clean range slider */
+    .slider-wrap {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
       gap: 10px;
-      margin-top: 12px;
     }
-    .switch-item {
+    .slider-bound {
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+      min-width: 34px;
+    }
+    .slider-bound.right { text-align: right; }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 28px;
+      background: transparent;
+      cursor: pointer;
+      margin: 0;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: var(--cw-radius-full);
+      background: var(--cw-bg-hover);
+      border: 1px solid var(--cw-border-default);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      margin-top: -8px;
+      border-radius: 50%;
+      background: var(--cw-fg-default);
+      border: 2px solid var(--cw-accent);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]:active::-webkit-slider-thumb {
+      transform: scale(1.12);
+      background: var(--cw-accent);
+    }
+    input[type="range"]::-moz-range-track {
+      height: 6px;
+      border-radius: var(--cw-radius-full);
+      background: var(--cw-bg-hover);
+      border: 1px solid var(--cw-border-default);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--cw-fg-default);
+      border: 2px solid var(--cw-accent);
+    }
+
+    /* Direction impact grid (Low vs High) */
+    .impact-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 560px) {
+      .impact-grid { grid-template-columns: 1fr; }
+    }
+    .impact-box {
+      padding: 8px 10px;
+      border-radius: var(--cw-radius-md);
+      background: var(--cw-bg-raised);
+      border: 1px solid var(--cw-border-subtle);
+      font-size: 12px;
+      line-height: 1.42;
+      color: var(--cw-fg-muted);
+      word-break: keep-all;
+    }
+    .impact-box strong {
+      display: inline-block;
+      color: var(--cw-fg-default);
+      margin-right: 4px;
+      font-weight: 650;
+    }
+
+    /* Expandable guide (matches setting-guide in edit-setting.css) */
+    details.setting-guide {
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+    }
+    details.setting-guide summary {
+      cursor: pointer;
+      color: var(--cw-accent-fg);
+      font-weight: 600;
+      user-select: none;
+      width: fit-content;
+      padding: 2px 0;
+    }
+    details.setting-guide p {
+      margin: 6px 0 0;
+      padding: 9px 11px;
+      background: var(--cw-bg-inset);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-md);
+      color: var(--cw-fg-muted);
+      line-height: 1.5;
+      word-break: keep-all;
+    }
+
+    /* Symptom guide table */
+    .guide-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .guide-table th, .guide-table td {
+      padding: 10px 14px;
+      text-align: left;
+      vertical-align: top;
+      border-top: 1px solid var(--cw-border-subtle);
+      word-break: keep-all;
+    }
+    .guide-table thead th {
+      border-top: 0;
+      color: var(--cw-fg-subtle);
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .guide-table td:first-child {
+      color: var(--cw-fg-default);
+      font-weight: 600;
+      width: 34%;
+    }
+    .guide-table td:last-child {
+      color: var(--cw-fg-muted);
+    }
+
+    /* JSON preview & utility buttons */
+    .util-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    pre.json-box {
+      margin: 0;
+      padding: 12px 14px;
+      background: var(--cw-bg-inset);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-md);
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+      color: var(--cw-fg-muted);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 38px;
+      padding: 0 15px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-sans);
+      font-size: 13px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:hover { background: var(--cw-bg-hover); }
+    .btn:active { opacity: 0.85; }
+    .btn-primary {
+      background: var(--cw-accent);
+      border-color: var(--cw-accent);
+      color: var(--cw-on-accent);
+      font-weight: 750;
+    }
+    .btn-primary:hover { background: var(--cw-accent-hover); border-color: var(--cw-accent-hover); }
+    .btn-danger {
+      background: var(--cw-danger-bg);
+      border-color: var(--cw-danger-border);
+      color: var(--cw-danger-fg);
+    }
+    .btn-danger:hover { background: rgba(248, 113, 113, 0.18); }
+
+    /* Sticky bottom save bar */
+    .savebar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 40;
+      background: rgba(16, 15, 14, 0.94);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--cw-border-subtle);
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+    .savebar__inner {
+      width: min(860px, 100%);
+      margin: 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
-      background: var(--card-alt);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      gap: 12px;
-    }
-    .switch-item strong { display: block; font-size: 13.5px; }
-    .switch-item span { font-size: 12px; color: var(--muted); }
-    input[type="checkbox"] {
-      width: 22px;
-      height: 22px;
-      accent-color: var(--accent);
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .slider-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-      gap: 12px;
-    }
-    .slider-item {
-      background: var(--card-alt);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-    }
-    .slider-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-      margin-bottom: 6px;
-    }
-    .slider-head strong { font-size: 13.5px; }
-    .slider-val {
-      font-family: "JetBrains Mono", Consolas, monospace;
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--accent);
-    }
-    .slider-sub {
-      font-size: 11.5px;
-      color: var(--muted);
-      margin-top: 4px;
-    }
-    input[type="range"] {
-      width: 100%;
-      accent-color: var(--accent);
-      cursor: pointer;
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
       gap: 10px;
-      margin-top: 14px;
+      flex-wrap: wrap;
     }
-    button.btn {
-      border: none;
-      border-radius: 10px;
-      padding: 11px 18px;
-      font-weight: 800;
-      font-size: 14px;
-      cursor: pointer;
-      transition: transform 0.1s ease, opacity 0.1s ease;
-    }
-    button.btn:active { transform: scale(0.98); }
-    button.btn-primary { background: var(--accent); color: #111827; }
-    button.btn-primary:hover { background: var(--accent-hover); }
-    button.btn-sec { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); }
-    button.btn-danger { background: var(--red-bg); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.35); }
-    pre.json-box {
-      margin: 0;
-      padding: 14px;
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      font-family: "JetBrains Mono", Consolas, monospace;
+    .dirty-label {
       font-size: 12.5px;
-      overflow-x: auto;
-      color: #e2e8f0;
+      color: var(--cw-fg-subtle);
+      font-weight: 600;
     }
-    .note {
-      background: var(--blue-bg);
-      border-left: 4px solid var(--blue);
-      padding: 10px 14px;
-      border-radius: 0 10px 10px 0;
-      font-size: 12.5px;
-      color: #e0f2fe;
-      margin-top: 12px;
+    .dirty-label.dirty {
+      color: var(--cw-warn-fg);
     }
+    .savebar__actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
     .toast {
       position: fixed;
       left: 50%;
-      bottom: 20px;
+      bottom: 76px;
       transform: translateX(-50%);
-      padding: 10px 18px;
-      border-radius: 999px;
-      background: #0f172a;
-      border: 1px solid var(--green);
-      color: var(--green);
-      font-weight: 700;
-      font-size: 13.5px;
+      padding: 9px 16px;
+      border-radius: var(--cw-radius-full);
+      background: var(--cw-bg-raised);
+      border: 1px solid var(--cw-ok-border);
+      color: var(--cw-ok-fg);
+      font-size: 13px;
+      font-weight: 650;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.2s ease;
-      z-index: 999;
+      transition: opacity 0.18s ease;
+      z-index: 90;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     }
     .toast.show { opacity: 1; }
-    .toast.err { border-color: var(--red); color: var(--red); }
+    .toast.err { border-color: var(--cw-danger-border); color: var(--cw-danger-fg); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header class="topbar">
-      <div>
-        <h1 class="title">🥕 구형 CAN Creep Fix 실시간 튜닝</h1>
-        <p class="sub">브라우저에서 값을 조정해 저장하면 재부팅 없이 <strong>1Hz</strong> 주기로 기기에 반영됩니다.</p>
+  <header class="appbar">
+    <div class="appbar__inner">
+      <div class="appbar__left">
+        <a class="back-btn" id="home-link" href="/">← Carrot Web</a>
+        <h1 class="appbar__title">Creep Fix 튜닝</h1>
       </div>
-      <a id="home-link" href="/">← Carrot Web 홈</a>
-    </header>
+      <div class="conn-badge" id="status-badge">
+        <span class="conn-dot"></span>
+        <span id="status-text">연결 중...</span>
+      </div>
+    </div>
+  </header>
 
-    <section class="card">
-      <div class="meta-row">
-        <span class="pill" id="status-pill">기기 연결 확인 중...</span>
-        <span class="pill" id="meta-path">저장 경로: -</span>
-        <span class="pill" id="meta-vego">VEgoStopping: -</span>
-        <span class="pill" id="meta-sacc">StoppingAccel: -</span>
-        <span class="pill" id="meta-updated">저장 시각: -</span>
+  <main class="container">
+    <!-- Device info -->
+    <section class="section">
+      <div class="meta-grid">
+        <div class="meta-cell">
+          <div class="meta-cell__label">현재 적용 모드</div>
+          <div class="meta-cell__value" id="meta-mode">-</div>
+        </div>
+        <div class="meta-cell">
+          <div class="meta-cell__label">VEgoStopping (기기)</div>
+          <div class="meta-cell__value" id="meta-vego">-</div>
+        </div>
+        <div class="meta-cell">
+          <div class="meta-cell__label">StoppingAccel (기기)</div>
+          <div class="meta-cell__value" id="meta-sacc">-</div>
+        </div>
+        <div class="meta-cell">
+          <div class="meta-cell__label">마지막 저장</div>
+          <div class="meta-cell__value" id="meta-updated">-</div>
+        </div>
       </div>
-      <div class="note">
-        안전 보호: 저장된 값은 <strong>롱컨 비활성(<code style="color:#fbd38d;">LongCtrlState.off</code>) 상태일 때</strong> 자동으로 적용됩니다.
-        긴급 제동(<code style="color:#fbd38d;">aTarget &le; -1.0</code>) 즉시 홀드와 <code style="color:#fbd38d;">esp_ss</code> 시 <code style="color:#fbd38d;">a_boost=0</code> 동결은 안전 불변식으로 고정되어 있습니다.
+      <div class="banner">
+        <strong>재부팅 없이 1Hz 반영:</strong> 저장한 값은 <code>LongCtrlState.off</code> (롱컨 해제) 상태에서 안전하게 교체됩니다.
+        긴급 제동(<code>aTarget &le; -1.0</code>) 즉시 홀드와 바퀴 정지(<code>StandStill=1</code>) 후 <code>a_boost=0</code> 동결은 항상 고정됩니다.
       </div>
     </section>
 
-    <section class="card">
-      <h2>1. 동작 모드 &amp; 기본 스위치</h2>
-      <div class="mode-grid" id="mode-grid"></div>
-      <div class="switch-grid">
-        <label class="switch-item">
-          <div>
-            <strong>전 속도 ComfortBand = 0.0</strong>
-            <span>초반 감속 지연 제거 (Off 시 순정 ComfortBand 복귀)</span>
+    <!-- Mode & Switches -->
+    <section class="section">
+      <div class="section__header">
+        <h2 class="section__title">동작 모드 및 기본 스위치</h2>
+        <span class="section__hint">프리셋 선택 후 바로 저장하거나 슬라이더로 미세 조정</span>
+      </div>
+      <div class="settings-list">
+        <div class="setting-row">
+          <div class="row-head">
+            <div>
+              <div class="row-title">프리셋 모드<span class="row-key">mode</span></div>
+              <p class="row-desc">검증된 프리셋을 고르거나 슬라이더를 움직여 <strong>Custom</strong>으로 직접 맞춥니다.</p>
+            </div>
           </div>
-          <input type="checkbox" id="sw-zero-cb" />
-        </label>
-        <label class="switch-item">
+          <div class="mode-seg" id="mode-grid"></div>
+          <div class="mode-summary" id="mode-summary">-</div>
+        </div>
+
+        <div class="setting-row setting-row--inline">
           <div>
-            <strong>정차 직전 페더링 홀드</strong>
-            <span>StopReq=0 페더링 + 디바운스 + 평탄 대기 활성화</span>
+            <div class="row-title">전 속도 ComfortBand = 0.0<span class="row-key">zero_cb</span></div>
+            <p class="row-desc">
+              <strong>켬:</strong> 모든 속도에서 감속 명령 즉시 브레이크 개입 (초반 60→18 km/h 밀림 제거).<br />
+              <strong>끔:</strong> 순정 데드밴드(0.6~1.2 m/s²) 복귀 — 감속 시작이 2~5초 늦어질 수 있습니다.
+            </p>
           </div>
-          <input type="checkbox" id="sw-feather-hold" />
-        </label>
+          <label class="switch" aria-label="전 속도 ComfortBand = 0.0">
+            <input type="checkbox" id="sw-zero-cb" />
+            <span class="switch__track"></span>
+          </label>
+        </div>
+
+        <div class="setting-row setting-row--inline">
+          <div>
+            <div class="row-title">정차 직전 페더링 홀드<span class="row-key">feather_hold</span></div>
+            <p class="row-desc">
+              <strong>켬:</strong> 정차 직전 <code>StopReq=0</code> 압력 조절 + 디바운스 + 평탄 대기를 적용해 '턱' 충격을 줄입니다.<br />
+              <strong>끔:</strong> <code>stopping</code> 구간만 순정 동작으로 되돌립니다 (크립 상쇄·ComfortBand 설정은 유지).
+            </p>
+          </div>
+          <label class="switch" aria-label="정차 직전 페더링 홀드">
+            <input type="checkbox" id="sw-feather-hold" />
+            <span class="switch__track"></span>
+          </label>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>2. 차종별 튜닝 슬라이더 (조정 시 Custom 모드로 자동 전환)</h2>
-      <div class="slider-grid" id="slider-grid"></div>
-      <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-save">💾 기기에 즉시 저장</button>
-        <button type="button" class="btn btn-sec" id="btn-reload">↻ 기기 값 다시 읽기</button>
-        <button type="button" class="btn btn-sec" id="btn-copy">📋 JSON 복사</button>
-        <button type="button" class="btn btn-sec" id="btn-import">📥 JSON 붙여넣기</button>
-        <button type="button" class="btn btn-danger" id="btn-reset">↺ 기본값(v12a) 복원</button>
+    <!-- Tuning Sliders -->
+    <section class="section">
+      <div class="section__header">
+        <h2 class="section__title">차종별 세부 튜닝 (8개)</h2>
+        <span class="section__hint">슬라이더 조정 시 Custom 모드로 자동 전환 · 기준값: 니로 EV v12a</span>
+      </div>
+      <div class="settings-list" id="slider-grid"></div>
+    </section>
+
+    <!-- Symptom Quick Guide -->
+    <section class="section">
+      <div class="section__header">
+        <h2 class="section__title">증상별 빠른 조정 가이드</h2>
+        <span class="section__hint">한 번에 1개 항목만 소폭(2~4단계) 조정 후 확인 권장</span>
+      </div>
+      <div class="settings-list">
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th>체감 증상</th>
+              <th>우선 확인 · 조정 방법</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>5 km/h 이하에서 기어가며 잘 안 멈춤</td>
+              <td><strong>크립 상쇄 강도</strong>를 더 낮은 값(예: -22 → -26)으로 내리거나, 오르막/밀림이 있으면 <strong>추가 증압 한도</strong>를 소폭 올립니다.</td>
+            </tr>
+            <tr>
+              <td>회생제동이 꺼지는 구간에서 잠깐 풀림</td>
+              <td><strong>크립 상쇄 종료 차속</strong>을 차종 회생 컷오프 속도보다 살짝 높게(예: 52 → 58 km/h) 올려 봅니다.</td>
+            </tr>
+            <tr>
+              <td>바퀴가 멈추는 순간 '턱' 충격</td>
+              <td><strong>정지 직전 목표 감속도</strong>를 소폭 완화(예: -28 → -24)하거나, <strong>StandStill 디바운스</strong>를 120 → 160 ms로 늘려 봅니다.</td>
+            </tr>
+            <tr>
+              <td>멈춘 직후(0.2~0.5초 뒤) 뒤로 까딱임</td>
+              <td><strong>StopReq 후 평탄 대기</strong>를 280 → 340 ms로 늘리거나, <strong>홀드 증압 기울기</strong>를 18 → 14로 낮춰 봅니다.</td>
+            </tr>
+            <tr>
+              <td>정차 중 StopReq=1이 안 걸리거나 이상함</td>
+              <td>타 차종은 <code>TQI_SCC</code> 스케일이 다릅니다. <strong>재출발 감지 TQI_SCC</strong>를 먼저 <code>0 (비활성)</code>으로 두고 테스트하세요.</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
-    <section class="card">
-      <h2>3. 저장될 JSON 미리보기</h2>
-      <pre class="json-box" id="json-preview">{}</pre>
+    <!-- JSON & Tools -->
+    <section class="section">
+      <div class="section__header">
+        <h2 class="section__title">설정 백업 · 고급 JSON</h2>
+        <span class="section__hint" id="meta-path">/data/carrot/state/creep_fix_params.json</span>
+      </div>
+      <div class="settings-list">
+        <div class="setting-row">
+          <div class="util-row">
+            <button type="button" class="btn" id="btn-copy">JSON 복사</button>
+            <button type="button" class="btn" id="btn-import">JSON 붙여넣기</button>
+            <button type="button" class="btn btn-danger" id="btn-reset">기본값(v12a) 복원</button>
+          </div>
+          <pre class="json-box" id="json-preview">{}</pre>
+        </div>
+      </div>
     </section>
+  </main>
+
+  <div class="savebar">
+    <div class="savebar__inner">
+      <span class="dirty-label" id="dirty-label">저장된 값과 동일</span>
+      <div class="savebar__actions">
+        <button type="button" class="btn" id="btn-reload">다시 읽기</button>
+        <button type="button" class="btn btn-primary" id="btn-save">기기에 저장</button>
+      </div>
+    </div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -319,40 +815,91 @@
     ];
 
     const MODE_TEXT = {
-      off: "Off (순정)",
-      v11: "v11 (보존)",
-      v12a: "v12a (기본·12f)",
-      v12b: "v12b (16f)",
-      custom: "Custom (수동)",
+      off: "Off",
+      v11: "v11",
+      v12a: "v12a",
+      v12b: "v12b",
+      custom: "Custom",
     };
 
-    const SLIDER_HELP = {
-      creep_comp_gain: "EV/HEV/내연기관 크립 토크 상쇄량 (0에 가까울수록 약함)",
-      creep_comp_end_kph: "회생→유압 전환 속도에 맞춰 크립/저크 속도축 스케일",
-      stop_feather_floor: "0.2~0.5 km/h 정지 직전 최소 감속도 목표",
-      standstill_debounce_ms: "TCS13.StandStill 비트 이후 StopReq=1 대기 (10ms = 1f)",
-      hold_wait_ms: "StopReq=1 후 tqi/dc 컷 완료까지 aReq 평탄 유지 시간",
-      hold_ramp_rate: "평탄 대기 이후 -0.50까지 내리는 기울기",
-      stop_boost_max: "오르막/감속 부족 시 추가 증압 최대치 (esp_ss 시 0 동결)",
-      launch_tqi_thresh: "타 차종 TQI_SCC 스케일이 다르면 0으로 끄세요",
+    const MODE_DESC = {
+      off: "<strong>Off (순정):</strong> Creep Fix 제어를 모두 끕니다. ComfortBand와 정차 로직이 순정 상태로 돌아갑니다.",
+      v11: "<strong>v11 (기존 보존):</strong> 검증된 0 km/h 정지충격 소멸 기준선 (디바운스 120ms · 평탄 대기 0ms · 홀드 기울기 -0.25 m/s³ · TQI_SCC 조건 미사용).",
+      v12a: "<strong>v12a (기본 권장):</strong> 120ms(12f) 디바운스 + StopReq 후 280ms(28f) 평탄 대기 + -0.18 m/s³ 완만 램프. SR=0/SR=1 고착 방지와 pre-SR 강제 감압 제거가 포함됩니다.",
+      v12b: "<strong>v12b (늦은 StopReq 비교):</strong> v12a와 동일하지만 디바운스만 160ms(16f)로 늘려 잔여 감속을 조금 더 가라앉힌 뒤 StopReq=1에 진입합니다.",
+      custom: "<strong>Custom (직접 조정):</strong> 아래 8개 슬라이더 값으로 커브를 실시간 계산해 적용합니다. 안전 불변식(긴급 제동 즉시 홀드, StandStill 시 a_boost=0)은 그대로 유지됩니다.",
+    };
+
+    const PARAM_DOCS = {
+      creep_comp_gain: {
+        desc: "저속(5 km/h 이하)에서 모터·변속기가 앞으로 미는 크립 토크를 브레이크로 상쇄하는 세기입니다.",
+        low: "▼ 낮출수록 (-40쪽): 제동 강함 · 크립 억제 확실. 과하면 회생→유압 전환에서 울컥거림",
+        high: "▲ 높일수록 (0쪽): 부드러움 · 과하면 저속에서 기어가거나 정차 거리가 늘어짐",
+        detail: "니로 EV(v12a) 기본값은 -22 (-0.22 m/s²)입니다. 크립이 약한 내연기관/HEV는 -12 ~ -18, 크립이 강한 EV는 -22 ~ -28부터 시작하는 것을 권장합니다. 값 변경 시 크립 커브 전체가 같은 비율로 스케일됩니다.",
+      },
+      creep_comp_end_kph: {
+        desc: "크립 상쇄와 저속 jerk/블렌드 보조가 켜지기 시작하는 기준 차속입니다.",
+        low: "▼ 낮출수록 (30쪽): 더 낮은 속도에서만 개입. 회생이 일찍 끊기면 중간에 잠깐 풀림",
+        high: "▲ 높일수록 (90쪽): 더 높은 속도부터 일찍 개입. 과하면 중저속 감속감이 단단해짐",
+        detail: "니로 EV는 약 3.2 km/h 부근에서 회생제동이 끊겨 기본값 52 (5.2 km/h ≈ 1.45 m/s)를 사용합니다. 회생 컷오프 속도가 다른 HEV/EV는 그 속도보다 약 1.5~2 km/h 높게 맞추면 전환 공백이 줄어듭니다.",
+      },
+      stop_feather_floor: {
+        desc: "바퀴가 완전히 멎기 직전(0.2~0.5 km/h) 목표로 삼는 최소 브레이크 감속도입니다.",
+        low: "▼ 낮출수록 (-40쪽): 끝까지 강하게 잡아 칼정차. 과하면 정지 순간 '턱' 반동 증가",
+        high: "▲ 높일수록 (-15쪽): 직전에 힘을 빼 부드러움. 과하면 막판에 늘어지거나 밀릴 수 있음",
+        detail: "니로 EV(v12a) 기본값은 -28 (-0.28 m/s²)입니다. 이미 감속이 충분하면 이 값까지 억지로 내리누르지 않고 현재 감속도를 유지하도록 개선돼 있으며, 위에서 강하게 내려올 때 부드럽게 풀어주는 바닥 목표선 역할을 합니다.",
+      },
+      standstill_debounce_ms: {
+        desc: "TCS13.StandStill 정지 비트가 켜진 뒤 StopReq=1 홀드로 넘어가기까지 기다리는 시간입니다 (10ms = 1프레임).",
+        low: "▼ 짧을수록 (0ms쪽): 정차 홀드 빠른 체결. 비트가 조기 점등되는 차는 정지 충격 커짐",
+        high: "▲ 길수록 (250ms쪽): 바퀴·서스펜션이 더 가라앉은 뒤 체결. 과하면 홀드 전환이 늦어짐",
+        detail: "니로 EV 기본값은 120ms(v12a) / 160ms(v12b)입니다. 휠 펄스 대비 StandStill 신호가 일찍 켜지는 차종은 120~180ms가 유리합니다.",
+      },
+      hold_wait_ms: {
+        desc: "StopReq=1이 켜진 직후 브레이크 목표값(aReq)을 올리지 않고 평탄하게 기다리는 시간입니다.",
+        low: "▼ 짧을수록 (0ms쪽): 즉시 홀드 증압 시작. 모터 토크 컷과 겹쳐 2차 반동이 커질 수 있음",
+        high: "▲ 길수록 (500ms쪽): 구동 토크(tqi→0%) 해제 후 증압. 경사로에서는 압력 상승이 늦어질 수 있음",
+        detail: "니로 EV 실측에서 TQI_SCC 5.9%→0% 차단과 DCEnable 해제가 StopReq=1 직후 0.1~0.4초 사이에 일어나 기본값 280ms(28f)를 사용합니다. 긴급 제동(aTarget ≤ -1.0) 시에는 대기 없이 즉시 -0.50으로 체결됩니다.",
+      },
+      hold_ramp_rate: {
+        desc: "평탄 대기 후 최종 홀드 압력(StoppingAccel, 보통 -0.50)까지 내려가는 속도입니다.",
+        low: "▼ 낮출수록 (10쪽): 아주 완만하게 눌러줘 가장 부드러움. 경사로 고정 압력 도달이 느림",
+        high: "▲ 높일수록 (40쪽): 빠르게 홀드 압력 도달. 과하면 정지 직후 뒤로 당기는 까딱임 증가",
+        detail: "기본값 18은 초당 -0.18 m/s³ (-0.0018/frame)입니다. v11(25 = -0.25 m/s³)보다 약 28% 더 완만하게 눌러줍니다.",
+      },
+      stop_boost_max: {
+        desc: "정차 직전 실제 감속도가 부족할 때(오르막·강한 크립) 추가로 보강할 수 있는 최대 제동량입니다.",
+        low: "▼ 낮출수록 (0쪽): 보강 감소 · 평지 깔끔함. 오르막/크립 강한 차는 감속 부족 가능",
+        high: "▲ 높일수록 (30쪽): 감속 부족을 강하게 보강. 과하면 보정 타이밍에 울컥거림 가능",
+        detail: "기본값 18 (-0.18 m/s²)입니다. 바퀴 정지 비트(TCS13.StandStill=1)가 켜진 뒤에는 정지 반동에 브레이크를 더 밟지 않도록 자동으로 0으로 동결됩니다.",
+      },
+      launch_tqi_thresh: {
+        desc: "재출발로 판단할 TCS13.TQI_SCC 구동 토크 임계값입니다. 0으로 두면 이 조건을 끕니다.",
+        low: "▼ 낮출수록 (30~55): 작은 토크에도 재출발 판단. 차량 크립 값 이하로 낮추면 SR=0 고착 위험!",
+        high: "▲ 높일수록 (70~200): 확실한 출발 토크에만 반응. 약한 크립 재출발 감지가 다소 늦어짐",
+        detail: "타 차종 이식 시 가장 먼저 확인해야 할 항목입니다. 니로 EV는 정차 크립이 5.9%, 출발이 6.5% 이상이라 65(6.5%)를 사용합니다. 내연기관/HEV는 공회전 TQI_SCC 값이 전혀 다르므로 먼저 0(비활성)으로 두고 테스트한 뒤, 로그로 크립/출발 값을 확인해 설정하세요.",
+      },
+    };
+
+    const DEFAULT_OBJ = {
+      mode: "v12a",
+      zero_cb: true,
+      feather_hold: true,
+      creep_comp_gain: -22,
+      creep_comp_end_kph: 52,
+      stop_feather_floor: -28,
+      standstill_debounce_ms: 120,
+      hold_wait_ms: 280,
+      hold_ramp_rate: 18,
+      stop_boost_max: 18,
+      launch_tqi_thresh: 65,
     };
 
     let state = {
       specs: FALLBACK_SPECS,
       presets: {},
-      params: {
-        mode: "v12a",
-        zero_cb: true,
-        feather_hold: true,
-        creep_comp_gain: -22,
-        creep_comp_end_kph: 52,
-        stop_feather_floor: -28,
-        standstill_debounce_ms: 120,
-        hold_wait_ms: 280,
-        hold_ramp_rate: 18,
-        stop_boost_max: 18,
-        launch_tqi_thresh: 65,
-      },
+      savedJson: JSON.stringify(DEFAULT_OBJ),
+      params: { ...DEFAULT_OBJ },
     };
 
     let toastTimer = null;
@@ -362,7 +909,7 @@
       el.classList.toggle("err", isErr);
       el.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
     }
 
     function fmtVal(spec, raw) {
@@ -373,7 +920,18 @@
         return `${Math.round(v)} ${spec.unit}${extra}`;
       }
       const digits = spec.scale === 0.1 || spec.scale === -0.1 ? 1 : 2;
-      return `${v >= 0 && spec.key.includes("gain") ? "+" : ""}${v.toFixed(digits)} ${spec.unit}`;
+      return `${v.toFixed(digits)} ${spec.unit}`;
+    }
+
+    function isDirty() {
+      return JSON.stringify(state.params) !== state.savedJson;
+    }
+
+    function updateDirtyUi() {
+      const el = document.getElementById("dirty-label");
+      const dirty = isDirty();
+      el.classList.toggle("dirty", dirty);
+      el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
     }
 
     function renderModes() {
@@ -394,40 +952,52 @@
         };
         grid.appendChild(btn);
       });
+      document.getElementById("mode-summary").innerHTML = MODE_DESC[state.params.mode] || "";
     }
 
     function renderSliders() {
       const grid = document.getElementById("slider-grid");
       grid.innerHTML = "";
       state.specs.forEach((spec) => {
-        const wrap = document.createElement("div");
-        wrap.className = "slider-item";
+        const doc = PARAM_DOCS[spec.key] || { desc: "", low: "", high: "", detail: "" };
         const val = state.params[spec.key];
-        wrap.innerHTML = `
-          <div class="slider-head">
-            <strong>${spec.label}</strong>
-            <span class="slider-val" id="val-${spec.key}">${fmtVal(spec, val)}</span>
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${spec.label}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="val-${spec.key}">${fmtVal(spec, val)}</span>
           </div>
-          <input type="range" id="rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" />
-          <div class="slider-sub">${SLIDER_HELP[spec.key] || ""} (raw: ${spec.min} ~ ${spec.max})</div>
+          <div class="slider-wrap">
+            <span class="slider-bound">${spec.min}</span>
+            <input type="range" id="rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${spec.label}" />
+            <span class="slider-bound right">${spec.max}</span>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값 안내</summary><p>${doc.detail}</p></details>` : ""}
         `;
-        const rng = wrap.querySelector("input");
+        const rng = row.querySelector("input");
         rng.addEventListener("input", () => {
           state.params[spec.key] = Number(rng.value);
           state.params.mode = "custom";
           document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, state.params[spec.key]);
           renderModes();
           renderJson();
+          updateDirtyUi();
         });
-        grid.appendChild(wrap);
+        grid.appendChild(row);
       });
     }
 
     function renderSwitches() {
-      const cb = document.getElementById("sw-zero-cb");
-      const fh = document.getElementById("sw-feather-hold");
-      cb.checked = !!state.params.zero_cb;
-      fh.checked = !!state.params.feather_hold;
+      document.getElementById("sw-zero-cb").checked = !!state.params.zero_cb;
+      document.getElementById("sw-feather-hold").checked = !!state.params.feather_hold;
     }
 
     function renderJson() {
@@ -439,15 +1009,21 @@
       renderSwitches();
       renderSliders();
       renderJson();
+      updateDirtyUi();
+    }
+
+    function setBadge(kind, text) {
+      const b = document.getElementById("status-badge");
+      b.className = "conn-badge" + (kind ? ` ${kind}` : "");
+      document.getElementById("status-text").textContent = text;
     }
 
     function fmtTime(ts) {
       if (!ts) return "미저장 (기본값)";
-      return new Date(ts * 1000).toLocaleString("ko-KR");
+      return new Date(ts * 1000).toLocaleString("ko-KR", { hour12: false });
     }
 
     async function loadFromDevice() {
-      const pill = document.getElementById("status-pill");
       try {
         const res = await fetch("/api/creep_fix", { cache: "no-store" });
         const data = await res.json();
@@ -455,16 +1031,17 @@
         state.specs = data.specs || FALLBACK_SPECS;
         state.presets = data.presets || {};
         state.params = { ...data.params };
-        pill.className = "pill ok";
-        pill.textContent = `연결됨 · 현재 모드: ${state.params.mode}`;
-        document.getElementById("meta-path").textContent = `저장 경로: ${data.path}`;
-        document.getElementById("meta-vego").textContent = `VEgoStopping: ${data.device?.VEgoStopping ?? "-"}`;
-        document.getElementById("meta-sacc").textContent = `StoppingAccel: ${data.device?.StoppingAccel ?? "-"}`;
-        document.getElementById("meta-updated").textContent = `저장 시각: ${fmtTime(data.updated_at)}`;
+        state.savedJson = JSON.stringify(state.params);
+        setBadge("ok", "연결됨");
+        document.getElementById("meta-mode").textContent = state.params.mode;
+        document.getElementById("meta-path").textContent = data.path || "/data/carrot/state/creep_fix_params.json";
+        document.getElementById("meta-vego").textContent = data.device?.VEgoStopping ?? "-";
+        document.getElementById("meta-sacc").textContent = data.device?.StoppingAccel ?? "-";
+        document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
         renderAll();
       } catch (err) {
-        pill.className = "pill err";
-        pill.textContent = `로드 실패: ${err.message}`;
+        setBadge("err", "연결 실패");
+        showToast(`불러오기 실패: ${err.message}`, true);
         renderAll();
       }
     }
@@ -479,11 +1056,12 @@
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         state.params = { ...data.params };
-        document.getElementById("status-pill").className = "pill ok";
-        document.getElementById("status-pill").textContent = `저장됨 · 모드: ${state.params.mode}`;
-        document.getElementById("meta-updated").textContent = `저장 시각: ${fmtTime(data.updated_at)}`;
+        state.savedJson = JSON.stringify(state.params);
+        setBadge("ok", "저장됨");
+        document.getElementById("meta-mode").textContent = state.params.mode;
+        document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
         renderAll();
-        showToast("✓ 기기에 저장 완료 (롱컨 off 시 1초 내 반영)");
+        showToast("기기에 저장됨 (롱컨 off 상태에서 1초 내 반영)");
       } catch (err) {
         showToast(`저장 실패: ${err.message}`, true);
       }
@@ -495,10 +1073,12 @@
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         state.params = { ...data.params };
-        document.getElementById("meta-updated").textContent = `저장 시각: ${fmtTime(data.updated_at)}`;
-        document.getElementById("status-pill").textContent = `복원됨 · 모드: ${state.params.mode}`;
+        state.savedJson = JSON.stringify(state.params);
+        setBadge("ok", "복원됨");
+        document.getElementById("meta-mode").textContent = state.params.mode;
+        document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
         renderAll();
-        showToast("✓ 기본값(v12a)으로 복원 완료");
+        showToast("기본값(v12a)으로 복원되었습니다");
       } catch (err) {
         showToast(`복원 실패: ${err.message}`, true);
       }
@@ -521,16 +1101,18 @@
         try { ok = document.execCommand("copy"); } catch (_) {}
         document.body.removeChild(ta);
       }
-      showToast(ok ? "✓ JSON 복사 완료" : "복사 실패", !ok);
+      showToast(ok ? "JSON 복사 완료" : "복사 실패", !ok);
     }
 
     document.getElementById("sw-zero-cb").addEventListener("change", (e) => {
       state.params.zero_cb = e.target.checked;
       renderJson();
+      updateDirtyUi();
     });
     document.getElementById("sw-feather-hold").addEventListener("change", (e) => {
       state.params.feather_hold = e.target.checked;
       renderJson();
+      updateDirtyUi();
     });
     document.getElementById("btn-save").addEventListener("click", saveToDevice);
     document.getElementById("btn-reload").addEventListener("click", loadFromDevice);
@@ -544,7 +1126,7 @@
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("JSON 객체가 아닙니다");
         state.params = { ...state.params, ...parsed };
         renderAll();
-        showToast("✓ JSON 불러오기 완료 (저장을 눌러 기기에 반영)");
+        showToast("JSON 불러오기 완료 (기기에 저장을 눌러 반영하세요)");
       } catch (err) {
         showToast(`JSON 오류: ${err.message}`, true);
       }
