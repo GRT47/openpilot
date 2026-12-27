@@ -728,6 +728,12 @@
     .dirty-label.dirty {
       color: var(--cw-warn-fg);
     }
+    .dirty-label.ok {
+      color: var(--cw-ok-fg);
+    }
+    .dirty-label.err {
+      color: var(--cw-danger-fg);
+    }
     .savebar__actions {
       display: flex;
       align-items: center;
@@ -894,12 +900,12 @@
           <div class="meta-cell__value" id="meta-sacc">-</div>
         </div>
         <div class="meta-cell">
-          <div class="meta-cell__label">마지막 저장</div>
+          <div class="meta-cell__label">마지막 반영</div>
           <div class="meta-cell__value" id="meta-updated">-</div>
         </div>
       </div>
       <div class="banner">
-        <strong>크루즈 상태와 무관하게</strong> 저장하면 재부팅 없이 <strong>1초 안에</strong> 바로 적용됩니다.
+        <strong>크루즈 상태와 무관하게</strong> 변경하면 저장 버튼 없이도 재부팅 없이 <strong>1초 안에</strong> 바로 적용됩니다.
         급하게 멈춰야 할 때는 이 설정과 상관없이 항상 즉시 최대 힘으로 브레이크를 잡습니다.
       </div>
     </section>
@@ -908,7 +914,7 @@
     <section class="section">
       <div class="section__header">
         <h2 class="section__title">동작 모드 및 기본 스위치</h2>
-        <span class="section__hint">프리셋 선택 후 바로 저장하거나 슬라이더로 미세 조정</span>
+        <span class="section__hint">변경 즉시 자동 반영 (프리셋 · 스위치 · 슬라이더)</span>
       </div>
       <div class="settings-list">
         <div class="setting-row">
@@ -1064,7 +1070,7 @@
       <section class="section">
         <div class="section__header">
           <h2 class="section__title">기본 설정</h2>
-          <span class="section__hint">저장하면 1초 안에 주행 계획기에 반영됩니다</span>
+          <span class="section__hint">변경 즉시 자동 반영 · 1초 안에 주행 계획기에 적용됩니다</span>
         </div>
         <div class="settings-list">
           <div class="setting-row setting-row--inline">
@@ -1143,7 +1149,7 @@
           ② <strong>미리 꺾어주는 힘</strong>(<code>85 → 100</code>) →
           ③ <strong>조향비 비율</strong>(<code>81 → 100</code>) →
           그래도 모자라면 ④ <strong>최대 팔 힘</strong>(<code>409 → 430</code>) 순서로 바꿔 보세요.<br />
-          저장하면 재부팅 없이 <code>:7000</code>과 같은 값으로 약 0.5초 내 바로 반영됩니다. (최대 팔 힘을 <code>409</code> 이상으로 올릴 땐 한산한 곳에서 경고 여부를 먼저 확인하세요.)
+          변경하면 저장 버튼 없이 재부팅 없이 <code>:7000</code>과 같은 값으로 약 0.5초 내 바로 반영됩니다. (최대 팔 힘을 <code>409</code> 이상으로 올릴 땐 한산한 곳에서 경고 여부를 먼저 확인하세요.)
         </div>
       </section>
 
@@ -1310,10 +1316,10 @@
 
   <div class="savebar">
     <div class="savebar__inner">
-      <span class="dirty-label" id="dirty-label">저장된 값과 동일</span>
+      <span class="dirty-label ok" id="dirty-label">자동 반영 켜짐 · 기기와 동일</span>
       <div class="savebar__actions">
         <button type="button" class="btn" id="btn-reload">다시 읽기</button>
-        <button type="button" class="btn btn-primary" id="btn-save">기기에 저장</button>
+        <button type="button" class="btn btn-primary" id="btn-save" hidden>다시 저장</button>
       </div>
     </div>
   </div>
@@ -1482,11 +1488,314 @@
       return JSON.stringify(state.params) !== state.savedJson;
     }
 
+    const AUTO_SAVE_SLIDER_MS = 180;
+    const AUTO_SAVE_STEP_MS = 150;
+    const AUTO_SAVE_TEXT_MS = 350;
+
+    function makeAutoSaveChannel() {
+      return {
+        seq: 0,
+        timer: null,
+        inFlight: false,
+        inFlightPromise: null,
+        inFlightJson: null,
+        pending: false,
+        error: null,
+        lastSavedAt: null,
+        note: "",
+      };
+    }
+
+    const autoSaveState = {
+      creep: makeAutoSaveChannel(),
+      lane: makeAutoSaveChannel(),
+      steer: makeAutoSaveChannel(),
+      steer_delta: makeAutoSaveChannel(),
+      cutin: makeAutoSaveChannel(),
+    };
+
+    function fmtClock(tsMs) {
+      return new Date(tsMs).toLocaleTimeString("ko-KR", { hour12: false });
+    }
+
+    function channelNamesForTab(tab = activeTab) {
+      if (tab === "lane") return ["lane"];
+      if (tab === "steer") return ["steer", "steer_delta"];
+      if (tab === "cutin") return ["cutin"];
+      return ["creep"];
+    }
+
+    function getChannelJson(name) {
+      if (name === "creep") return JSON.stringify(state.params);
+      if (name === "lane") return JSON.stringify(lbState.config);
+      if (name === "steer") return JSON.stringify(stState.params);
+      if (name === "steer_delta") return JSON.stringify(sdState.config);
+      if (name === "cutin") return JSON.stringify(ciState.config);
+      return "";
+    }
+
+    function getChannelSavedJson(name) {
+      if (name === "creep") return state.savedJson;
+      if (name === "lane") return lbState.savedJson;
+      if (name === "steer") return stState.savedJson;
+      if (name === "steer_delta") return sdState.savedJson;
+      if (name === "cutin") return ciState.savedJson;
+      return "";
+    }
+
+    function isChannelDirty(name) {
+      return getChannelJson(name) !== getChannelSavedJson(name);
+    }
+
+    function getChannelEndpoint(name) {
+      if (name === "creep") return "/api/creep_fix";
+      if (name === "lane") return "/api/lane_bias";
+      if (name === "steer") return "/api/steer";
+      if (name === "steer_delta") return "/api/steer_delta";
+      if (name === "cutin") return "/api/cutin";
+      return null;
+    }
+
+    function syncControlInPlace(rngId, valId, rowId, spec, raw, text) {
+      const rng = document.getElementById(rngId);
+      if (rng && !rng.dataset.dragging) {
+        rng.value = String(raw);
+      }
+      const valEl = document.getElementById(valId);
+      if (valEl && (!rng || !rng.dataset.dragging)) {
+        valEl.textContent = text;
+      }
+      const row = document.getElementById(rowId);
+      if (row) {
+        const cur = Number(raw);
+        const dec = row.querySelector('[data-dir="-1"]');
+        const inc = row.querySelector('[data-dir="1"]');
+        if (dec) dec.disabled = cur <= spec.min;
+        if (inc) inc.disabled = cur >= spec.max;
+      }
+    }
+
+    function cancelAutoSave(name) {
+      const ch = autoSaveState[name];
+      if (!ch) return;
+      clearTimeout(ch.timer);
+      ch.timer = null;
+      ch.pending = false;
+      ch.error = null;
+      ch.note = "";
+      ch.seq += 1;
+    }
+
+    async function waitChannelIdle(name) {
+      const ch = autoSaveState[name];
+      if (ch && ch.inFlightPromise) {
+        try { await ch.inFlightPromise; } catch (_) {}
+      }
+    }
+
+    function setChannelNote(name, note) {
+      const ch = autoSaveState[name];
+      if (!ch) return;
+      ch.note = note || "";
+      updateDirtyUi();
+    }
+
+    function scheduleAutoSave(name, delayMs = AUTO_SAVE_SLIDER_MS) {
+      const ch = autoSaveState[name];
+      if (!ch) return;
+      ch.seq += 1;
+      ch.error = null;
+      ch.note = "";
+      ch.pending = true;
+      clearTimeout(ch.timer);
+      ch.timer = null;
+      updateDirtyUi();
+      if (delayMs <= 0) {
+        void drainAutoSave(name);
+      } else {
+        ch.timer = setTimeout(() => {
+          ch.timer = null;
+          void drainAutoSave(name);
+        }, delayMs);
+      }
+    }
+
+    function flushAutoSave(name) {
+      const ch = autoSaveState[name];
+      if (!ch) return;
+      clearTimeout(ch.timer);
+      ch.timer = null;
+      const curJson = getChannelJson(name);
+      if (ch.inFlight && curJson === ch.inFlightJson && !ch.pending) return;
+      if (!ch.pending && curJson === getChannelSavedJson(name) && !ch.error) return;
+      ch.pending = true;
+      ch.error = null;
+      ch.note = "";
+      updateDirtyUi();
+      void drainAutoSave(name);
+    }
+
+    async function performChannelSave(name, sentSeq) {
+      const ch = autoSaveState[name];
+      const url = getChannelEndpoint(name);
+      const bodyStr = getChannelJson(name);
+      ch.inFlightJson = bodyStr;
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (sentSeq !== ch.seq) return;
+
+        ch.error = null;
+        ch.note = "";
+        ch.lastSavedAt = Date.now();
+        if (name === "creep") {
+          state.params = { ...data.params };
+          state.savedJson = JSON.stringify(state.params);
+          document.getElementById("meta-mode").textContent = state.params.mode;
+          document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
+          document.getElementById("sw-zero-cb").checked = !!state.params.zero_cb;
+          document.getElementById("sw-feather-hold").checked = !!state.params.feather_hold;
+          state.specs.forEach((spec) => {
+            syncControlInPlace(`rng-${spec.key}`, `val-${spec.key}`, `row-${spec.key}`, spec, state.params[spec.key] ?? 0, fmtVal(spec, state.params[spec.key] ?? 0));
+          });
+          updateCbPreview();
+          renderModes();
+          renderJson();
+        } else if (name === "lane") {
+          lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: { ...(data.config?.model_overrides || {}) } };
+          lbState.savedJson = JSON.stringify(lbState.config);
+          document.getElementById("sw-lb-enabled").checked = !!lbState.config.enabled;
+          lbState.specs.forEach((spec) => {
+            const v = lbState.config[spec.key] ?? 0;
+            const rng = document.getElementById(`lb-rng-${spec.key}`);
+            if (rng && !rng.dataset.dragging) rng.value = String(v);
+            const valEl = document.getElementById(`lb-val-${spec.key}`);
+            if (valEl && (!rng || !rng.dataset.dragging)) valEl.textContent = lbFmtVal(spec, v);
+          });
+          renderLbMeta();
+          renderLbJson();
+        } else if (name === "steer") {
+          stState.params = { ...ST_DEFAULT, ...data.params };
+          stState.savedJson = JSON.stringify(stState.params);
+          stState.context = data.context || {};
+          renderStMeta();
+          stState.specs.forEach((spec) => {
+            const v = stState.params[spec.key] ?? 0;
+            syncControlInPlace(`st-rng-${spec.key}`, `st-val-${spec.key}`, `st-row-${spec.key}`, spec, v, stFmtVal(spec, v));
+          });
+          renderStJson();
+        } else if (name === "steer_delta") {
+          sdState.config = { ...SD_DEFAULT, ...data.config };
+          sdState.savedJson = JSON.stringify(sdState.config);
+          document.getElementById("sw-sd-enabled").checked = !!sdState.config.enabled;
+          sdState.specs.forEach((spec) => {
+            const v = sdState.config[spec.key] ?? 0;
+            syncControlInPlace(`sd-rng-${spec.key}`, `sd-val-${spec.key}`, `sd-row-${spec.key}`, spec, v, spec.unit ? `${Math.round(v)} ${spec.unit}` : `${Math.round(v)}`);
+          });
+          updateSdPreview();
+          renderSdJson();
+        } else if (name === "cutin") {
+          ciState.config = { ...CI_DEFAULT, ...data.config };
+          ciState.savedJson = JSON.stringify(ciState.config);
+          ciState.context = data.context || {};
+          document.getElementById("sw-ci-enabled").checked = !!ciState.config.enabled;
+          ciState.specs.forEach((spec) => {
+            const v = ciState.config[spec.key] ?? 0;
+            syncControlInPlace(`ci-rng-${spec.key}`, `ci-val-${spec.key}`, `ci-row-${spec.key}`, spec, v, ciFmtVal(spec, v));
+          });
+          renderCiMeta();
+          updateCiPreview();
+          renderCiJson();
+        }
+        setBadge("ok", "반영됨");
+      } catch (err) {
+        if (sentSeq !== ch.seq) return;
+        ch.error = err.message || "오류";
+        setBadge("err", "반영 실패");
+        showToast(`자동 반영 실패: ${ch.error}`, true);
+      }
+    }
+
+    function drainAutoSave(name) {
+      const ch = autoSaveState[name];
+      if (!ch) return Promise.resolve();
+      if (ch.inFlight) {
+        ch.pending = true;
+        return ch.inFlightPromise || Promise.resolve();
+      }
+      ch.pending = false;
+      ch.inFlight = true;
+      setBadge("ok", "반영 중");
+      updateDirtyUi();
+      const run = (async () => {
+        try {
+          while (true) {
+            const sentSeq = ch.seq;
+            await performChannelSave(name, sentSeq);
+            if (!ch.pending || ch.seq === sentSeq) break;
+            ch.pending = false;
+          }
+        } finally {
+          ch.inFlight = false;
+          ch.inFlightJson = null;
+          ch.inFlightPromise = null;
+          updateDirtyUi();
+        }
+      })();
+      ch.inFlightPromise = run;
+      return run;
+    }
+
+    function bindRangeAutoSave(rng, channelName, onValue, shouldDefer = null) {
+      rng.addEventListener("pointerdown", () => { rng.dataset.dragging = "1"; });
+      const endDrag = () => {
+        if (!rng.dataset.dragging) return;
+        delete rng.dataset.dragging;
+        flushAutoSave(channelName);
+      };
+      ["pointerup", "pointercancel", "blur"].forEach((ev) => rng.addEventListener(ev, endDrag));
+      rng.addEventListener("input", () => {
+        const val = onValue(rng.value);
+        if (shouldDefer && shouldDefer(val, !!rng.dataset.dragging)) return;
+        scheduleAutoSave(channelName, AUTO_SAVE_SLIDER_MS);
+      });
+      rng.addEventListener("change", () => {
+        delete rng.dataset.dragging;
+        onValue(rng.value);
+        flushAutoSave(channelName);
+      });
+    }
+
+    function flushAllPendingKeepalive() {
+      Object.keys(autoSaveState).forEach((name) => {
+        const ch = autoSaveState[name];
+        if (!ch.timer && !ch.pending && !isChannelDirty(name)) return;
+        clearTimeout(ch.timer);
+        ch.timer = null;
+        const url = getChannelEndpoint(name);
+        const body = getChannelJson(name);
+        try {
+          fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            keepalive: true,
+          }).catch(() => {});
+        } catch (_) {}
+      });
+    }
+
     function updateDirtyUi() {
       const el = document.getElementById("dirty-label");
       const dirty = isDirty();
+      el.classList.remove("ok", "err");
       el.classList.toggle("dirty", dirty);
-      el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
+      el.textContent = dirty ? "변경 중 · 곧 자동 반영" : "자동 반영 켜짐 · 기기와 동일";
     }
 
     function renderModes() {
@@ -1504,6 +1813,7 @@
             state.params.mode = m;
           }
           renderAll();
+          scheduleAutoSave("creep", 0);
         };
         grid.appendChild(btn);
       });
@@ -1610,11 +1920,18 @@
         document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, clamped);
         renderJson();
         updateDirtyUi();
+        return clamped;
       };
       syncBtns(Number(val));
-      rng.addEventListener("input", () => applyVal(rng.value));
-      bindStepperButton(btnDec, -spec.step, (d) => applyVal(state.params[spec.key] + d));
-      bindStepperButton(btnInc, spec.step, (d) => applyVal(state.params[spec.key] + d));
+      bindRangeAutoSave(rng, "creep", applyVal);
+      bindStepperButton(btnDec, -spec.step, (d) => {
+        applyVal(state.params[spec.key] + d);
+        scheduleAutoSave("creep", AUTO_SAVE_STEP_MS);
+      });
+      bindStepperButton(btnInc, spec.step, (d) => {
+        applyVal(state.params[spec.key] + d);
+        scheduleAutoSave("creep", AUTO_SAVE_STEP_MS);
+      });
       return row;
     }
 
@@ -1686,33 +2003,22 @@
     }
 
     async function saveToDevice() {
-      try {
-        const res = await fetch("/api/creep_fix", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state.params),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        state.params = { ...data.params };
-        state.savedJson = JSON.stringify(state.params);
-        setBadge("ok", "저장됨");
-        document.getElementById("meta-mode").textContent = state.params.mode;
-        document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
-        renderAll();
-        showToast("기기에 저장됨 (크루즈 상태와 무관하게 1초 내 반영)");
-      } catch (err) {
-        showToast(`저장 실패: ${err.message}`, true);
-      }
+      flushAutoSave("creep");
+      await waitChannelIdle("creep");
     }
 
     async function resetDevice() {
+      cancelAutoSave("creep");
+      const reqSeq = autoSaveState.creep.seq;
+      await waitChannelIdle("creep");
       try {
         const res = await fetch("/api/creep_fix/reset", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.creep.seq !== reqSeq) return;
         state.params = { ...data.params };
         state.savedJson = JSON.stringify(state.params);
+        autoSaveState.creep.lastSavedAt = Date.now();
         setBadge("ok", "복원됨");
         document.getElementById("meta-mode").textContent = state.params.mode;
         document.getElementById("meta-updated").textContent = fmtTime(data.updated_at);
@@ -1747,12 +2053,12 @@
       state.params.zero_cb = e.target.checked;
       updateCbPreview();
       renderJson();
-      updateDirtyUi();
+      scheduleAutoSave("creep", 0);
     });
     document.getElementById("sw-feather-hold").addEventListener("change", (e) => {
       state.params.feather_hold = e.target.checked;
       renderJson();
-      updateDirtyUi();
+      scheduleAutoSave("creep", 0);
     });
     document.getElementById("btn-save").addEventListener("click", saveToDevice);
     document.getElementById("btn-reload").addEventListener("click", loadFromDevice);
@@ -1766,7 +2072,8 @@
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("JSON 객체가 아닙니다");
         state.params = { ...state.params, ...parsed };
         renderAll();
-        showToast("JSON 불러오기 완료 (기기에 저장을 눌러 반영하세요)");
+        scheduleAutoSave("creep", 0);
+        showToast("JSON 불러오기 완료 · 자동 반영 중");
       } catch (err) {
         showToast(`JSON 오류: ${err.message}`, true);
       }
@@ -2090,12 +2397,43 @@
       return JSON.stringify(ciState.config) !== ciState.savedJson;
     }
 
-    const _origUpdateDirtyUi = updateDirtyUi;
     updateDirtyUi = function () {
       const el = document.getElementById("dirty-label");
-      const dirty = activeTab === "lane" ? isLbDirty() : (activeTab === "steer" ? isStDirty() : (activeTab === "cutin" ? isCiDirty() : isDirty()));
-      el.classList.toggle("dirty", dirty);
-      el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
+      const saveBtn = document.getElementById("btn-save");
+      const names = channelNamesForTab(activeTab);
+      const states = names.map((n) => autoSaveState[n]);
+      const errEntry = states.find((s) => s.error);
+      const noteEntry = states.find((s) => s.note);
+      const inFlight = states.some((s) => s.inFlight);
+      const pending = states.some((s) => s.pending || s.timer !== null);
+      const dirty = names.some((n) => isChannelDirty(n));
+      const latestTs = Math.max(0, ...states.map((s) => s.lastSavedAt || 0));
+
+      el.classList.remove("dirty", "ok", "err");
+      if (errEntry) {
+        el.classList.add("err");
+        el.textContent = `반영 실패: ${errEntry.error}`;
+        if (saveBtn) {
+          saveBtn.hidden = false;
+          saveBtn.textContent = "다시 저장";
+        }
+      } else if (noteEntry) {
+        el.classList.add("dirty");
+        el.textContent = noteEntry.note;
+        if (saveBtn) saveBtn.hidden = true;
+      } else if (inFlight) {
+        el.classList.add("dirty");
+        el.textContent = "기기에 반영 중…";
+        if (saveBtn) saveBtn.hidden = true;
+      } else if (pending || dirty) {
+        el.classList.add("dirty");
+        el.textContent = "변경 중 · 곧 자동 반영";
+        if (saveBtn) saveBtn.hidden = true;
+      } else {
+        el.classList.add("ok");
+        el.textContent = latestTs ? `자동 반영됨 · ${fmtClock(latestTs)}` : "자동 반영 켜짐 · 기기와 동일";
+        if (saveBtn) saveBtn.hidden = true;
+      }
     };
 
     function switchTab(tab) {
@@ -2169,11 +2507,18 @@
           document.getElementById(`lb-val-${spec.key}`).textContent = lbFmtVal(spec, clamped);
           renderLbJson();
           updateDirtyUi();
+          return clamped;
         };
         syncBtns(Number(val));
-        rng.addEventListener("input", () => applyVal(rng.value));
-        bindStepperButton(btnDec, -spec.step, (d) => applyVal(lbState.config[spec.key] + d));
-        bindStepperButton(btnInc, spec.step, (d) => applyVal(lbState.config[spec.key] + d));
+        bindRangeAutoSave(rng, "lane", applyVal);
+        bindStepperButton(btnDec, -spec.step, (d) => {
+          applyVal(lbState.config[spec.key] + d);
+          scheduleAutoSave("lane", AUTO_SAVE_STEP_MS);
+        });
+        bindStepperButton(btnInc, spec.step, (d) => {
+          applyVal(lbState.config[spec.key] + d);
+          scheduleAutoSave("lane", AUTO_SAVE_STEP_MS);
+        });
         grid.appendChild(row);
       });
     }
@@ -2215,12 +2560,14 @@
             delete lbState.config.model_overrides[key];
           } else {
             const n = Math.max(-30, Math.min(30, Math.round(Number(raw))));
-            if (Number.isFinite(n)) lbState.config.model_overrides[key] = n;
+            if (!Number.isFinite(n)) return;
+            lbState.config.model_overrides[key] = n;
           }
           renderLbMeta();
           renderLbJson();
-          updateDirtyUi();
+          scheduleAutoSave("lane", AUTO_SAVE_TEXT_MS);
         });
+        ["change", "blur"].forEach((ev) => inp.addEventListener(ev, () => flushAutoSave("lane")));
         const clr = row.querySelector("[data-clear-model]");
         if (clr) clr.addEventListener("click", () => clearLaneBias(key));
         box.appendChild(row);
@@ -2282,31 +2629,22 @@
     }
 
     async function saveLaneBias() {
-      try {
-        const res = await fetch("/api/lane_bias", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(lbState.config),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: { ...(data.config?.model_overrides || {}) } };
-        lbState.savedJson = JSON.stringify(lbState.config);
-        setBadge("ok", "저장됨");
-        renderLbAll();
-        showToast("차선 보정 설정 저장됨 (1초 내 자동 반영)");
-      } catch (err) {
-        showToast(`저장 실패: ${err.message}`, true);
-      }
+      flushAutoSave("lane");
+      await waitChannelIdle("lane");
     }
 
     async function resetLaneBias() {
+      cancelAutoSave("lane");
+      const reqSeq = autoSaveState.lane.seq;
+      await waitChannelIdle("lane");
       try {
         const res = await fetch("/api/lane_bias/reset", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.lane.seq !== reqSeq) return;
         lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: {} };
         lbState.savedJson = JSON.stringify(lbState.config);
+        autoSaveState.lane.lastSavedAt = Date.now();
         renderLbAll();
         showToast("차선 보정 설정을 기본값으로 복원했습니다");
       } catch (err) {
@@ -2398,11 +2736,30 @@
           document.getElementById(`st-val-${spec.key}`).textContent = stFmtVal(spec, clamped);
           renderStJson();
           updateDirtyUi();
+          return clamped;
         };
         syncBtns(Number(val));
-        rng.addEventListener("input", () => applyVal(rng.value));
-        bindStepperButton(btnDec, -spec.step, (d) => applyVal(stState.params[spec.key] + d));
-        bindStepperButton(btnInc, spec.step, (d) => applyVal(stState.params[spec.key] + d));
+        const isCapInvalid = (v) => spec.key === "CustomSteerMax" && v > 0 && v < 200;
+        bindRangeAutoSave(
+          rng,
+          "steer",
+          applyVal,
+          (v, dragging) => {
+            if (isCapInvalid(v) && dragging) {
+              setChannelNote("steer", "손을 떼면 0 또는 200으로 자동 보정됩니다");
+              return true;
+            }
+            return false;
+          },
+        );
+        bindStepperButton(btnDec, -spec.step, (d) => {
+          const v = applyVal(stState.params[spec.key] + d);
+          scheduleAutoSave("steer", isCapInvalid(v) ? 450 : AUTO_SAVE_STEP_MS);
+        });
+        bindStepperButton(btnInc, spec.step, (d) => {
+          const v = applyVal(stState.params[spec.key] + d);
+          scheduleAutoSave("steer", isCapInvalid(v) ? 450 : AUTO_SAVE_STEP_MS);
+        });
         if (DELTA_KEYS.has(spec.key)) {
           fixedGrid.appendChild(row);
         } else {
@@ -2440,33 +2797,23 @@
     }
 
     async function saveSteer() {
-      try {
-        const res = await fetch("/api/steer", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(stState.params),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        stState.params = { ...ST_DEFAULT, ...data.params };
-        stState.savedJson = JSON.stringify(stState.params);
-        stState.context = data.context || {};
-        setBadge("ok", "저장됨");
-        renderStAll();
-        showToast("조향 설정 저장됨 (/data/params/d 직접 반영)");
-      } catch (err) {
-        showToast(`저장 실패: ${err.message}`, true);
-      }
+      flushAutoSave("steer");
+      await waitChannelIdle("steer");
     }
 
     async function resetSteer() {
+      cancelAutoSave("steer");
+      const reqSeq = autoSaveState.steer.seq;
+      await waitChannelIdle("steer");
       try {
         const res = await fetch("/api/steer/reset", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.steer.seq !== reqSeq) return;
         stState.params = { ...ST_DEFAULT, ...data.params };
         stState.savedJson = JSON.stringify(stState.params);
         stState.context = data.context || {};
+        autoSaveState.steer.lastSavedAt = Date.now();
         renderStAll();
         showToast("조향 설정을 기본값으로 복원했습니다");
       } catch (err) {
@@ -2579,11 +2926,18 @@
           updateSdPreview();
           renderSdJson();
           updateDirtyUi();
+          return clamped;
         };
         syncBtns(Number(val));
-        rng.addEventListener("input", () => applyVal(rng.value));
-        bindStepperButton(btnDec, -spec.step, (d) => applyVal(sdState.config[spec.key] + d));
-        bindStepperButton(btnInc, spec.step, (d) => applyVal(sdState.config[spec.key] + d));
+        bindRangeAutoSave(rng, "steer_delta", applyVal);
+        bindStepperButton(btnDec, -spec.step, (d) => {
+          applyVal(sdState.config[spec.key] + d);
+          scheduleAutoSave("steer_delta", AUTO_SAVE_STEP_MS);
+        });
+        bindStepperButton(btnInc, spec.step, (d) => {
+          applyVal(sdState.config[spec.key] + d);
+          scheduleAutoSave("steer_delta", AUTO_SAVE_STEP_MS);
+        });
         grid.appendChild(row);
       });
       updateSdPreview();
@@ -2616,25 +2970,22 @@
     }
 
     async function saveSteerDelta() {
-      const res = await fetch("/api/steer_delta", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sdState.config),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      sdState.config = { ...SD_DEFAULT, ...data.config };
-      sdState.savedJson = JSON.stringify(sdState.config);
-      renderSdAll();
+      flushAutoSave("steer_delta");
+      await waitChannelIdle("steer_delta");
     }
 
     async function resetSteerDelta() {
+      cancelAutoSave("steer_delta");
+      const reqSeq = autoSaveState.steer_delta.seq;
+      await waitChannelIdle("steer_delta");
       try {
         const res = await fetch("/api/steer_delta/reset", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.steer_delta.seq !== reqSeq) return;
         sdState.config = { ...SD_DEFAULT, ...data.config };
         sdState.savedJson = JSON.stringify(sdState.config);
+        autoSaveState.steer_delta.lastSavedAt = Date.now();
         renderSdAll();
         showToast("직진/큰 회전 분리 설정을 기본값으로 복원했습니다");
       } catch (err) {
@@ -2643,19 +2994,10 @@
     }
 
     async function saveSteerTab() {
-      try {
-        const steerDirty = JSON.stringify(stState.params) !== stState.savedJson;
-        const sdDirty = JSON.stringify(sdState.config) !== sdState.savedJson;
-        if (steerDirty || !sdDirty) await saveSteer();
-        if (sdDirty) {
-          await saveSteerDelta();
-          showToast("직진/큰 회전 분리 설정 저장됨 (1초 내 반영)");
-        }
-        setBadge("ok", "저장됨");
-        updateDirtyUi();
-      } catch (err) {
-        showToast(`저장 실패: ${err.message}`, true);
-      }
+      flushAutoSave("steer");
+      flushAutoSave("steer_delta");
+      await Promise.all([waitChannelIdle("steer"), waitChannelIdle("steer_delta")]);
+      updateDirtyUi();
     }
 
     async function reloadSteerTab() {
@@ -2752,11 +3094,18 @@
           updateCiPreview();
           renderCiJson();
           updateDirtyUi();
+          return clamped;
         };
         syncBtns(Number(val));
-        rng.addEventListener("input", () => applyVal(rng.value));
-        bindStepperButton(btnDec, -spec.step, (d) => applyVal(ciState.config[spec.key] + d));
-        bindStepperButton(btnInc, spec.step, (d) => applyVal(ciState.config[spec.key] + d));
+        bindRangeAutoSave(rng, "cutin", applyVal);
+        bindStepperButton(btnDec, -spec.step, (d) => {
+          applyVal(ciState.config[spec.key] + d);
+          scheduleAutoSave("cutin", AUTO_SAVE_STEP_MS);
+        });
+        bindStepperButton(btnInc, spec.step, (d) => {
+          applyVal(ciState.config[spec.key] + d);
+          scheduleAutoSave("cutin", AUTO_SAVE_STEP_MS);
+        });
         grid.appendChild(row);
       });
       updateCiPreview();
@@ -2791,33 +3140,23 @@
     }
 
     async function saveCutIn() {
-      try {
-        const res = await fetch("/api/cutin", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(ciState.config),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        ciState.config = { ...CI_DEFAULT, ...data.config };
-        ciState.savedJson = JSON.stringify(ciState.config);
-        ciState.context = data.context || {};
-        setBadge("ok", "저장됨");
-        renderCiAll();
-        showToast("끼어들기 설정 저장됨 (크루즈 상태와 무관하게 1초 내 반영)");
-      } catch (err) {
-        showToast(`저장 실패: ${err.message}`, true);
-      }
+      flushAutoSave("cutin");
+      await waitChannelIdle("cutin");
     }
 
     async function resetCutIn() {
+      cancelAutoSave("cutin");
+      const reqSeq = autoSaveState.cutin.seq;
+      await waitChannelIdle("cutin");
       try {
         const res = await fetch("/api/cutin/reset", { method: "POST" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.cutin.seq !== reqSeq) return;
         ciState.config = { ...CI_DEFAULT, ...data.config };
         ciState.savedJson = JSON.stringify(ciState.config);
         ciState.context = data.context || {};
+        autoSaveState.cutin.lastSavedAt = Date.now();
         renderCiAll();
         showToast("끼어들기 설정을 기본값으로 복원했습니다");
       } catch (err) {
@@ -2834,7 +3173,7 @@
       renderCiMeta();
       updateCiPreview();
       renderCiJson();
-      updateDirtyUi();
+      scheduleAutoSave("cutin", 0);
     });
     document.getElementById("btn-ci-reset").addEventListener("click", resetCutIn);
     document.getElementById("btn-ci-copy").addEventListener("click", async () => {
@@ -2880,7 +3219,7 @@
       lbState.config.enabled = e.target.checked;
       renderLbMeta();
       renderLbJson();
-      updateDirtyUi();
+      scheduleAutoSave("lane", 0);
     });
     document.getElementById("btn-lb-reset").addEventListener("click", resetLaneBias);
     document.getElementById("btn-lb-clear").addEventListener("click", () => clearLaneBias(""));
@@ -2908,7 +3247,7 @@
       sdState.config.enabled = e.target.checked;
       updateSdPreview();
       renderSdJson();
-      updateDirtyUi();
+      scheduleAutoSave("steer_delta", 0);
     });
     document.getElementById("btn-sd-reset").addEventListener("click", resetSteerDelta);
     document.getElementById("btn-sd-copy").addEventListener("click", async () => {
@@ -2931,15 +3270,27 @@
       showToast(ok ? "분리 설정 JSON 복사 완료" : "복사 실패", !ok);
     });
 
-    // Route sticky save/reload buttons to the active tab
+    // Route sticky retry/reload buttons to the active tab
     document.getElementById("btn-save").removeEventListener("click", saveToDevice);
     document.getElementById("btn-reload").removeEventListener("click", loadFromDevice);
     document.getElementById("btn-save").addEventListener("click", () => (
       activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteerTab() : (activeTab === "cutin" ? saveCutIn() : saveToDevice()))
     ));
-    document.getElementById("btn-reload").addEventListener("click", () => (
-      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? reloadSteerTab() : (activeTab === "cutin" ? loadCutIn() : loadFromDevice()))
-    ));
+    document.getElementById("btn-reload").addEventListener("click", async () => {
+      const names = channelNamesForTab(activeTab);
+      names.forEach((n) => cancelAutoSave(n));
+      await Promise.all(names.map((n) => waitChannelIdle(n)));
+      if (activeTab === "lane") await loadLaneBias();
+      else if (activeTab === "steer") await reloadSteerTab();
+      else if (activeTab === "cutin") await loadCutIn();
+      else await loadFromDevice();
+      updateDirtyUi();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushAllPendingKeepalive();
+    });
+    window.addEventListener("pagehide", flushAllPendingKeepalive);
 
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
