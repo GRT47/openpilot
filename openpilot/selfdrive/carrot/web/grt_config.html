@@ -1145,7 +1145,7 @@
 
       <section class="section">
         <div class="section__header">
-          <h2 class="section__title">좌·우회전 조향 조정 (5개)</h2>
+          <h2 class="section__title">좌·우회전 조향 조정 (3개)</h2>
           <span class="section__hint">슬라이더 또는 − / + 버튼으로 1단계씩 미세 조정</span>
         </div>
         <div class="settings-list" id="st-slider-grid"></div>
@@ -1153,16 +1153,16 @@
 
       <section class="section">
         <div class="section__header">
-          <h2 class="section__title">직진 / 큰 회전 반응 속도 자동 분리 (핑퐁 방지)</h2>
-          <span class="section__hint">크루즈 상태와 무관하게 1초 내 바로 반영 · 기본 꺼짐</span>
+          <h2 class="section__title">핸들 감는 / 푸는 속도 (직진 · 큰 회전 분리)</h2>
+          <span class="section__hint">크루즈 상태와 무관하게 1초 내 바로 반영</span>
         </div>
         <div class="settings-list">
           <div class="setting-row setting-row--inline">
             <div>
               <div class="row-title">직진과 큰 회전의 감는/푸는 속도 따로 쓰기<span class="row-key">steer_delta_auto</span></div>
               <p class="row-desc">
-                <strong>켬:</strong> 직진·완만한 커브에선 낮게 두어 <strong>핑퐁을 막고</strong>, 교차로 좌·우회전처럼 핸들이 많이 꺾이거나 목표 힘이 커질 때만 빠르게 감아줍니다.<br />
-                <strong>끔:</strong> 위 <code>CustomSteerDeltaUp</code> / <code>Down</code> 고정값만 사용합니다.
+                <strong>켬:</strong> 직진·완만한 커브에선 낮게 두어 <strong>핑퐁을 막고</strong>, 교차로 좌·우회전처럼 많이 꺾이거나 목표 힘이 커질 때만 빠르게 감아줍니다.<br />
+                <strong>끔:</strong> 아래 고정값(<code>CustomSteerDeltaUp</code> / <code>Down</code>) 2개만 사용합니다.
               </p>
             </div>
             <label class="switch" aria-label="직진과 큰 회전 반응 속도 자동 분리">
@@ -1170,10 +1170,12 @@
               <span class="switch__track"></span>
             </label>
           </div>
-          <div class="cb-subcontrols" id="sd-controls">
+          <div id="sd-fixed-grid" class="cb-subcontrols"></div>
+          <div class="cb-subcontrols" id="sd-controls" hidden>
             <div id="sd-slider-grid"></div>
             <div class="setting-row">
               <p class="cb-preview" id="sd-preview">-</p>
+              <p class="row-desc" style="margin-top:6px;">참고: 차선변경 중 <code>CustomSteerDeltaUpLC / DownLC</code>가 <code>0</code>이면 기존 기기 고정값을 참고합니다.</p>
             </div>
             <div class="setting-row">
               <div class="util-row">
@@ -2215,7 +2217,11 @@
 
     function renderStSliders() {
       const grid = document.getElementById("st-slider-grid");
+      const grid = document.getElementById("st-slider-grid");
+      const fixedGrid = document.getElementById("sd-fixed-grid");
+      const DELTA_KEYS = new Set(["CustomSteerDeltaUp", "CustomSteerDeltaDown"]);
       grid.innerHTML = "";
+      fixedGrid.innerHTML = "";
       stState.specs.forEach((spec) => {
         const doc = ST_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
         const val = stState.params[spec.key] ?? 0;
@@ -2263,7 +2269,11 @@
         rng.addEventListener("input", () => applyVal(rng.value));
         bindStepperButton(btnDec, -spec.step, (d) => applyVal(stState.params[spec.key] + d));
         bindStepperButton(btnInc, spec.step, (d) => applyVal(stState.params[spec.key] + d));
-        grid.appendChild(row);
+        if (DELTA_KEYS.has(spec.key)) {
+          fixedGrid.appendChild(row);
+        } else {
+          grid.appendChild(row);
+        }
       });
     }
 
@@ -2330,27 +2340,40 @@
       }
     }
 
+    function resolveStJumpKey(key) {
+      if (sdState.config.enabled) {
+        if (key === "CustomSteerDeltaUp") return "sd-turn_delta_up";
+        if (key === "CustomSteerDeltaDown") return "sd-turn_delta_down";
+      } else if (key.startsWith("sd-")) {
+        return key.includes("down") ? "CustomSteerDeltaDown" : "CustomSteerDeltaUp";
+      }
+      return key;
+    }
+
     let jumpStTimer = null;
     function jumpToStParam(key, relatedKeys = []) {
-      const targetRow = document.getElementById(key.startsWith("sd-") ? `sd-row-${key.slice(3)}` : `st-row-${key}`);
+      const resolvedKey = resolveStJumpKey(key);
+      const targetRow = document.getElementById(resolvedKey.startsWith("sd-") ? `sd-row-${resolvedKey.slice(3)}` : `st-row-${resolvedKey}`);
       if (!targetRow) return;
       document.querySelectorAll("#panel-steer .setting-row.jump-highlight, #panel-steer .setting-row.jump-related").forEach((el) => {
         el.classList.remove("jump-highlight", "jump-related");
       });
       targetRow.classList.add("jump-highlight");
-      relatedKeys.forEach((rk) => {
-        if (rk && rk !== key) {
+      relatedKeys.forEach((rawRk) => {
+        const rk = resolveStJumpKey(rawRk);
+        if (rk && rk !== resolvedKey) {
           const relRow = document.getElementById(rk.startsWith("sd-") ? `sd-row-${rk.slice(3)}` : `st-row-${rk}`);
           if (relRow) relRow.classList.add("jump-related");
         }
       });
       targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
-      const rng = document.getElementById(key.startsWith("sd-") ? `sd-rng-${key.slice(3)}` : `st-rng-${key}`);
+      const rng = document.getElementById(resolvedKey.startsWith("sd-") ? `sd-rng-${resolvedKey.slice(3)}` : `st-rng-${resolvedKey}`);
       if (rng) rng.focus({ preventScroll: true });
       clearTimeout(jumpStTimer);
       jumpStTimer = setTimeout(() => {
         targetRow.classList.remove("jump-highlight");
-        relatedKeys.forEach((rk) => {
+        relatedKeys.forEach((rawRk) => {
+          const rk = resolveStJumpKey(rawRk);
           const relRow = document.getElementById(rk.startsWith("sd-") ? `sd-row-${rk.slice(3)}` : `st-row-${rk}`);
           if (relRow) relRow.classList.remove("jump-related");
         });
@@ -2359,12 +2382,16 @@
 
     function updateSdPreview() {
       const wrap = document.getElementById("sd-controls");
+      const fixedWrap = document.getElementById("sd-fixed-grid");
       const el = document.getElementById("sd-preview");
-      if (!wrap || !el) return;
+      if (!wrap || !el || !fixedWrap) return;
       const c = sdState.config;
-      wrap.classList.toggle("is-off", !c.enabled);
-      if (!c.enabled) {
-        el.textContent = "꺼짐 · 위 CustomSteerDeltaUp / Down 고정값만 사용 중";
+      const on = !!c.enabled;
+      wrap.hidden = !on;
+      wrap.classList.remove("is-off");
+      fixedWrap.hidden = on;
+      if (!on) {
+        el.textContent = "꺼짐 · 고정값(CustomSteerDeltaUp / Down) 사용 중";
         return;
       }
       el.textContent =
