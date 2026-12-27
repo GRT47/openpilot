@@ -1125,10 +1125,6 @@
             <div class="meta-cell__value" id="st-ctx-af">-</div>
           </div>
           <div class="meta-cell">
-            <div class="meta-cell__label">순정내비 ATC 턴속도</div>
-            <div class="meta-cell__value" id="st-ctx-naviturn">-</div>
-          </div>
-          <div class="meta-cell">
             <div class="meta-cell__label">MaxAngleFrames</div>
             <div class="meta-cell__value" id="st-ctx-maf">-</div>
           </div>
@@ -1145,7 +1141,7 @@
 
       <section class="section">
         <div class="section__header">
-          <h2 class="section__title">좌·우회전 조향 조정 (6개)</h2>
+          <h2 class="section__title">좌·우회전 조향 조정 (5개)</h2>
           <span class="section__hint">슬라이더 또는 − / + 버튼으로 1단계씩 미세 조정</span>
         </div>
         <div class="settings-list" id="st-slider-grid"></div>
@@ -1165,10 +1161,6 @@
               </tr>
             </thead>
             <tbody>
-              <tr data-jump-st="AutoTurnControlSpeedTurn" data-related-st="CustomSteerDeltaUp">
-                <td>좌·우회전 속도가 빨라 바깥으로 밀림<span class="guide-arrow">↗</span></td>
-                <td><button type="button" class="guide-link" data-jump-st-btn="AutoTurnControlSpeedTurn">ATC 회전 목표 속도</button>를 <code>30 → 20~23</code>으로 먼저 낮춰 보세요.</td>
-              </tr>
               <tr data-jump-st="CustomSteerDeltaUp" data-related-st="LateralTorqueKf">
                 <td>핸들이 천천히 감겨서 회전 타이밍을 놓침<span class="guide-arrow">↗</span></td>
                 <td><button type="button" class="guide-link" data-jump-st-btn="CustomSteerDeltaUp">핸들 감는 속도</button>를 <code>0(기본 3) → 4~5</code>로 올리고, 진입이 약하면 <button type="button" class="guide-link" data-jump-st-btn="LateralTorqueKf">진입 선제 토크</button>를 <code>100</code> 이상으로 맞춰 보세요.</td>
@@ -1779,7 +1771,6 @@
     }
 
     const ST_FALLBACK_SPECS = [
-      { key: "AutoTurnControlSpeedTurn", min: 0, max: 60, step: 1, unit: "km/h", scale: 1, label: "ATC 좌·우회전 목표 속도" },
       { key: "CustomSteerDeltaUp", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 시 핸들 감는 속도 (0=기본 3)" },
       { key: "CustomSteerDeltaDown", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 후 핸들 푸는 속도 (0=기본 7)" },
       { key: "LateralTorqueKf", min: 0, max: 200, step: 1, unit: "", scale: 0.01, label: "커브/회전 진입 선제 토크" },
@@ -1787,7 +1778,6 @@
       { key: "CustomSteerMax", min: 0, max: 512, step: 1, unit: "", scale: 1, label: "최대 조향 토크 상한 (0=기본 409)" },
     ];
     const ST_DEFAULT = {
-      AutoTurnControlSpeedTurn: 20,
       CustomSteerDeltaUp: 0,
       CustomSteerDeltaDown: 0,
       LateralTorqueKf: 100,
@@ -1795,13 +1785,6 @@
       CustomSteerMax: 0,
     };
     const ST_DOCS = {
-      AutoTurnControlSpeedTurn: {
-        title: "좌·우회전 목표 속도 (ATC)",
-        desc: "외부 내비 자동 회전(ATC) 때 교차로를 도는 목표 속도입니다. 빠를수록 더 큰 핸들 힘이 필요합니다.",
-        low: "▼ 낮게 (15~22): 천천히 안정적으로 회전. 밀림이 크게 줄어듦",
-        high: "▲ 높게 (28~40): 빠르게 회전. 힘이 부족하면 바깥으로 밀릴 수 있음",
-        detail: "기본값은 20 km/h입니다. 니로 EV는 순정내비 ATC 턴속도(VehicleNaviAtcTurnSpeed)와 비슷하게 20~23 km/h부터 비교해 보세요.",
-      },
       CustomSteerDeltaUp: {
         title: "회전 시 핸들 감는 속도 (0 = 기본 3)",
         desc: "핸들에 주는 토크를 0.01초(1프레임)마다 얼마나 빠르게 올릴지 정합니다.",
@@ -2099,7 +2082,6 @@
       const customOn = ctx.LateralTorqueCustom === "1";
       document.getElementById("st-ctx-custom").textContent = ctx.LateralTorqueCustom ?? "-";
       document.getElementById("st-ctx-af").textContent = ctx.LateralTorqueAccelFactor ?? "-";
-      document.getElementById("st-ctx-naviturn").textContent = ctx.VehicleNaviAtcTurnSpeed ? `${ctx.VehicleNaviAtcTurnSpeed} km/h` : "-";
       document.getElementById("st-ctx-maf").textContent = ctx.MaxAngleFrames ?? "-";
       document.getElementById("st-custom-warn").hidden = ctx.LateralTorqueCustom === undefined || ctx.LateralTorqueCustom === null || customOn;
     }
