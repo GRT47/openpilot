@@ -405,28 +405,78 @@
       outline-offset: 2px;
     }
 
-    /* Clean range slider */
+    /* Clean range slider + mobile stepper buttons */
     .slider-wrap {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: auto auto minmax(0, 1fr) auto auto;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+    }
+    .step-btn {
+      width: 40px;
+      height: 40px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-mono);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: background-color 0.1s ease, border-color 0.1s ease, transform 0.06s ease;
+    }
+    @media (hover: hover) {
+      .step-btn:hover:not(:disabled) {
+        background: var(--cw-bg-hover);
+        border-color: var(--cw-accent);
+        color: var(--cw-accent-fg);
+      }
+    }
+    .step-btn:active:not(:disabled) {
+      transform: scale(0.95);
+      background: var(--cw-accent-soft);
+      border-color: var(--cw-accent);
+      color: var(--cw-accent-fg);
+    }
+    .step-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
     }
     .slider-bound {
       font-family: var(--cw-mono);
       font-size: 11px;
       color: var(--cw-fg-subtle);
-      min-width: 34px;
+      min-width: 30px;
     }
     .slider-bound.right { text-align: right; }
+    @media (max-width: 560px) {
+      .slider-wrap {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 10px;
+      }
+      .slider-bound { display: none; }
+      .step-btn {
+        width: 44px;
+        height: 44px;
+        font-size: 22px;
+      }
+    }
     input[type="range"] {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
-      height: 28px;
+      height: 36px;
       background: transparent;
       cursor: pointer;
       margin: 0;
+      touch-action: pan-y;
     }
     input[type="range"]::-webkit-slider-runnable-track {
       height: 6px;
@@ -437,14 +487,25 @@
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none;
       appearance: none;
-      width: 20px;
-      height: 20px;
-      margin-top: -8px;
+      width: 22px;
+      height: 22px;
+      margin-top: -9px;
       border-radius: 50%;
       background: var(--cw-fg-default);
       border: 2px solid var(--cw-accent);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
       transition: transform 0.1s ease;
+    }
+    @media (pointer: coarse), (max-width: 560px) {
+      input[type="range"]::-webkit-slider-thumb {
+        width: 26px;
+        height: 26px;
+        margin-top: -11px;
+      }
+      input[type="range"]::-moz-range-thumb {
+        width: 26px;
+        height: 26px;
+      }
     }
     input[type="range"]:active::-webkit-slider-thumb {
       transform: scale(1.12);
@@ -457,8 +518,8 @@
       border: 1px solid var(--cw-border-default);
     }
     input[type="range"]::-moz-range-thumb {
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
       background: var(--cw-fg-default);
       border: 2px solid var(--cw-accent);
@@ -1275,6 +1336,36 @@
         ` · ${hiStart} km/h 이상: ${(baseU * highP / 100).toFixed(2)} / ${(baseL * highP / 100).toFixed(2)} m/s²`;
     }
 
+    function bindStepperButton(btn, stepDelta, onStep) {
+      let holdTimer = null;
+      let repeatTimer = null;
+      const stop = () => {
+        clearTimeout(holdTimer);
+        clearInterval(repeatTimer);
+        holdTimer = null;
+        repeatTimer = null;
+      };
+      btn.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || btn.disabled) return;
+        stop();
+        onStep(stepDelta);
+        holdTimer = setTimeout(() => {
+          repeatTimer = setInterval(() => {
+            if (btn.disabled) {
+              stop();
+              return;
+            }
+            onStep(stepDelta);
+          }, 80);
+        }, 380);
+      });
+      ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => btn.addEventListener(ev, stop));
+      // Keyboard activation (Enter/Space) triggers click with detail === 0
+      btn.addEventListener("click", (e) => {
+        if (e.detail === 0 && !btn.disabled) onStep(stepDelta);
+      });
+    }
+
     function buildSliderRow(spec, changeModeToCustom) {
       const doc = PARAM_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
       const title = doc.title || spec.label;
@@ -1291,9 +1382,11 @@
           <span class="val-chip" id="val-${spec.key}">${fmtVal(spec, val)}</span>
         </div>
         <div class="slider-wrap">
+          <button type="button" class="step-btn" data-dir="-1" aria-label="${title} 감소">−</button>
           <span class="slider-bound">${spec.min}</span>
           <input type="range" id="rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${title}" />
           <span class="slider-bound right">${spec.max}</span>
+          <button type="button" class="step-btn" data-dir="1" aria-label="${title} 증가">+</button>
         </div>
         <div class="impact-grid">
           <div class="impact-box">${doc.low}</div>
@@ -1302,18 +1395,31 @@
         ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값과 기술 참고</summary><p>${doc.detail}</p></details>` : ""}
       `;
       const rng = row.querySelector("input");
-      rng.addEventListener("input", () => {
-        state.params[spec.key] = Number(rng.value);
+      const btnDec = row.querySelector('[data-dir="-1"]');
+      const btnInc = row.querySelector('[data-dir="1"]');
+      const syncBtns = (cur) => {
+        btnDec.disabled = cur <= spec.min;
+        btnInc.disabled = cur >= spec.max;
+      };
+      const applyVal = (next) => {
+        const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+        state.params[spec.key] = clamped;
+        rng.value = String(clamped);
+        syncBtns(clamped);
         if (changeModeToCustom) {
           state.params.mode = "custom";
           renderModes();
         } else {
           updateCbPreview();
         }
-        document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, state.params[spec.key]);
+        document.getElementById(`val-${spec.key}`).textContent = fmtVal(spec, clamped);
         renderJson();
         updateDirtyUi();
-      });
+      };
+      syncBtns(Number(val));
+      rng.addEventListener("input", () => applyVal(rng.value));
+      bindStepperButton(btnDec, -spec.step, (d) => applyVal(state.params[spec.key] + d));
+      bindStepperButton(btnInc, spec.step, (d) => applyVal(state.params[spec.key] + d));
       return row;
     }
 
@@ -1624,9 +1730,11 @@
             <span class="val-chip" id="lb-val-${spec.key}">${lbFmtVal(spec, val)}</span>
           </div>
           <div class="slider-wrap">
+            <button type="button" class="step-btn" data-dir="-1" aria-label="${doc.title} 감소">−</button>
             <span class="slider-bound">${spec.scale === 0.1 ? (spec.min * 0.1).toFixed(1) : spec.min}</span>
             <input type="range" id="lb-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
             <span class="slider-bound right">${spec.scale === 0.1 ? (spec.max * 0.1).toFixed(1) : spec.max}</span>
+            <button type="button" class="step-btn" data-dir="1" aria-label="${doc.title} 증가">+</button>
           </div>
           <div class="impact-grid">
             <div class="impact-box">${doc.low}</div>
@@ -1635,12 +1743,25 @@
           ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값 안내</summary><p>${doc.detail}</p></details>` : ""}
         `;
         const rng = row.querySelector("input");
-        rng.addEventListener("input", () => {
-          lbState.config[spec.key] = Number(rng.value);
-          document.getElementById(`lb-val-${spec.key}`).textContent = lbFmtVal(spec, lbState.config[spec.key]);
+        const btnDec = row.querySelector('[data-dir="-1"]');
+        const btnInc = row.querySelector('[data-dir="1"]');
+        const syncBtns = (cur) => {
+          btnDec.disabled = cur <= spec.min;
+          btnInc.disabled = cur >= spec.max;
+        };
+        const applyVal = (next) => {
+          const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+          lbState.config[spec.key] = clamped;
+          rng.value = String(clamped);
+          syncBtns(clamped);
+          document.getElementById(`lb-val-${spec.key}`).textContent = lbFmtVal(spec, clamped);
           renderLbJson();
           updateDirtyUi();
-        });
+        };
+        syncBtns(Number(val));
+        rng.addEventListener("input", () => applyVal(rng.value));
+        bindStepperButton(btnDec, -spec.step, (d) => applyVal(lbState.config[spec.key] + d));
+        bindStepperButton(btnInc, spec.step, (d) => applyVal(lbState.config[spec.key] + d));
         grid.appendChild(row);
       });
     }
