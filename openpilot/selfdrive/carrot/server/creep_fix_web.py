@@ -61,6 +61,7 @@ LANE_BIAS_SPECS = (
 )
 
 DEFAULT_STEER_PARAMS = {
+  "LateralTorqueAccelFactor": 2500,
   "CustomSteerDeltaUp": 0,
   "CustomSteerDeltaDown": 0,
   "LateralTorqueKf": 100,
@@ -69,6 +70,7 @@ DEFAULT_STEER_PARAMS = {
 }
 
 STEER_SPECS = (
+  ("LateralTorqueAccelFactor", 1000, 6000, 50, "", 0.001, "커브 버티는 힘 (낮을수록 강함)"),
   ("CustomSteerDeltaUp", 0, 10, 1, "", 1.0, "회전 시 핸들 감는 속도 (0=기본 3)"),
   ("CustomSteerDeltaDown", 0, 10, 1, "", 1.0, "회전 후 핸들 푸는 속도 (0=기본 7)"),
   ("LateralTorqueKf", 0, 200, 1, "", 0.01, "커브/회전 진입 선제 토크"),

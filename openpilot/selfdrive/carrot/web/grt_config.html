@@ -1130,7 +1130,7 @@
           </div>
         </div>
         <div class="banner warn" id="st-custom-warn" hidden>
-          <strong>주의:</strong> 지금 기기의 <strong>수동 토크 스위치</strong>(<code>LateralTorqueCustom</code>)가 꺼져 있어 <strong>미리 꺾어주는 힘</strong> 값이 반영되지 않습니다.
+          <strong>주의:</strong> 지금 기기의 <strong>수동 토크 스위치</strong>(<code>LateralTorqueCustom</code>)가 꺼져 있어 <strong>커브 버티는 힘</strong>(<code>AccelFactor</code>)과 <strong>미리 꺾어주는 힘</strong>(<code>Kf</code>)이 반영되지 않습니다.
           <code>:7000</code> 설정에서 <code>1</code>로 켜야 적용됩니다.
         </div>
         <div class="banner">
@@ -1145,7 +1145,7 @@
 
       <section class="section">
         <div class="section__header">
-          <h2 class="section__title">좌·우회전 조향 조정 (3개)</h2>
+          <h2 class="section__title">좌·우회전 조향 조정 (4개)</h2>
           <span class="section__hint">슬라이더 또는 − / + 버튼으로 1단계씩 미세 조정</span>
         </div>
         <div class="settings-list" id="st-slider-grid"></div>
@@ -1816,6 +1816,7 @@
     }
 
     const ST_FALLBACK_SPECS = [
+      { key: "LateralTorqueAccelFactor", min: 1000, max: 6000, step: 50, unit: "", scale: 0.001, label: "커브 버티는 힘 (낮을수록 강함)" },
       { key: "CustomSteerDeltaUp", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 시 핸들 감는 속도 (0=기본 3)" },
       { key: "CustomSteerDeltaDown", min: 0, max: 10, step: 1, unit: "", scale: 1, label: "회전 후 핸들 푸는 속도 (0=기본 7)" },
       { key: "LateralTorqueKf", min: 0, max: 200, step: 1, unit: "", scale: 0.01, label: "커브/회전 진입 선제 토크" },
@@ -1823,6 +1824,7 @@
       { key: "CustomSteerMax", min: 0, max: 512, step: 1, unit: "", scale: 1, label: "최대 조향 토크 상한 (0=기본 409)" },
     ];
     const ST_DEFAULT = {
+      LateralTorqueAccelFactor: 2500,
       CustomSteerDeltaUp: 0,
       CustomSteerDeltaDown: 0,
       LateralTorqueKf: 100,
@@ -1830,6 +1832,13 @@
       CustomSteerMax: 0,
     };
     const ST_DOCS = {
+      LateralTorqueAccelFactor: {
+        title: "커브 버티는 힘 (낮을수록 강함)",
+        desc: "최대 힘으로 핸들을 돌렸을 때 차가 얼마나 잘 휘는지 알려주는 값입니다. 상단 수동 토크 스위치가 1일 때 적용되며, 낮을수록 같은 커브에서도 핸들을 더 세게 돌립니다.",
+        low: "▼ 낮게 (1500~2000): 커브에서 더 강하게 꺾음. 너무 낮으면 직진 핑퐁·과조향",
+        high: "▲ 높게 (2300~3000): 부드럽지만 커브에서 바깥으로 밀리기 쉬움",
+        detail: "기본값은 2500(2.50)입니다. 2000(2.00)이면 2500 대비 약 1.25배 더 큰 토크를 보냅니다. (계산: 필요한 횡가속도 ÷ AccelFactor, 단위: ×0.001)",
+      },
       CustomSteerDeltaUp: {
         title: "핸들을 얼마나 빨리 꺾느냐 (0 = 기본 3)",
         desc: "좌·우회전할 때 핸들을 휙 감을지, 살살 감을지 정합니다. 값이 작으면 회전 초입에 핸들이 따라가지 못해 바깥으로 밀릴 수 있습니다.",
@@ -2199,6 +2208,7 @@
 
     function stFmtVal(spec, raw) {
       const n = Number(raw);
+      if (spec.key === "LateralTorqueAccelFactor") return `${(n * 0.001).toFixed(2)} (${Math.round(n)})`;
       if (spec.key === "CustomSteerDeltaUp" && n === 0) return "기본 (3)";
       if (spec.key === "CustomSteerDeltaDown" && n === 0) return "기본 (7)";
       if (spec.key === "CustomSteerMax" && n === 0) return "기본 (409)";
