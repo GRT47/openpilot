@@ -542,6 +542,14 @@ class DPathRadarController:
     self.motion_sensor = "corner" if prefer_corner_radar else "front"
     self.cut_in_sensitivity = max(0, min(5, int(cut_in_sensitivity)))
     self._reset_motion_pipeline()
+
+  def set_cut_in_sensitivity(self, value: int) -> None:
+    """Update cut-in sensitivity in place without resetting tracked radar histories."""
+    clamped = max(0, min(5, int(value)))
+    if clamped == self.cut_in_sensitivity:
+      return
+    self.cut_in_sensitivity = clamped
+    self.trajectory_cutin.sensitivity = clamped
     self.primary_cut_out_predictor = RadarMotionPredictor(cut_out_only=True)
     self.trajectory_cutout = TrajectoryCutOutTracker()
     self.front_kinematic_associator = FrontRadarKinematicAssociator()

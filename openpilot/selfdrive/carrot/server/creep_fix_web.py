@@ -36,6 +36,11 @@ _STEER_DELTA_CONFIG_PATH = os.path.join(
   "state",
   "steer_delta_config.json",
 )
+_CUTIN_CONFIG_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "cutin_config.json",
+)
 _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
@@ -108,6 +113,21 @@ STEER_DELTA_SPECS = (
   ("turn_angle_deg", 10, 80, 1, "°", 1.0, "큰 회전 판정 각도"),
   ("straight_torque_pct", 10, 70, 5, "%", 1.0, "직진 판정 목표 힘"),
   ("turn_torque_pct", 25, 100, 5, "%", 1.0, "큰 회전 판정 목표 힘"),
+)
+
+DEFAULT_CUTIN_CONFIG = {
+  "enabled": False,
+  "split_kph": 40,
+  "low_sensitivity": 3,
+  "high_sensitivity": 3,
+  "hysteresis_kph": 3,
+}
+
+CUTIN_SPECS = (
+  ("split_kph", 10, 100, 5, "km/h", 1.0, "저속 / 고속 기준 속도"),
+  ("low_sensitivity", 0, 5, 1, "", 1.0, "기준 속도 이하 민감도 (0=끔)"),
+  ("high_sensitivity", 0, 5, 1, "", 1.0, "기준 속도 이상 민감도 (0=끔)"),
+  ("hysteresis_kph", 0, 10, 1, "km/h", 1.0, "경계 흔들림 방지 폭"),
 )
 
 if _REPO_ROOT not in sys.path:
@@ -312,6 +332,27 @@ def normalize_steer_delta_config(raw) -> dict:
     if out["turn_torque_pct"] <= out["straight_torque_pct"]:
       out["straight_torque_pct"] = max(10, out["turn_torque_pct"] - 5)
   return out
+
+
+def normalize_cutin_config(raw) -> dict:
+  src = raw if isinstance(raw, dict) else {}
+  out = dict(DEFAULT_CUTIN_CONFIG)
+  out["enabled"] = bool(src.get("enabled", DEFAULT_CUTIN_CONFIG["enabled"]))
+  for key, lo, hi, *_ in CUTIN_SPECS:
+    if key in src and not isinstance(src[key], bool):
+      try:
+        out[key] = max(lo, min(hi, int(round(float(src[key])))))
+      except (TypeError, ValueError):
+        pass
+  return out
+
+
+def _read_cutin_context() -> dict:
+  return {
+    "EnableRadarTracks": _read_param_file("EnableRadarTracks"),
+    "EnableCornerRadar": _read_param_file("EnableCornerRadar"),
+    "EnableRadarTracksResult": _read_param_file("EnableRadarTracksResult"),
+  }
 
 
 def normalize_lane_bias_config(raw) -> dict:
@@ -519,6 +560,20 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/cutin":
+      raw_cfg, mtime = _read_json_file(_CUTIN_CONFIG_PATH)
+      cfg = normalize_cutin_config(raw_cfg) if mtime is not None else dict(DEFAULT_CUTIN_CONFIG)
+      self._send_json({
+        "ok": True,
+        "config": cfg,
+        "defaults": DEFAULT_CUTIN_CONFIG,
+        "specs": _serialize_specs(CUTIN_SPECS),
+        "context": _read_cutin_context(),
+        "config_path": _CUTIN_CONFIG_PATH,
+        "updated_at": mtime,
+        "server_ts": round(time.time(), 3),
+      })
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -657,6 +712,29 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "config": cfg, "config_path": _STEER_DELTA_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/cutin/reset":
+      cfg = dict(DEFAULT_CUTIN_CONFIG)
+      try:
+        mtime = _write_json_atomic(_CUTIN_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "context": _read_cutin_context(), "config_path": _CUTIN_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/cutin":
+      body = self._read_json_body()
+      if body is None:
+        return
+      cfg = normalize_cutin_config(body)
+      try:
+        mtime = _write_json_atomic(_CUTIN_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "context": _read_cutin_context(), "config_path": _CUTIN_CONFIG_PATH, "updated_at": mtime})
       return
 
     self.send_error(404, "Not Found")

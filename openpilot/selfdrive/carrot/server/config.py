@@ -44,6 +44,7 @@ CARROT_CREEP_FIX_PARAMS_PATH = os.path.join(CARROT_STATE_DIR, "creep_fix_params.
 CARROT_LANE_BIAS_CONFIG_PATH = os.path.join(CARROT_STATE_DIR, "lane_bias_config.json")
 CARROT_LANE_BIAS_STATE_PATH = os.path.join(CARROT_STATE_DIR, "lane_bias_state.json")
 CARROT_STEER_DELTA_CONFIG_PATH = os.path.join(CARROT_STATE_DIR, "steer_delta_config.json")
+CARROT_CUTIN_CONFIG_PATH = os.path.join(CARROT_STATE_DIR, "cutin_config.json")
 
 # Dashcam
 DASHCAM_ROOT = "/data/media/0/realdata"

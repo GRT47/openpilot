@@ -758,12 +758,15 @@
 
     .top-tabs {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 4px;
       padding: 4px;
       background: var(--cw-bg-surface);
       border: 1px solid var(--cw-border-subtle);
       border-radius: var(--cw-radius-lg);
+    }
+    @media (max-width: 520px) {
+      .top-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .top-tab {
       height: 40px;
@@ -871,6 +874,7 @@
       <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립</button>
       <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
       <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
+      <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
     </nav>
 
     <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
@@ -1235,6 +1239,69 @@
               <button type="button" class="btn btn-danger" id="btn-st-reset">기본값 복원</button>
             </div>
             <pre class="json-box" id="st-json-preview">{}</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="panel-cutin" class="tab-panel" hidden style="display:grid; gap:22px;">
+      <section class="section">
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <div class="meta-cell__label">전방 레이더 모드</div>
+            <div class="meta-cell__value" id="ci-ctx-tracks">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">코너 레이더</div>
+            <div class="meta-cell__value" id="ci-ctx-corner">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">적용 상태</div>
+            <div class="meta-cell__value" id="ci-ctx-mode">-</div>
+          </div>
+        </div>
+        <div class="banner">
+          <strong>민감도 단계 안내:</strong> <code>0</code>은 해당 속도 구간에서 새 끼어들기(<code>leadTwo</code>) 승격을 끄고,
+          <code>1 → 5</code>로 갈수록 확정 대기시간이 <code>0.05초</code>씩 빨라집니다
+          (<code>1=0.20초</code> · <code>2=0.15초</code> · <code>3=0.10초 기본</code> · <code>4=0.05초</code> · <code>5=즉시 0.00초</code>).<br />
+          물리 안전 조건(정지 노이즈 <code>≤2.5m/s</code> 제외, <code>5m</code> 내 급출현 차단, 미래 <code>0.5초</code> 연속 침범, 앞차보다 <code>2m</code> 이상 가까움)은 그대로 유지됩니다.
+        </div>
+        <div class="banner warn" id="ci-corner-warn" hidden>
+          <strong>참고:</strong> 현재 <code>EnableCornerRadar = 0</code>(코너 레이더 꺼짐)이라 전방 레이더 트랙만으로 끼어들기를 판단합니다.
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">속도별 끼어들기 민감도</h2>
+          <span class="section__hint">크루즈 상태와 무관하게 1초 내 바로 반영 · 추적 이력 유지</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">저속과 고속의 끼어들기 민감도 따로 쓰기<span class="row-key">cutin_auto</span></div>
+              <p class="row-desc">
+                <strong>켬:</strong> 기준 속도 이하(도심·정체)와 이상(간선·고속)에서 다른 민감도를 씁니다.<br />
+                <strong>끔:</strong> 모든 속도에서 기존 기본값 <strong>3 (보통)</strong>으로 고정됩니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="속도별 끼어들기 민감도 분리">
+              <input type="checkbox" id="sw-ci-enabled" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="cb-subcontrols" id="ci-controls" hidden>
+            <div id="ci-slider-grid"></div>
+            <div class="setting-row">
+              <p class="cb-preview" id="ci-preview">-</p>
+            </div>
+            <div class="setting-row">
+              <div class="util-row">
+                <button type="button" class="btn" id="btn-ci-copy">JSON 복사</button>
+                <button type="button" class="btn btn-danger" id="btn-ci-reset">기본값 복원</button>
+              </div>
+              <pre class="json-box" id="ci-json-preview">{}</pre>
+            </div>
           </div>
         </div>
       </section>
@@ -1969,28 +2036,86 @@
       return JSON.stringify(stState.params) !== stState.savedJson || JSON.stringify(sdState.config) !== sdState.savedJson;
     }
 
+    const CI_FALLBACK_SPECS = [
+      { key: "split_kph", min: 10, max: 100, step: 5, unit: "km/h", scale: 1, label: "저속 / 고속 기준 속도" },
+      { key: "low_sensitivity", min: 0, max: 5, step: 1, unit: "", scale: 1, label: "기준 속도 이하 민감도 (0=끔)" },
+      { key: "high_sensitivity", min: 0, max: 5, step: 1, unit: "", scale: 1, label: "기준 속도 이상 민감도 (0=끔)" },
+      { key: "hysteresis_kph", min: 0, max: 10, step: 1, unit: "km/h", scale: 1, label: "경계 흔들림 방지 폭" },
+    ];
+    const CI_DEFAULT = {
+      enabled: false,
+      split_kph: 40,
+      low_sensitivity: 3,
+      high_sensitivity: 3,
+      hysteresis_kph: 3,
+    };
+    const CI_LABELS = ["0 (끔)", "1 (둔감 · 0.20초)", "2 (약간 둔감 · 0.15초)", "3 (보통 · 0.10초)", "4 (민감 · 0.05초)", "5 (아주 민감 · 0.00초)"];
+    const CI_DOCS = {
+      split_kph: {
+        title: "저속 / 고속 기준 속도",
+        desc: "이 속도를 기준으로 도심·정체(이하)와 간선·고속(이상) 민감도를 나눕니다.",
+        low: "▼ 낮게 (20~35 km/h): 웬만한 시내 주행부터 고속 민감도 적용",
+        high: "▲ 높게 (50~80 km/h): 자동차전용도로·고속도로만 고속 민감도 적용",
+        detail: "기본값은 40 km/h입니다. 경계 흔들림 방지 폭(±hysteresis)과 함께 동작합니다.",
+      },
+      low_sensitivity: {
+        title: "기준 속도 이하 민감도 (도심 · 정체)",
+        desc: "느리게 달릴 때 옆 차선 차량의 끼어들기를 얼마나 빨리 확정할지 정합니다.",
+        low: "▼ 낮게 (0~2): 옆 차선 차에 덜 놀람 (0이면 새 끼어들기 감지 끔)",
+        high: "▲ 높게 (4~5): 빨리 잡지만 끼어드는 시늉만 해도 감속할 수 있음",
+        detail: "기본값은 3(0.10초)입니다. 사전 감속 위험(predecel risk)은 이보다 +0.05초 더 확인합니다.",
+      },
+      high_sensitivity: {
+        title: "기준 속도 이상 민감도 (간선 · 고속)",
+        desc: "빠르게 달릴 때 앞으로 끼어드는 차량을 얼마나 빨리 확정할지 정합니다.",
+        low: "▼ 낮게 (0~2): 옆 차로 흔들림으로 인한 불필요한 급감속 방지",
+        high: "▲ 높게 (4~5): 빠르게 끼어드는 차를 더 일찍 포착해 미리 감속",
+        detail: "기본값은 3(0.10초)입니다. 고속도로에선 4(0.05초) 또는 5(즉시)로 비교해 볼 수 있습니다.",
+      },
+      hysteresis_kph: {
+        title: "경계 흔들림 방지 폭 (±)",
+        desc: "기준 속도 근처를 오르내릴 때 저속/고속 모드가 자꾸 바뀌지 않도록 두는 여유 폭입니다.",
+        low: "▼ 낮게 (0~1 km/h): 기준 속도에서 바로 전환",
+        high: "▲ 높게 (4~10 km/h): 한 번 전환되면 여유 있게 유지",
+        detail: "예: 기준 40km/h + 폭 3km/h → 43km/h 이상에서 고속 전환, 37km/h 이하에서 저속 복귀.",
+      },
+    };
+    let ciState = {
+      specs: CI_FALLBACK_SPECS,
+      config: { ...CI_DEFAULT },
+      savedJson: JSON.stringify(CI_DEFAULT),
+      context: {},
+    };
+    function isCiDirty() {
+      return JSON.stringify(ciState.config) !== ciState.savedJson;
+    }
+
     const _origUpdateDirtyUi = updateDirtyUi;
     updateDirtyUi = function () {
       const el = document.getElementById("dirty-label");
-      const dirty = activeTab === "lane" ? isLbDirty() : (activeTab === "steer" ? isStDirty() : isDirty());
+      const dirty = activeTab === "lane" ? isLbDirty() : (activeTab === "steer" ? isStDirty() : (activeTab === "cutin" ? isCiDirty() : isDirty()));
       el.classList.toggle("dirty", dirty);
       el.textContent = dirty ? "저장되지 않은 변경 사항이 있습니다" : "저장된 값과 동일";
     };
 
     function switchTab(tab) {
-      activeTab = tab === "lane" ? "lane" : (tab === "steer" ? "steer" : "creep");
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin") ? tab : "creep";
       const isLane = activeTab === "lane";
       const isSteer = activeTab === "steer";
+      const isCutin = activeTab === "cutin";
       const isCreep = activeTab === "creep";
       document.getElementById("panel-creep").hidden = !isCreep;
       document.getElementById("panel-lane").hidden = !isLane;
       document.getElementById("panel-steer").hidden = !isSteer;
+      document.getElementById("panel-cutin").hidden = !isCutin;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
       document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
+      document.getElementById("tab-btn-cutin").classList.toggle("active", isCutin);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
       document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
+      document.getElementById("tab-btn-cutin").setAttribute("aria-selected", String(isCutin));
       try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
     }
@@ -2552,9 +2677,185 @@
       });
     });
 
+    function ciFmtVal(spec, raw) {
+      const n = Math.round(Number(raw));
+      if (spec.key.endsWith("_sensitivity")) return CI_LABELS[n] || String(n);
+      return spec.unit ? `${n} ${spec.unit}` : String(n);
+    }
+
+    function renderCiMeta() {
+      const ctx = ciState.context || {};
+      document.getElementById("ci-ctx-tracks").textContent = ctx.EnableRadarTracks ?? "-";
+      document.getElementById("ci-ctx-corner").textContent = ctx.EnableCornerRadar === "0" ? "꺼짐 (0)" : (ctx.EnableCornerRadar ?? "-");
+      document.getElementById("ci-ctx-mode").textContent = ciState.config.enabled ? "속도별 분리" : "기본 고정 (3)";
+      document.getElementById("ci-corner-warn").hidden = ctx.EnableCornerRadar !== "0";
+    }
+
+    function updateCiPreview() {
+      const wrap = document.getElementById("ci-controls");
+      const el = document.getElementById("ci-preview");
+      if (!wrap || !el) return;
+      const c = ciState.config;
+      wrap.hidden = !c.enabled;
+      if (!c.enabled) {
+        el.textContent = "꺼짐 · 전 속도 기본 민감도 3 (보통 · 0.10초) 고정 사용 중";
+        return;
+      }
+      const lo = Math.max(0, c.split_kph - c.hysteresis_kph);
+      const hi = c.split_kph + c.hysteresis_kph;
+      el.textContent = `${lo} km/h 이하: ${CI_LABELS[c.low_sensitivity]}  →  ${hi} km/h 이상: ${CI_LABELS[c.high_sensitivity]}`;
+    }
+
+    function renderCiSliders() {
+      const grid = document.getElementById("ci-slider-grid");
+      grid.innerHTML = "";
+      ciState.specs.forEach((spec) => {
+        const doc = CI_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
+        const val = ciState.config[spec.key] ?? 0;
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.id = `ci-row-${spec.key}`;
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${doc.title}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="ci-val-${spec.key}">${ciFmtVal(spec, val)}</span>
+          </div>
+          <div class="slider-wrap">
+            <button type="button" class="step-btn" data-dir="-1" aria-label="${doc.title} 감소">−</button>
+            <span class="slider-bound">${spec.min}</span>
+            <input type="range" id="ci-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
+            <span class="slider-bound right">${spec.max}</span>
+            <button type="button" class="step-btn" data-dir="1" aria-label="${doc.title} 증가">+</button>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+          ${doc.detail ? `<details class="setting-guide"><summary>자세히 보기 · 기준값 안내</summary><p>${doc.detail}</p></details>` : ""}
+        `;
+        const rng = row.querySelector("input");
+        const btnDec = row.querySelector('[data-dir="-1"]');
+        const btnInc = row.querySelector('[data-dir="1"]');
+        const syncBtns = (cur) => {
+          btnDec.disabled = cur <= spec.min;
+          btnInc.disabled = cur >= spec.max;
+        };
+        const applyVal = (next) => {
+          const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+          ciState.config[spec.key] = clamped;
+          rng.value = String(clamped);
+          syncBtns(clamped);
+          document.getElementById(`ci-val-${spec.key}`).textContent = ciFmtVal(spec, clamped);
+          updateCiPreview();
+          renderCiJson();
+          updateDirtyUi();
+        };
+        syncBtns(Number(val));
+        rng.addEventListener("input", () => applyVal(rng.value));
+        bindStepperButton(btnDec, -spec.step, (d) => applyVal(ciState.config[spec.key] + d));
+        bindStepperButton(btnInc, spec.step, (d) => applyVal(ciState.config[spec.key] + d));
+        grid.appendChild(row);
+      });
+      updateCiPreview();
+    }
+
+    function renderCiJson() {
+      document.getElementById("ci-json-preview").textContent = JSON.stringify(ciState.config, null, 2);
+    }
+
+    function renderCiAll() {
+      document.getElementById("sw-ci-enabled").checked = !!ciState.config.enabled;
+      renderCiMeta();
+      renderCiSliders();
+      renderCiJson();
+      updateDirtyUi();
+    }
+
+    async function loadCutIn() {
+      try {
+        const res = await fetch("/api/cutin", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        ciState.specs = data.specs || CI_FALLBACK_SPECS;
+        ciState.config = { ...CI_DEFAULT, ...data.config };
+        ciState.savedJson = JSON.stringify(ciState.config);
+        ciState.context = data.context || {};
+        renderCiAll();
+      } catch (err) {
+        showToast(`끼어들기 설정 로드 실패: ${err.message}`, true);
+        renderCiAll();
+      }
+    }
+
+    async function saveCutIn() {
+      try {
+        const res = await fetch("/api/cutin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(ciState.config),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        ciState.config = { ...CI_DEFAULT, ...data.config };
+        ciState.savedJson = JSON.stringify(ciState.config);
+        ciState.context = data.context || {};
+        setBadge("ok", "저장됨");
+        renderCiAll();
+        showToast("끼어들기 설정 저장됨 (크루즈 상태와 무관하게 1초 내 반영)");
+      } catch (err) {
+        showToast(`저장 실패: ${err.message}`, true);
+      }
+    }
+
+    async function resetCutIn() {
+      try {
+        const res = await fetch("/api/cutin/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        ciState.config = { ...CI_DEFAULT, ...data.config };
+        ciState.savedJson = JSON.stringify(ciState.config);
+        ciState.context = data.context || {};
+        renderCiAll();
+        showToast("끼어들기 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    }
+
     document.getElementById("tab-btn-creep").addEventListener("click", () => switchTab("creep"));
     document.getElementById("tab-btn-lane").addEventListener("click", () => switchTab("lane"));
     document.getElementById("tab-btn-steer").addEventListener("click", () => switchTab("steer"));
+    document.getElementById("tab-btn-cutin").addEventListener("click", () => switchTab("cutin"));
+    document.getElementById("sw-ci-enabled").addEventListener("change", (e) => {
+      ciState.config.enabled = e.target.checked;
+      renderCiMeta();
+      updateCiPreview();
+      renderCiJson();
+      updateDirtyUi();
+    });
+    document.getElementById("btn-ci-reset").addEventListener("click", resetCutIn);
+    document.getElementById("btn-ci-copy").addEventListener("click", async () => {
+      const text = JSON.stringify(ciState.config, null, 2);
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? "끼어들기 설정 JSON 복사 완료" : "복사 실패", !ok);
+    });
     document.getElementById("btn-st-reset").addEventListener("click", resetSteer);
     document.getElementById("btn-st-copy").addEventListener("click", async () => {
       const text = JSON.stringify(stState.params, null, 2);
@@ -2634,17 +2935,19 @@
     document.getElementById("btn-save").removeEventListener("click", saveToDevice);
     document.getElementById("btn-reload").removeEventListener("click", loadFromDevice);
     document.getElementById("btn-save").addEventListener("click", () => (
-      activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteerTab() : saveToDevice())
+      activeTab === "lane" ? saveLaneBias() : (activeTab === "steer" ? saveSteerTab() : (activeTab === "cutin" ? saveCutIn() : saveToDevice()))
     ));
     document.getElementById("btn-reload").addEventListener("click", () => (
-      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? reloadSteerTab() : loadFromDevice())
+      activeTab === "lane" ? loadLaneBias() : (activeTab === "steer" ? reloadSteerTab() : (activeTab === "cutin" ? loadCutIn() : loadFromDevice()))
     ));
 
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
+    else if (window.location.hash === "#cutin") switchTab("cutin");
     loadFromDevice();
     loadLaneBias();
     reloadSteerTab();
+    loadCutIn();
   </script>
 </body>
 </html>
