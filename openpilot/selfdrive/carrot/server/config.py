@@ -40,6 +40,7 @@ CARROT_SETTING_PROFILES_PATH = os.path.join(CARROT_STATE_DIR, "setting_profiles.
 CARROT_PARAM_CHANGES_PATH = os.path.join(CARROT_STATE_DIR, "param_changes.jsonl")
 CARROT_SETTING_UNIT_INDEX_PATH = os.path.join(CARROT_STATE_DIR, "setting_unit_index.json")
 CARROT_FINGERPRINT_BASELINE_PATH = os.path.join(CARROT_STATE_DIR, "fingerprint_baseline.json")
+CARROT_CREEP_FIX_PARAMS_PATH = os.path.join(CARROT_STATE_DIR, "creep_fix_params.json")
 
 # Dashcam
 DASHCAM_ROOT = "/data/media/0/realdata"
