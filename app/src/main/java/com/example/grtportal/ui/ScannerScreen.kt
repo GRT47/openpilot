@@ -216,8 +216,31 @@ fun ScannerScreen(
         }
       }
 
-      // Discovered device cards
-      items(scanState.devices, key = { it.ip }) { device ->
+      // Always pin the most recently connected IP at the top (even before scan finishes)
+      val lastConnectedIp = savedIps.firstOrNull()
+      if (lastConnectedIp != null) {
+        val lastDevice = scanState.devices.firstOrNull { it.ip == lastConnectedIp }
+        val isCheckingLast = scanState.scanning && lastDevice == null && lastConnectedIp !in scanState.probedIps
+        item(key = "last-$lastConnectedIp") {
+          DeviceCard(
+            device = lastDevice ?: DiscoveredDevice(
+              ip = lastConnectedIp,
+              hasPort7000 = false,
+              hasPort7001 = false,
+              rttMs = 0L,
+              isManual = true,
+            ),
+            isLastConnected = true,
+            isChecking = isCheckingLast,
+            onOpenPort = { port -> onOpenDevice(lastConnectedIp, port) },
+            onRemove = if (lastDevice == null && !isCheckingLast) ({ onRemoveSavedIp(lastConnectedIp) }) else null,
+          )
+        }
+      }
+
+      // Other discovered device cards
+      val otherDevices = scanState.devices.filterNot { it.ip == lastConnectedIp }
+      items(otherDevices, key = { it.ip }) { device ->
         DeviceCard(
           device = device,
           onOpenPort = { port -> onOpenDevice(device.ip, port) },
@@ -254,8 +277,8 @@ fun ScannerScreen(
         }
       }
 
-      // Recent saved IPs not yet in discovered list
-      val unseenSaved = savedIps.filter { ip -> scanState.devices.none { it.ip == ip } }
+      // Earlier saved IPs (excluding the top-pinned most recently connected IP)
+      val unseenSaved = savedIps.filter { ip -> ip != lastConnectedIp && scanState.devices.none { it.ip == ip } }
       if (unseenSaved.isNotEmpty() && !scanState.scanning) {
         item {
           Text(
@@ -410,6 +433,8 @@ fun ScannerScreen(
 @Composable
 private fun DeviceCard(
   device: DiscoveredDevice,
+  isLastConnected: Boolean = false,
+  isChecking: Boolean = false,
   onOpenPort: (Int) -> Unit,
   onRemove: (() -> Unit)?,
 ) {
@@ -420,7 +445,7 @@ private fun DeviceCard(
       .background(CwSurface)
       .border(
         1.dp,
-        if (device.hasAnyPort) CwBorderDefault else CwBorderSubtle,
+        if (device.hasAnyPort || isLastConnected) CwBorderDefault else CwBorderSubtle,
         RoundedCornerShape(14.dp),
       )
       .padding(14.dp),
@@ -432,23 +457,59 @@ private fun DeviceCard(
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(
-          text = device.ip,
-          color = CwFg,
-          fontSize = 17.sp,
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.Bold,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = device.ip,
+            color = CwFg,
+            fontSize = 17.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+          )
+          if (isLastConnected) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = CwAccentSoft,
+              border = BorderStroke(1.dp, CwAccent.copy(alpha = 0.5f)),
+            ) {
+              Text(
+                text = "최근 접속",
+                color = CwAccentFg,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp),
+              )
+            }
+          }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-          PortBadge(port = 7000, detected = device.hasPort7000)
-          PortBadge(port = 7001, detected = device.hasPort7001)
-          if (device.rttMs > 0L) {
-            Text(
-              text = "${device.rttMs}ms",
-              color = CwSubtle,
-              fontSize = 11.sp,
-              fontFamily = FontFamily.Monospace,
+          if (isChecking) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(12.dp),
+              strokeWidth = 1.8.dp,
+              color = CwAccentFg,
             )
+            Text(
+              text = "응답 확인 중…",
+              color = CwSubtle,
+              fontSize = 11.5.sp,
+            )
+          } else {
+            PortBadge(port = 7000, detected = device.hasPort7000)
+            PortBadge(port = 7001, detected = device.hasPort7001)
+            if (device.rttMs > 0L) {
+              Text(
+                text = "${device.rttMs}ms",
+                color = CwSubtle,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+              )
+            } else if (isLastConnected && !device.hasAnyPort) {
+              Text(
+                text = "현재 응답 없음",
+                color = CwSubtle,
+                fontSize = 11.sp,
+              )
+            }
           }
         }
       }
@@ -476,6 +537,7 @@ private fun DeviceCard(
         port = 7000,
         title = "Carrot Web",
         detected = device.hasPort7000,
+        checking = isChecking,
         primary = device.hasPort7000 && !device.hasPort7001,
         onClick = { onOpenPort(NetworkScanner.PORT_CARROT_WEB) },
       )
@@ -484,6 +546,7 @@ private fun DeviceCard(
         port = 7001,
         title = "grt_config",
         detected = device.hasPort7001,
+        checking = isChecking,
         primary = device.hasPort7001,
         onClick = { onOpenPort(NetworkScanner.PORT_GRT_CONFIG) },
       )
@@ -526,6 +589,7 @@ private fun PortLaunchButton(
   port: Int,
   title: String,
   detected: Boolean,
+  checking: Boolean = false,
   primary: Boolean,
   onClick: () -> Unit,
 ) {
@@ -541,12 +605,12 @@ private fun PortLaunchButton(
   }
   val titleColor = when {
     primary && detected -> CwOnAccent
-    detected -> CwFg
+    detected || checking -> CwFg
     else -> CwSubtle
   }
   val subColor = when {
     primary && detected -> CwOnAccent.copy(alpha = 0.78f)
-    detected -> CwMuted
+    detected || checking -> CwMuted
     else -> CwSubtle.copy(alpha = 0.7f)
   }
 
@@ -567,7 +631,11 @@ private fun PortLaunchButton(
       fontWeight = FontWeight.Bold,
     )
     Text(
-      text = if (detected) title else "$title (시도)",
+      text = when {
+        detected -> title
+        checking -> "$title (바로 열기)"
+        else -> "$title (시도)"
+      },
       color = subColor,
       fontSize = 12.sp,
       fontWeight = FontWeight.Medium,

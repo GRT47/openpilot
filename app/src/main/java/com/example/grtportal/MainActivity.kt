@@ -86,7 +86,10 @@ class MainActivity : ComponentActivity() {
             prefs.rememberIp(ip)
             savedIps = prefs.getSavedIps()
             val merged = (listOf(dev) + scanState.devices.filterNot { it.ip == ip })
-            scanState = scanState.copy(devices = merged)
+            scanState = scanState.copy(
+              devices = merged,
+              probedIps = scanState.probedIps + ip,
+            )
             if (!dev.hasAnyPort) {
               manualError = "$ip 에서 7000 / 7001 응답이 없습니다. 포트 선택 버튼을 눌러 직접 시도할 수도 있습니다."
             }
@@ -96,7 +99,10 @@ class MainActivity : ComponentActivity() {
         fun removeSavedIp(ip: String) {
           prefs.removeIp(ip)
           savedIps = prefs.getSavedIps()
-          scanState = scanState.copy(devices = scanState.devices.filterNot { it.ip == ip && !it.hasAnyPort })
+          scanState = scanState.copy(
+            devices = scanState.devices.filterNot { it.ip == ip && !it.hasAnyPort },
+            probedIps = scanState.probedIps - ip,
+          )
         }
 
         LaunchedEffect(Unit) {

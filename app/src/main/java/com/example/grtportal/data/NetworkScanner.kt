@@ -32,6 +32,7 @@ data class ScanProgress(
   val totalCount: Int = 0,
   val subnets: List<String> = emptyList(),
   val devices: List<DiscoveredDevice> = emptyList(),
+  val probedIps: Set<String> = emptySet(),
   val error: String? = null,
 ) {
   val fraction: Float get() = if (totalCount <= 0) 0f else (scannedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
@@ -188,22 +189,34 @@ object NetworkScanner {
     )
   }
 
+  internal fun sortDevices(
+    devices: Collection<DiscoveredDevice>,
+    savedIps: List<String>,
+  ): List<DiscoveredDevice> {
+    val recency = savedIps.withIndex().associate { (idx, ip) -> ip to idx }
+    return devices.sortedWith(
+      compareBy<DiscoveredDevice> { recency[it.ip] ?: Int.MAX_VALUE }
+        .thenByDescending { it.hasPort7000 && it.hasPort7001 }
+        .thenByDescending { it.hasPort7001 }
+        .thenByDescending { it.hasPort7000 }
+        .thenBy { it.rttMs },
+    )
+  }
+
   suspend fun scan(
     savedIps: List<String>,
     onProgress: (ScanProgress) -> Unit,
   ) = withContext(Dispatchers.IO) {
     val (subnets, ownIps) = discoverLocalSubnets()
     val foundMap = linkedMapOf<String, DiscoveredDevice>()
+    val probedSet = linkedSetOf<String>()
     val lock = Any()
 
+    val validSaved = savedIps.filter { isValidIpv4(it) && it !in ownIps }.distinct()
+
     fun emit(scanning: Boolean, scanned: Int, total: Int, error: String? = null) {
-      val snapshot = synchronized(lock) {
-        foundMap.values.sortedWith(
-          compareByDescending<DiscoveredDevice> { it.hasPort7000 && it.hasPort7001 }
-            .thenByDescending { it.hasPort7001 }
-            .thenByDescending { it.hasPort7000 }
-            .thenBy { it.rttMs },
-        )
+      val (snapshot, probedSnapshot) = synchronized(lock) {
+        sortDevices(foundMap.values, validSaved) to probedSet.toSet()
       }
       onProgress(
         ScanProgress(
@@ -212,6 +225,7 @@ object NetworkScanner {
           totalCount = total,
           subnets = subnets,
           devices = snapshot,
+          probedIps = probedSnapshot,
           error = error,
         ),
       )
@@ -224,9 +238,8 @@ object NetworkScanner {
         if (candidate !in ownIps) targets.add(candidate)
       }
     }
-    val validSaved = savedIps.filter { isValidIpv4(it) && it !in ownIps }.distinct()
-    val total = (validSaved + targets).distinct().size
     val orderedTargets = (validSaved + targets).distinct()
+    val total = orderedTargets.size
 
     if (orderedTargets.isEmpty()) {
       emit(scanning = false, scanned = 0, total = 0, error = "Wi-Fi 또는 핫스팟 연결을 찾지 못했습니다. 아래에 IP를 직접 입력해 보세요.")
@@ -236,14 +249,27 @@ object NetworkScanner {
     val done = AtomicInteger(0)
     emit(scanning = true, scanned = 0, total = total)
 
-    // Phase 1: check saved/recent IPs immediately so known devices appear in < 300ms
-    if (validSaved.isNotEmpty()) {
+    // Phase 0: probe the most recently connected IP first so it resolves ahead of everything else
+    val lastConnectedIp = validSaved.firstOrNull()
+    if (lastConnectedIp != null) {
+      val dev = probeSingleIp(lastConnectedIp)
+      synchronized(lock) {
+        probedSet.add(lastConnectedIp)
+        if (dev.hasAnyPort) foundMap[lastConnectedIp] = dev
+      }
+      emit(scanning = true, scanned = done.incrementAndGet(), total = total)
+    }
+
+    // Phase 1: check remaining saved/recent IPs concurrently
+    val otherSaved = validSaved.drop(1)
+    if (otherSaved.isNotEmpty()) {
       coroutineScope {
-        validSaved.map { ip ->
+        otherSaved.map { ip ->
           async {
             val dev = probeSingleIp(ip)
-            if (dev.hasAnyPort) {
-              synchronized(lock) { foundMap[ip] = dev }
+            synchronized(lock) {
+              probedSet.add(ip)
+              if (dev.hasAnyPort) foundMap[ip] = dev
             }
             emit(scanning = true, scanned = done.incrementAndGet(), total = total)
           }
@@ -263,8 +289,9 @@ object NetworkScanner {
             if (rtt7000 != null || rtt7001 != null) {
               // Confirm both ports cleanly with longer timeout and retry
               val dev = probeSingleIp(ip)
-              if (dev.hasAnyPort) {
-                synchronized(lock) { foundMap[ip] = dev }
+              synchronized(lock) {
+                probedSet.add(ip)
+                if (dev.hasAnyPort) foundMap[ip] = dev
               }
             }
             val count = done.incrementAndGet()
