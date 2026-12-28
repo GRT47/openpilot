@@ -1063,14 +1063,14 @@
         </div>
         <div class="banner">
           <strong>작동 방식 (laneless 전용 + 장애물 회피 안전장치):</strong> 차선 모드(<code>UseLaneLineSpeed = 0</code>)를 쓰지 않아도 직진 구간에서 미세 곡률 보정(최대 <code>0.25 m/s²</code>)으로 실제 조향에 반영됩니다.
-          모델이 장애물을 피하거나 차선에서 급히 벗어날 때, 도로 가장자리·인접 차량·끼어들기 위험이 가까울 때, 차선 변경·깜빡이·커브·운전자 개입·저속(25km/h 이하)에서는 <strong>즉시 해제(2초 대기 후 완만 복귀)</strong>합니다.
+          양쪽 차선이 모두 흐리거나 불확실하면 <strong>자동 해제</strong>됩니다. 모델 회피 기동·도로 가장자리·인접 차량·끼어들기 위험·차선 변경·깜빡이·커브·운전자 개입·저속(25km/h 이하)에서도 <strong>즉시 해제(2초 대기 후 완만 복귀)</strong>합니다.
         </div>
       </section>
 
       <section class="section">
         <div class="section__header">
           <h2 class="section__title">기본 설정</h2>
-          <span class="section__hint">변경 즉시 자동 반영 · 1초 안에 주행 계획기에 적용됩니다</span>
+          <span class="section__hint">변경 즉시 자동 반영 · 1초 안에 적용됩니다</span>
         </div>
         <div class="settings-list">
           <div class="setting-row setting-row--inline">
@@ -1085,6 +1085,23 @@
               <input type="checkbox" id="sw-lb-enabled" />
               <span class="switch__track"></span>
             </label>
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">한쪽 차선만 보일 때 거리 유지<span class="row-key">single_lane_enabled</span></div>
+              <p class="row-desc">
+                <strong>켬:</strong> 한쪽 차선만 뚜렷할 때(신뢰도 60% 이상) 그 차선에서 설정한 거리만큼 떨어져 달립니다.<br />
+                <strong>끔 (기본):</strong> 양쪽 차선이 다 보이지 않으면 안전하게 자동 해제합니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="한쪽 차선만 보일 때 거리 유지">
+              <input type="checkbox" id="sw-lb-single-enabled" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="setting-row" id="lb-single-controls" hidden>
+            <div class="mode-summary" id="lb-single-preview" style="margin-top:0;">-</div>
+            <div class="settings-list" id="lb-single-slider-grid" style="margin-top:12px;"></div>
           </div>
         </div>
       </section>
@@ -1670,6 +1687,7 @@
           lbState.config = { ...LB_DEFAULT, ...data.config, model_overrides: { ...(data.config?.model_overrides || {}) } };
           lbState.savedJson = JSON.stringify(lbState.config);
           document.getElementById("sw-lb-enabled").checked = !!lbState.config.enabled;
+          document.getElementById("sw-lb-single-enabled").checked = !!lbState.config.single_lane_enabled;
           lbState.specs.forEach((spec) => {
             const v = lbState.config[spec.key] ?? 0;
             const rng = document.getElementById(`lb-rng-${spec.key}`);
@@ -1677,6 +1695,7 @@
             const valEl = document.getElementById(`lb-val-${spec.key}`);
             if (valEl && (!rng || !rng.dataset.dragging)) valEl.textContent = lbFmtVal(spec, v);
           });
+          updateLbSinglePreview();
           renderLbMeta();
           renderLbJson();
         } else if (name === "steer") {
@@ -2126,8 +2145,13 @@
       min_speed_kph: 35,
       min_lane_prob: 70,
       lookahead_sec: 8,
+      single_lane_enabled: false,
+      single_lane_dist_cm: 160,
+      single_lane_max_cm: 20,
       model_overrides: {},
     };
+
+    const LB_SINGLE_KEYS = new Set(["single_lane_dist_cm", "single_lane_max_cm"]);
 
     const LB_FALLBACK_SPECS = [
       { key: "max_bias_cm", min: 5, max: 30, step: 1, unit: "cm", scale: 1, label: "최대 보정 범위" },
@@ -2135,6 +2159,8 @@
       { key: "min_speed_kph", min: 20, max: 70, step: 5, unit: "km/h", scale: 1, label: "보정 시작 최소 속도" },
       { key: "min_lane_prob", min: 50, max: 90, step: 5, unit: "%", scale: 1, label: "차선 인식 신뢰도 기준" },
       { key: "lookahead_sec", min: 5, max: 15, step: 1, unit: "초", scale: 0.1, label: "미리 보는 앞 시간" },
+      { key: "single_lane_dist_cm", min: 140, max: 200, step: 5, unit: "cm", scale: 1, label: "한쪽 차선 유지 거리 (차량 중심 기준)" },
+      { key: "single_lane_max_cm", min: 5, max: 30, step: 1, unit: "cm", scale: 1, label: "한쪽 차선 최대 보정 폭" },
     ];
 
     const LB_DOCS = {
@@ -2172,6 +2198,20 @@
         low: "▼ 가깝게 (0.5~0.6초): 차체 위치 기준에 민감하게 반응",
         high: "▲ 멀게 (1.0~1.5초): 더 부드럽지만 미세한 커브 영향이 섞일 수 있음",
         detail: "기본값 0.8초입니다. (기존 당근 내부 주석 기준 0.5초~1.0초 사이 추천값)",
+      },
+      single_lane_dist_cm: {
+        title: "보이는 차선에서 띄울 거리 (차량 중심 기준)",
+        desc: "한쪽 차선만 뚜렷하게 보일 때(신뢰도 60% 이상), 그 선에서 차량 중심선까지 유지할 공통 거리입니다.",
+        low: "▼ 가깝게 (140~155cm): 차선에 더 가까이 붙음 (차폭 반폭 약 91cm 감안)",
+        high: "▲ 멀게 (170~200cm): 차선에서 넓게 띄움 (좁은 차로에선 반대쪽 주의)",
+        detail: "기본값 160cm입니다. 일반 차로폭 3.2~3.5m 기준 중앙은 160~175cm이며, 양쪽 차선이 다 흐리면 자동 해제됩니다.",
+      },
+      single_lane_max_cm: {
+        title: "한쪽 차선 최대 보정 폭",
+        desc: "한쪽 차선만 보일 때 모델 경로에서 최대로 얼마나 밀어줄지 한도를 제한합니다.",
+        low: "▼ 작게 (5~15cm): 가짜 차선·분기 구간에서도 안전 폭이 큼",
+        high: "▲ 크게 (25~30cm): 더 강하게 맞추지만 이상 차선 영향 가능성 증가",
+        detail: "기본값 20cm입니다. 실제 편차가 35cm를 넘으면 가짜 차선/회피로 간주해 즉시 해제합니다.",
       },
     };
 
@@ -2463,9 +2503,24 @@
       return `${Math.round(raw)} ${spec.unit}`;
     }
 
+    function updateLbSinglePreview() {
+      const wrap = document.getElementById("lb-single-controls");
+      const el = document.getElementById("lb-single-preview");
+      if (!wrap || !el) return;
+      const on = !!lbState.config.single_lane_enabled;
+      wrap.hidden = !on;
+      if (!on) return;
+      const d = Math.round(Number(lbState.config.single_lane_dist_cm ?? 160));
+      const m = Math.round(Number(lbState.config.single_lane_max_cm ?? 20));
+      const sideGap = Math.max(0, d - 91);
+      el.textContent = `좌측만 보임: 왼쪽 선 + ${d}cm / 우측만 보임: 오른쪽 선 − ${d}cm (차체 옆 여유 약 ${sideGap}cm, 최대 보정 ±${m}cm) · 양쪽 불확실 시 자동 해제`;
+    }
+
     function renderLbSliders() {
       const grid = document.getElementById("lb-slider-grid");
+      const singleGrid = document.getElementById("lb-single-slider-grid");
       grid.innerHTML = "";
+      if (singleGrid) singleGrid.innerHTML = "";
       lbState.specs.forEach((spec) => {
         const doc = LB_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "", detail: "" };
         const val = lbState.config[spec.key];
@@ -2505,6 +2560,7 @@
           rng.value = String(clamped);
           syncBtns(clamped);
           document.getElementById(`lb-val-${spec.key}`).textContent = lbFmtVal(spec, clamped);
+          if (LB_SINGLE_KEYS.has(spec.key)) updateLbSinglePreview();
           renderLbJson();
           updateDirtyUi();
           return clamped;
@@ -2519,8 +2575,13 @@
           applyVal(lbState.config[spec.key] + d);
           scheduleAutoSave("lane", AUTO_SAVE_STEP_MS);
         });
-        grid.appendChild(row);
+        if (LB_SINGLE_KEYS.has(spec.key) && singleGrid) {
+          singleGrid.appendChild(row);
+        } else {
+          grid.appendChild(row);
+        }
       });
+      updateLbSinglePreview();
     }
 
     function renderLbModels() {
@@ -2602,6 +2663,7 @@
 
     function renderLbAll() {
       document.getElementById("sw-lb-enabled").checked = !!lbState.config.enabled;
+      document.getElementById("sw-lb-single-enabled").checked = !!lbState.config.single_lane_enabled;
       renderLbMeta();
       renderLbSliders();
       renderLbModels();
@@ -3218,6 +3280,12 @@
     document.getElementById("sw-lb-enabled").addEventListener("change", (e) => {
       lbState.config.enabled = e.target.checked;
       renderLbMeta();
+      renderLbJson();
+      scheduleAutoSave("lane", 0);
+    });
+    document.getElementById("sw-lb-single-enabled").addEventListener("change", (e) => {
+      lbState.config.single_lane_enabled = e.target.checked;
+      updateLbSinglePreview();
       renderLbJson();
       scheduleAutoSave("lane", 0);
     });

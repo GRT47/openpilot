@@ -54,6 +54,9 @@ DEFAULT_LANE_BIAS_CONFIG = {
   "min_speed_kph": 35,
   "min_lane_prob": 70,
   "lookahead_sec": 8,
+  "single_lane_enabled": False,
+  "single_lane_dist_cm": 160,
+  "single_lane_max_cm": 20,
   "model_overrides": {},
 }
 
@@ -63,6 +66,8 @@ LANE_BIAS_SPECS = (
   ("min_speed_kph", 20, 70, 5, "km/h", 1.0, "보정 시작 최소 속도"),
   ("min_lane_prob", 50, 90, 5, "%", 1.0, "차선 인식 신뢰도 기준"),
   ("lookahead_sec", 5, 15, 1, "초", 0.1, "미리 보는 앞 시간"),
+  ("single_lane_dist_cm", 140, 200, 5, "cm", 1.0, "한쪽 차선 유지 거리 (차량 중심 기준)"),
+  ("single_lane_max_cm", 5, 30, 1, "cm", 1.0, "한쪽 차선 최대 보정 폭"),
 )
 
 DEFAULT_STEER_PARAMS = {
@@ -364,6 +369,9 @@ def normalize_lane_bias_config(raw) -> dict:
     "min_speed_kph": DEFAULT_LANE_BIAS_CONFIG["min_speed_kph"],
     "min_lane_prob": DEFAULT_LANE_BIAS_CONFIG["min_lane_prob"],
     "lookahead_sec": DEFAULT_LANE_BIAS_CONFIG["lookahead_sec"],
+    "single_lane_enabled": bool(src.get("single_lane_enabled", DEFAULT_LANE_BIAS_CONFIG["single_lane_enabled"])),
+    "single_lane_dist_cm": DEFAULT_LANE_BIAS_CONFIG["single_lane_dist_cm"],
+    "single_lane_max_cm": DEFAULT_LANE_BIAS_CONFIG["single_lane_max_cm"],
     "model_overrides": {},
   }
   for key, lo, hi, *_ in LANE_BIAS_SPECS:
