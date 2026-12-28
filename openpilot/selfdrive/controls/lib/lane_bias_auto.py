@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import tempfile
 import time
 import numpy as np
 
 from openpilot.cereal import log
-from openpilot.common.realtime import DT_MDL
+from openpilot.common.realtime import DT_CTRL, DT_MDL
 
 CONFIG_PATH = os.path.join(
   os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
@@ -47,6 +49,248 @@ CONFIG_SPECS = (
 _RELOAD_FRAMES = max(1, int(round(1.0 / DT_MDL)))
 _SAVE_INTERVAL_SEC = 30.0
 _SAVE_MIN_DELTA_M = 0.005
+_LB_TEXT_RE = re.compile(r"lb=([+-]?\d+(?:\.\d+)?)cm")
+
+# Actuation & obstacle-avoidance safety guard constants.
+# Coordinate conventions verified from device logs:
+#   modelV2 (position.y, laneLines.y, roadEdges.y, action.desiredCurvature): + = RIGHT, - = LEFT
+#   radarState (lead*.yRel): + = LEFT, - = RIGHT  -> negate to convert to modelV2 right-positive
+_TRIM_COOLDOWN_S = 2.0
+_TRIM_DECAY_BLOCKED_TAU_S = 0.08
+_TRIM_DECAY_IDLE_TAU_S = 0.25
+_TRIM_RAMP_IN_TAU_S = 1.5
+_TRIM_MAX_CURV = 0.0010        # rad/m
+_TRIM_MAX_LAT_ACCEL = 0.25     # m/s^2 (~0.025g)
+_RAPID_SWERVE_DK = 0.00045     # per-frame desiredCurvature jump (~0.009 rad/m/s at 20Hz)
+_EVADE_DIVERGE_M = 0.25        # model actively steering sideways vs lane center (dev_t - dev_0)
+_EVADE_CONFLICT_DIVERGE_M = 0.15  # model pulling away from lane center opposite to bias
+_EVADE_ABS_DEV_M = 0.45        # hard cap: model >45cm off lane center ahead
+_EDGE_MIN_DIST_M = 1.85        # curb / barrier / guardrail clearance
+_OFFSET_LEAD_MAX_DREL_M = 35.0
+_OFFSET_LEAD_CLOSE_DREL_M = 18.0
+_OFFSET_LEAD_MIN_Y_M = 0.55
+_OFFSET_LEAD_MAX_Y_M = 2.60
+_SIDE_LEAD_MAX_DREL_M = 22.0
+_SIDE_LEAD_MAX_Y_M = 2.80
+_CUTIN_RISK_MAX_DREL_M = 35.0
+
+
+def extract_lane_bias_m(lat_debug_text: str) -> float:
+  """Parse lb=+X.Xcm emitted by LateralPlanner into meters, clamped to +-0.30m."""
+  if not lat_debug_text:
+    return 0.0
+  m = _LB_TEXT_RE.search(lat_debug_text)
+  if m is None:
+    return 0.0
+  try:
+    return float(np.clip(float(m.group(1)) * 0.01, -0.30, 0.30))
+  except ValueError:
+    return 0.0
+
+
+def _lead_active(lead, max_drel: float) -> tuple[bool, float, float]:
+  """Return (active, dRel, y_right) where y_right > 0 means RIGHT (modelV2 convention)."""
+  if lead is None or not bool(getattr(lead, "status", False)):
+    return False, 0.0, 0.0
+  d_rel = float(getattr(lead, "dRel", 0.0))
+  if not math.isfinite(d_rel) or d_rel <= 0.0 or d_rel >= max_drel:
+    return False, 0.0, 0.0
+  y_rel = float(getattr(lead, "yRel", 0.0))
+  if not math.isfinite(y_rel):
+    return False, 0.0, 0.0
+  return True, d_rel, -y_rel
+
+
+def evaluate_obstacle_guard(
+  model_v2,
+  radar_state,
+  car_state,
+  bias_m: float,
+  curvature: float,
+  desired_curv: float,
+  prev_desired_curv: float = 0.0,
+  lat_active: bool = True,
+  atc_active: bool = False,
+  check_prev_curv: bool = True,
+) -> tuple[bool, str, float]:
+  """Return (blocked, reason, speed_curve_scale) for laneless lane-bias safety."""
+  if not lat_active:
+    return True, "lat_inactive", 0.0
+  if bool(atc_active):
+    return True, "atc_active", 0.0
+  if car_state is not None:
+    if bool(getattr(car_state, "steeringPressed", False)):
+      return True, "steering_pressed", 0.0
+    if bool(getattr(car_state, "leftBlinker", False)) or bool(getattr(car_state, "rightBlinker", False)):
+      return True, "blinker", 0.0
+    v_ego = float(getattr(car_state, "vEgo", 0.0))
+  else:
+    v_ego = 0.0
+
+  if model_v2 is not None:
+    meta = getattr(model_v2, "meta", None)
+    if meta is not None:
+      if getattr(meta, "desire", log.Desire.none) != log.Desire.none:
+        return True, "desire", 0.0
+      if getattr(meta, "laneChangeState", log.LaneChangeState.off) != log.LaneChangeState.off:
+        return True, "lane_change", 0.0
+
+  if check_prev_curv and abs(float(desired_curv) - float(prev_desired_curv)) > _RAPID_SWERVE_DK:
+    return True, "rapid_swerve", 0.0
+
+  if model_v2 is not None:
+    lane_lines = getattr(model_v2, "laneLines", ())
+    lane_probs = getattr(model_v2, "laneLineProbs", ())
+    pos = getattr(model_v2, "position", None)
+    if len(lane_lines) >= 4 and len(lane_probs) >= 4 and pos is not None:
+      l_prob = float(lane_probs[1])
+      r_prob = float(lane_probs[2])
+      ll_t = np.asarray(lane_lines[1].t, dtype=float)
+      ll_y = np.asarray(lane_lines[1].y, dtype=float)
+      rl_y = np.asarray(lane_lines[2].y, dtype=float)
+      pt = np.asarray(pos.t, dtype=float)
+      py = np.asarray(pos.y, dtype=float)
+      if l_prob >= 0.45 and r_prob >= 0.45 and len(ll_y) >= 3 and len(rl_y) >= 3:
+        width0 = float(rl_y[0] - ll_y[0])
+        if width0 < 2.8 or width0 > 4.2:
+          return True, "lane_width", 0.0
+        if len(pt) >= 3 and len(py) == len(pt) and len(ll_t) == len(ll_y):
+          valid = np.isfinite(ll_t)
+          ll_tv = ll_t[valid]
+          if len(ll_tv) >= 3 and np.all(np.diff(ll_tv) >= 0) and np.all(np.isfinite(pt)):
+            lc_y = 0.5 * (ll_y[valid] + rl_y[valid])
+            dev0 = float(py[0] - np.interp(pt[0], ll_tv, lc_y)) if (ll_tv[0] <= pt[0] <= ll_tv[-1]) else (0.0 - 0.5 * float(ll_y[0] + rl_y[0]))
+            for look_t in (0.8, 1.5):
+              if ll_tv[0] <= look_t <= ll_tv[-1] and pt[0] <= look_t <= pt[-1]:
+                center_y = float(np.interp(look_t, ll_tv, lc_y))
+                model_y = float(np.interp(look_t, pt, py))
+                dev_t = model_y - center_y
+                diverge = dev_t - dev0
+                if abs(dev_t) > _EVADE_ABS_DEV_M or abs(diverge) > _EVADE_DIVERGE_M:
+                  return True, "model_evade", 0.0
+                if bias_m != 0.0 and (diverge * bias_m) < 0.0 and abs(diverge) > _EVADE_CONFLICT_DIVERGE_M:
+                  return True, "model_conflict", 0.0
+
+    road_edges = getattr(model_v2, "roadEdges", ())
+    edge_stds = getattr(model_v2, "roadEdgeStds", ())
+    if len(road_edges) >= 2 and len(edge_stds) >= 2:
+      le_y = getattr(road_edges[0], "y", ())
+      re_y = getattr(road_edges[1], "y", ())
+      if len(le_y) > 0 and float(edge_stds[0]) < 1.2 and float(le_y[0]) > -_EDGE_MIN_DIST_M and float(le_y[0]) < -0.1:
+        if bias_m <= 0.0:
+          return True, "edge_left", 0.0
+      if len(re_y) > 0 and float(edge_stds[1]) < 1.2 and float(re_y[0]) < _EDGE_MIN_DIST_M and float(re_y[0]) > 0.1:
+        if bias_m >= 0.0:
+          return True, "edge_right", 0.0
+
+  if car_state is not None:
+    if bias_m <= 0.0 and bool(getattr(car_state, "leftBlindspot", False)):
+      return True, "left_blindspot", 0.0
+    if bias_m >= 0.0 and bool(getattr(car_state, "rightBlindspot", False)):
+      return True, "right_blindspot", 0.0
+
+  if radar_state is not None:
+    cutin_ok, _, _ = _lead_active(getattr(radar_state, "leadCutInRisk", None), _CUTIN_RISK_MAX_DREL_M)
+    if cutin_ok:
+      return True, "cutin_risk", 0.0
+
+    for name in ("leadOne", "leadTwo"):
+      ok, d_rel, y_r = _lead_active(getattr(radar_state, name, None), _OFFSET_LEAD_MAX_DREL_M)
+      if ok and _OFFSET_LEAD_MIN_Y_M <= abs(y_r) <= _OFFSET_LEAD_MAX_Y_M:
+        if d_rel < _OFFSET_LEAD_CLOSE_DREL_M:
+          return True, "offset_lead_close", 0.0
+        if bias_m == 0.0 or (y_r * bias_m) > 0.0:
+          return True, "offset_lead_same_side", 0.0
+
+    if bias_m <= 0.0:
+      ok, _, y_r = _lead_active(getattr(radar_state, "leadLeft", None), _SIDE_LEAD_MAX_DREL_M)
+      if ok and abs(y_r) < _SIDE_LEAD_MAX_Y_M:
+        return True, "left_obstacle", 0.0
+    if bias_m >= 0.0:
+      ok, _, y_r = _lead_active(getattr(radar_state, "leadRight", None), _SIDE_LEAD_MAX_DREL_M)
+      if ok and abs(y_r) < _SIDE_LEAD_MAX_Y_M:
+        return True, "right_obstacle", 0.0
+
+  speed_kph = v_ego * 3.6
+  spd_scale = float(np.interp(speed_kph, [25.0, 40.0], [0.0, 1.0]))
+  curv_abs = max(abs(float(curvature)), abs(float(desired_curv)))
+  curv_scale = float(np.interp(curv_abs, [0.0010, 0.0022], [1.0, 0.0]))
+  scale = spd_scale * curv_scale
+  return False, ("ok" if scale > 0.01 else "speed_or_curve"), scale
+
+
+class LaneBiasTrim:
+  """Converts straightaway lane-bias offset (m) into a guarded, smoothed curvature trim for laneless mode."""
+
+  def __init__(self) -> None:
+    self._trim_curv = 0.0
+    self._cooldown_until = 0.0
+    self._prev_desired_curv: float | None = None
+    self.last_reason = "off"
+
+  def reset(self) -> None:
+    self._trim_curv = 0.0
+    self._cooldown_until = 0.0
+    self._prev_desired_curv = None
+    self.last_reason = "reset"
+
+  def update(
+    self,
+    bias_m: float,
+    v_ego: float,
+    model_v2,
+    radar_state,
+    car_state,
+    curvature: float,
+    desired_curv: float,
+    lat_active: bool,
+    atc_active: bool = False,
+    dt: float = DT_CTRL,
+    now: float | None = None,
+  ) -> float:
+    t = time.monotonic() if now is None else float(now)
+    prev_dc = desired_curv if self._prev_desired_curv is None else self._prev_desired_curv
+    self._prev_desired_curv = float(desired_curv)
+
+    if not lat_active or abs(bias_m) < 1e-4:
+      self.last_reason = "off"
+      target_k = 0.0
+      tau = _TRIM_DECAY_IDLE_TAU_S
+    else:
+      blocked, reason, scale = evaluate_obstacle_guard(
+        model_v2=model_v2,
+        radar_state=radar_state,
+        car_state=car_state,
+        bias_m=bias_m,
+        curvature=curvature,
+        desired_curv=desired_curv,
+        prev_desired_curv=prev_dc,
+        lat_active=lat_active,
+        atc_active=atc_active,
+      )
+      if blocked:
+        self._cooldown_until = t + _TRIM_COOLDOWN_S
+        self.last_reason = reason
+        target_k = 0.0
+        tau = _TRIM_DECAY_BLOCKED_TAU_S
+      elif t < self._cooldown_until:
+        self.last_reason = "cooldown"
+        target_k = 0.0
+        tau = 0.15
+      else:
+        self.last_reason = reason
+        v = max(float(v_ego), 1.0)
+        lookahead_m = max(14.0, v * 0.9)
+        raw_k = 2.0 * float(bias_m) / (lookahead_m * lookahead_m)
+        k_lim = min(_TRIM_MAX_CURV, _TRIM_MAX_LAT_ACCEL / max(v * v, 1.0))
+        target_k = float(np.clip(raw_k * scale, -k_lim, k_lim))
+        tau = _TRIM_RAMP_IN_TAU_S if abs(target_k) > abs(self._trim_curv) else _TRIM_DECAY_IDLE_TAU_S
+
+    alpha = 1.0 - math.exp(-max(0.001, float(dt)) / tau)
+    self._trim_curv += alpha * (target_k - self._trim_curv)
+    if abs(self._trim_curv) < 1e-7 and target_k == 0.0:
+      self._trim_curv = 0.0
+    return float(self._trim_curv)
 
 
 def _clamp_int(val, lo: int, hi: int, default: int) -> int:
@@ -233,6 +477,13 @@ class LaneBiasAuto:
     desire,
     atc_active: bool,
     model_valid: bool = True,
+    lat_active: bool = True,
+    steering_pressed: bool = False,
+    blinker_active: bool = False,
+    lane_change_state=None,
+    radar_state=None,
+    car_state=None,
+    model_v2=None,
     now: float | None = None,
   ) -> float:
     """Return lateral path offset bias in meters (0.0 when disabled)."""
@@ -257,15 +508,38 @@ class LaneBiasAuto:
     r_prob = float(getattr(lp, "r_prob", 0.0))
     lane_width = float(getattr(lp, "lane_width", 0.0))
     lane_change_mult = float(getattr(lp, "lane_change_multiplier", 0.0))
+    curv_abs = abs(float(curvature))
+    lat_accel_abs = abs(float(v_ego) * float(v_ego) * float(curvature))
+    lc_off = lane_change_state is None or lane_change_state == log.LaneChangeState.off
+
+    guard_blocked = False
+    if radar_state is not None or car_state is not None or model_v2 is not None:
+      guard_blocked, _, _ = evaluate_obstacle_guard(
+        model_v2=model_v2,
+        radar_state=radar_state,
+        car_state=car_state,
+        bias_m=0.0,
+        curvature=curvature,
+        desired_curv=float(getattr(getattr(model_v2, "action", None), "desiredCurvature", curvature)) if model_v2 is not None else curvature,
+        lat_active=lat_active,
+        atc_active=atc_active,
+        check_prev_curv=False,
+      )
 
     straight_ok = (
       bool(model_valid)
+      and bool(lat_active)
+      and not bool(steering_pressed)
+      and not bool(blinker_active)
+      and lc_off
+      and not guard_blocked
       and raw_model_y is not None
       and speed_kph >= float(self.cfg["min_speed_kph"])
       and l_prob >= min_prob
       and r_prob >= min_prob
-      and 2.8 <= lane_width <= 3.8
-      and abs(float(curvature)) < 0.002
+      and 2.9 <= lane_width <= 3.7
+      and curv_abs < 0.0005
+      and lat_accel_abs < 0.10
       and (float(curve_speed) == 0.0 or abs(float(curve_speed)) >= 90.0)
       and desire == log.Desire.none
       and not bool(atc_active)

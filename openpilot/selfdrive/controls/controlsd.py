@@ -28,6 +28,7 @@ from openpilot.selfdrive.carrot.lead_entry import CRAWL_LIMIT, LeadEntryPreview,
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
+from openpilot.selfdrive.controls.lib.lane_bias_auto import LaneBiasTrim, extract_lane_bias_m
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 
@@ -79,6 +80,7 @@ class Controls:
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.px_steering = ParallaxSteering()
+    self.lane_bias_trim = LaneBiasTrim()
     self.lateral_startup = LateralStartupGate()
     self.lateral_started = False
 
@@ -226,10 +228,13 @@ class Controls:
       return alpha * val + (1 - alpha) * prev_val
 
     if not CC.latActive:
+      self.lane_bias_trim.reset()
       new_desired_curvature = self.curvature
     elif use_px_steering:
+      self.lane_bias_trim.reset()
       new_desired_curvature = self.px_steering.target(CS, model_v2.meta, parallax.parallaxCurvature, self.desired_curvature, DT_CTRL)
     elif self.is_vw_meb:
+      self.lane_bias_trim.reset()
       # VW MEB(ID.4/ID.5): 기본은 레인리스(raw 모델곡률 = infiniteCable2 동일).
       # carrot 횡플래너가 레인모드 활성(lat_plan.useLaneLines, UseLaneLineSpeed>0 & 차선감지)일 때만
       # 차선기반 lateralPlan 경로를 쓴다(opt-in). 모델 경로 출렁임(차선넘나듦)을 차선 지오메트리로 보완.
@@ -240,13 +245,28 @@ class Controls:
       else:
         new_desired_curvature = float(model_v2.action.desiredCurvature)  # raw 모델곡률 (if2 기본과 동일)
     elif self.lanefull_mode_enabled:
+      self.lane_bias_trim.reset()
       if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
       else:
         curvature = get_lag_adjusted_curvature(self.CP, CS.vEgo, lat_plan.psis, lat_plan.curvatures, steer_actuator_delay + lat_smooth_seconds, lat_plan.distances)
         new_desired_curvature = smooth_value(curvature, self.desired_curvature, lat_smooth_seconds)
     else:
-      target_curvature = model_v2.action.desiredCurvature
+      bias_m = extract_lane_bias_m(getattr(lat_plan, 'latDebugText', ''))
+      raw_desired_curv = float(model_v2.action.desiredCurvature)
+      radar_state = self.sm['radarState'] if self.sm.seen['radarState'] else None
+      lb_curv = self.lane_bias_trim.update(
+        bias_m=bias_m,
+        v_ego=CS.vEgo,
+        model_v2=model_v2,
+        radar_state=radar_state,
+        car_state=CS,
+        curvature=self.curvature,
+        desired_curv=raw_desired_curv,
+        lat_active=CC.latActive,
+        dt=DT_CTRL,
+      )
+      target_curvature = raw_desired_curv + lb_curv
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
       new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
 

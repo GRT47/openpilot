@@ -169,6 +169,7 @@ class LateralPlanner:
     self.latDebugText = self.LP.debugText
     #self.lanelines_active = True if self.LP.d_prob > 0.3 and self.LP.lanefull_mode else False
 
+    cs = sm['carState']
     self.lane_bias_offset = self.lane_bias.update(
       raw_model_y,
       self.t_idxs,
@@ -179,6 +180,13 @@ class LateralPlanner:
       md.meta.desire,
       carrot.atc_active,
       model_valid=model_active,
+      lat_active=bool(sm['carControl'].latActive) if sm.seen['carControl'] else False,
+      steering_pressed=bool(cs.steeringPressed),
+      blinker_active=bool(cs.leftBlinker or cs.rightBlinker),
+      lane_change_state=md.meta.laneChangeState,
+      radar_state=sm['radarState'] if sm.seen['radarState'] else None,
+      car_state=cs,
+      model_v2=md if model_active else None,
     )
     self.path_xyz[:, 1] += self.pathOffset + (0.0 if self.lanelines_active else self.lane_bias_offset)
 
