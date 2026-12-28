@@ -287,6 +287,11 @@ class HudRenderer(Widget):
     self._cruise_speed_animation_text = ""
     self._cruise_speed_animation_time = -1
 
+    # Throttled JetLink / Jetson thermal cache (read every 0.5s)
+    self._jetlink_next_poll = 0.0
+    self._jetlink_info = None
+    self._jetlink_key = None
+
   def set_wheel_critical_icon(self, critical: bool):
     """Set the wheel icon to critical or normal state."""
     self._show_wheel_critical = critical
@@ -360,28 +365,346 @@ class HudRenderer(Widget):
     else:
       self._torque_filter.update(float(-sm['carOutput'].actuatorsOutput.torque))
 
+  def _read_jetlink_thermal(self):
+    now = time.monotonic()
+    if now < self._jetlink_next_poll:
+      return self._jetlink_info
+    self._jetlink_next_poll = now + 0.5
+    try:
+      from openpilot.common import jetlink_status
+      diag = jetlink_status.diagnostics()
+      if not diag or (diag.get('state') == 'waiting' and diag.get('severity') == 'unknown'):
+        self._jetlink_info = None
+        self._jetlink_key = None
+        return None
+      temp = diag.get('temp_c')
+      temp_int = int(round(float(temp))) if isinstance(temp, (int, float)) else None
+      sev = str(diag.get('severity') or 'unknown')
+      active = bool(diag.get('active'))
+      state = str(diag.get('state') or '')
+      label = str(diag.get('label') or 'JET')
+      short = 'JET' if 'jet' in label.lower() else label[:4].upper()
+      self._jetlink_info = {
+        'short': short,
+        'temp_c': temp_int,
+        'severity': sev,
+        'active': active,
+        'state': state,
+      }
+      self._jetlink_key = (short, temp_int, sev, active, state)
+    except Exception:
+      self._jetlink_info = None
+      self._jetlink_key = None
+    return self._jetlink_info
+
+  def _cpu_temp_int(self):
+    try:
+      cpu_temps = getattr(ui_state.sm['deviceState'], 'cpuTempC', None)
+      if cpu_temps is not None and len(cpu_temps) > 0:
+        return int(round(sum(float(t) for t in cpu_temps) / float(len(cpu_temps))))
+    except Exception:
+      pass
+    return None
+
+  def _navi_label_and_mode(self):
+    try:
+      sm = ui_state.sm
+      carrot_man = sm['carrotMan']
+      vehicle_navi_available = bool(getattr(carrot_man, "vehicleNaviAvailable", False))
+      carrot_navi_connected = bool(
+        sm.alive['carrotNavi'] and sm.valid['carrotNavi'] and getattr(sm['carrotNavi'], "connected", False)
+      )
+      ext = external_navigation_connected(getattr(carrot_man, "remote", ""), carrot_navi_connected)
+      return navigation_status_presentation(vehicle_navi_available, ext)
+    except Exception:
+      return None
+
   def _render(self, rect: rl.Rectangle) -> None:
     """Render HUD elements to the screen."""
     state = self._overlay_state
-    key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical)
+    jet = self._read_jetlink_thermal()
+    now = datetime.now()
+    try:
+      sr_key = round(float(ui_state.sm['liveParameters'].steerRatio), 1)
+    except Exception:
+      sr_key = None
+    ov = self._set_speed_override.compute(ui_state.sm, float(self.set_speed))
+    hud_key = (
+      int(round(self.speed)),
+      int(round(self.set_speed)) if (self._engaged and self.is_cruise_set) else -1,
+      ov.active,
+      int(round(ov.speed_kph)) if ov.active else -1,
+      ov.speed_color_mode if ov.active else 0,
+      self._get_gear_text(),
+      self._get_driving_mode_text_and_color()[0],
+      self._get_cruise_gap(),
+      self._cpu_temp_int(),
+      self._jetlink_key,
+      sr_key,
+      self._navi_label_and_mode(),
+      now.strftime("%H:%M"),
+      bool(ui_state.lat_active),
+    )
+    key = (state.key if state else None, self._traffic_light_info, self._can_draw_top_icons, self._show_wheel_critical, hud_key)
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
                        urgent=state is not None and state.urgent)
     self._draw_cruise_speed_animation(rect)
     from openpilot.common.indicator_display import draw as draw_indicator
     badge_width = min(500, rect.width * .62)
-    draw_indicator(rect.x + (rect.width-badge_width)/2, rect.y+rect.height*.16,
+    draw_indicator(rect.x + (rect.width - badge_width) / 2, rect.y + rect.height * .16,
                    badge_width, self._font_display, 26 if rect.width > 1200 else 19)
 
+  def _draw_v3_scrims(self, rect: rl.Rectangle) -> None:
+    # Subtle edge gradients keep bold HUD crisp over bright sky or headlights without muddying the road
+    rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y), int(rect.width), 72,
+                                 rl.Color(0, 0, 0, 195), rl.Color(0, 0, 0, 0))
+    rl.draw_rectangle_gradient_h(int(rect.x), int(rect.y), 178, int(rect.height),
+                                 rl.Color(0, 0, 0, 185), rl.Color(0, 0, 0, 0))
+
+  def _draw_v3_top_bar(self, rect: rl.Rectangle) -> None:
+    # Left: Carrot steering wheel (38x38) + bold HH:MM
+    wheel_txt = self._txt_wheel_critical if self._show_wheel_critical else self._txt_wheel
+    wh = 38.0
+    pos_x = rect.x + 12.0 + wh * 0.5
+    pos_y = rect.y + 9.0 + wh * 0.5
+    rotation = -float(ui_state.sm['carState'].steeringAngleDeg)
+    torque_val = abs(self._torque_filter.x)
+    scale = float(np.interp(torque_val, [0.5, 1.0], [1.0, 1.25]))
+    sw, sh = wh * scale, wh * scale
+
+    turn_intent_margin = 18.0 * scale
+    self._turn_intent.render(rl.Rectangle(
+      pos_x - sw * 0.5 - turn_intent_margin,
+      pos_y - sh * 0.5 - turn_intent_margin,
+      sw + turn_intent_margin * 2.0,
+      sh + turn_intent_margin * 2.0,
+    ))
+
+    src_rect = rl.Rectangle(0, 0, wheel_txt.width, wheel_txt.height)
+    dest_rect = rl.Rectangle(pos_x, pos_y, sw, sh)
+    origin = (sw * 0.5, sh * 0.5)
+    if ui_state.lat_active:
+      mint = rl.Color(40, 245, 155, 245)
+      orange = rl.Color(255, 115, 0, 245)
+      wheel_color = blend_colors(mint, orange, float(np.clip((torque_val - 0.75) * 4.0, 0.0, 1.0)))
+    else:
+      wheel_color = rl.Color(230, 230, 230, 235)
+    rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, wheel_color)
+    rl.draw_texture_pro(self._txt_wheel_cap, src_rect, dest_rect, origin, rotation, rl.WHITE)
+
+    if self._show_wheel_critical:
+      rl.draw_texture_ex(self._txt_exclamation_point, rl.Vector2(pos_x + wh * 0.5 + 4, pos_y - self._txt_exclamation_point.height * 0.5), 0.0, 0.75, rl.WHITE)
+    elif self._debug_speed_panel or bool(ui_state.sm['controlsState'].activeLaneLine):
+      rl.draw_texture_pro(self._txt_wheel_lane,
+                          rl.Rectangle(0, 0, self._txt_wheel_lane.width, self._txt_wheel_lane.height),
+                          rl.Rectangle(pos_x, pos_y - 2, 76, 38), (38, 19), 0.0, wheel_color)
+
+    try:
+      show_dt = int(ui_state.show_date_time)
+    except Exception:
+      show_dt = 1
+    if show_dt != 0:
+      now = datetime.now()
+      clock_txt = now.strftime("%m-%d") if show_dt == 3 else now.strftime("%H:%M")
+      draw_text_ui_style(clock_txt, rect.x + 56.0, pos_y, 25, rl.Color(255, 255, 255, 255),
+                         font=self._font_display, border_width=0.0, shadow_offset=2.0,
+                         align="left_center", y_offset=0.0)
+
+    # Traffic light lamp (between clock & thermals when active)
+    if self._traffic_light_info:
+      self._draw_traffic_light_info(int(rect.x + 150), int(pos_y))
+
+    # Right Row 1: Thermals (CPU 55° | ● JET 62°)
+    right_x = rect.x + rect.width - 10.0
+    row1_y = rect.y + 20.0
+    temp_font = 19
+    cpu_temp = self._cpu_temp_int()
+    cpu_txt = f"CPU {cpu_temp}°" if cpu_temp is not None else "CPU --"
+    cpu_col = rl.Color(255, 95, 95, 255) if (cpu_temp is not None and cpu_temp > 80) else rl.Color(240, 244, 250, 250)
+
+    jet = self._read_jetlink_thermal()
+    if jet is not None:
+      j_temp = jet['temp_c']
+      j_sev = jet['severity']
+      j_short = jet['short']
+      if j_sev == 'error':
+        j_txt = f"{j_short} ERR"
+        dot_col = rl.Color(255, 70, 70, 255)
+      elif j_temp is not None:
+        j_txt = f"{j_short} {j_temp}°"
+        if j_sev == 'warning' or j_temp >= 80:
+          dot_col = rl.Color(255, 165, 30, 255)
+        elif j_temp >= 70:
+          dot_col = rl.Color(255, 215, 60, 255)
+        else:
+          dot_col = rl.Color(42, 245, 155, 255)
+      else:
+        j_txt = f"{j_short} HOT" if j_sev == 'warning' else j_short
+        dot_col = rl.Color(255, 165, 30, 255) if j_sev == 'warning' else rl.Color(42, 245, 155, 255)
+
+      j_sz = measure_text_cached(self._font_display, j_txt, temp_font)
+      draw_text_ui_style(j_txt, right_x, row1_y, temp_font, rl.WHITE,
+                         font=self._font_display, border_width=0.0, shadow_offset=2.0,
+                         align="right_center", y_offset=0.0)
+      dot_x = right_x - j_sz.x - 10.0
+      rl.draw_circle(int(dot_x), int(row1_y), 5.0, dot_col)
+      sep_x = dot_x - 11.0
+      rl.draw_line(int(sep_x), int(row1_y - 10), int(sep_x), int(row1_y + 10), rl.Color(255, 255, 255, 85))
+      draw_text_ui_style(cpu_txt, sep_x - 10.0, row1_y, temp_font, cpu_col,
+                         font=self._font_display, border_width=0.0, shadow_offset=2.0,
+                         align="right_center", y_offset=0.0)
+    else:
+      draw_text_ui_style(cpu_txt, right_x, row1_y, temp_font, cpu_col,
+                         font=self._font_display, border_width=0.0, shadow_offset=2.0,
+                         align="right_center", y_offset=0.0)
+
+    # Right Row 2: SR 13.5  [NAVI]
+    row2_y = rect.y + 48.0
+    cursor_x = right_x
+    navi_status = self._navi_label_and_mode()
+    if navi_status is not None:
+      navi_label, navi_color_mode = navi_status
+      nf = 14
+      nsz = measure_text_cached(self._font_display, navi_label, nf)
+      pw, ph = nsz.x + 14.0, nsz.y + 6.0
+      px = cursor_x - pw
+      py = row2_y - ph * 0.5
+      if navi_color_mode == 3:
+        fill_c = rl.Color(199, 125, 255, 65)
+        line_c = rl.Color(199, 125, 255, 235)
+        txt_c = rl.Color(225, 180, 255, 255)
+      else:
+        fill_c = rl.Color(244, 172, 54, 72)
+        line_c = rl.Color(255, 194, 70, 240)
+        txt_c = rl.Color(255, 214, 105, 255)
+      rl.draw_rectangle_rounded(rl.Rectangle(px, py, pw, ph), 0.3, 6, fill_c)
+      rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(px, py, pw, ph), 0.3, 6, 1.4, line_c)
+      draw_text_ui_style(navi_label, px + pw * 0.5, row2_y, nf, txt_c,
+                         font=self._font_display, border_width=0.0, shadow_offset=0.0,
+                         align="center", y_offset=0.0)
+      cursor_x = px - 12.0
+
+    try:
+      show_debug = int(ui_state.show_debug_ui)
+    except Exception:
+      show_debug = 0
+    if show_debug != 0:
+      try:
+        sr_text = f"SR {float(ui_state.sm['liveParameters'].steerRatio):.1f}"
+      except Exception:
+        sr_text = "SR --.-"
+      draw_text_ui_style(sr_text, cursor_x, row2_y, 16, rl.Color(222, 230, 240, 245),
+                         font=self._font_display, border_width=0.0, shadow_offset=2.0,
+                         align="right_center", y_offset=0.0)
+
+  def _v3_mode_label_and_color(self):
+    raw_text, raw_color = self._get_driving_mode_text_and_color()
+    m = {
+      "eco": ("에코", rl.Color(86, 255, 176, 255)),
+      "safe": ("안전", rl.Color(255, 196, 86, 255)),
+      "norm": ("일반", rl.Color(250, 252, 255, 255)),
+      "high": ("고속", rl.Color(255, 110, 110, 255)),
+      "brake hold": ("홀드", rl.Color(255, 95, 95, 255)),
+      "soft hold": ("대기", rl.Color(255, 196, 86, 255)),
+    }
+    return m.get(raw_text.lower(), (raw_text, raw_color))
+
+  def _draw_v3_speed_cluster(self, rect: rl.Rectangle) -> None:
+    ov = self._set_speed_override.compute(ui_state.sm, float(self.set_speed))
+
+    # Row 1: Cruise Set Speed capsule [90] + Speed Limit Sign (75)
+    set_x, set_y, set_w, set_h = rect.x + 12.0, rect.y + 58.0, 76.0, 41.0
+    show_set = self._engaged and self.is_cruise_set
+    if show_set:
+      set_speed = self.set_speed if ui_state.is_metric else self.set_speed * KM_TO_MILE
+      set_text = str(int(round(set_speed)))
+      fill_c = rl.Color(6, 48, 26, 238)
+      line_c = rl.Color(52, 248, 152, 255)
+      txt_c = rl.Color(86, 255, 176, 255)
+    else:
+      set_text = "--"
+      fill_c = rl.Color(18, 22, 28, 220)
+      line_c = rl.Color(160, 170, 182, 190)
+      txt_c = rl.Color(210, 218, 228, 220)
+    set_rect = rl.Rectangle(set_x, set_y, set_w, set_h)
+    rl.draw_rectangle_rounded(set_rect, 0.35, 8, fill_c)
+    rl.draw_rectangle_rounded_lines_ex(set_rect, 0.35, 8, 2.2, line_c)
+    draw_text_ui_style(set_text, set_x + set_w * 0.5, set_y + set_h * 0.5, 25, txt_c,
+                       font=self._font_display, border_width=0.0, shadow_offset=0.0,
+                       align="center", y_offset=0.0)
+
+    if ov.active:
+      ov_speed = ov.speed_kph if ui_state.is_metric else ov.speed_kph * KM_TO_MILE
+      ov_text = str(int(round(ov_speed)))
+      if ov.speed_color_mode == 1:
+        ring_c = rl.Color(34, 210, 110, 255)
+      elif ov.speed_color_mode == 3:
+        ring_c = rl.Color(199, 125, 255, 255)
+      elif ov.speed_color_mode == 4:
+        ring_c = rl.Color(245, 158, 11, 255)
+      else:
+        ring_c = rl.Color(249, 115, 22, 255)
+      scx, scy, sr = int(rect.x + 121), int(rect.y + 78.5), 22.0
+      rl.draw_circle(scx, scy, sr, rl.Color(255, 255, 255, 255))
+      rl.draw_ring(rl.Vector2(scx, scy), sr - 4.5, sr, 0.0, 360.0, 28, ring_c)
+      draw_text_ui_style(ov_text, scx, scy, 20, rl.Color(15, 18, 22, 255),
+                         font=self._font_display, border_width=0.0, shadow_offset=0.0,
+                         align="center", y_offset=0.0)
+
+    # Row 2: GIANT Current Speed (92px equivalent)
+    cur_speed_int = int(round(self.speed))
+    draw_text_ui_style(str(cur_speed_int), rect.x + 12.0, rect.y + 102.0, 78, rl.WHITE,
+                       font=self._font_display, border_width=0.0, shadow_offset=3.0,
+                       align="left_top", y_offset=0.0)
+
+    # Row 3: Opaque dark bottom status capsule: [7] 일반 ●○○○
+    gy = rect.y + 211.0
+    gear = self._get_gear_text()
+    mode_text, mode_col = self._v3_mode_label_and_color()
+    mode_show = mode_text if mode_text else ""
+    gap = max(1, min(4, int(self._get_cruise_gap())))
+
+    gear_sz = 29.0
+    mode_font = 17
+    mode_w = measure_text_cached(self._font_display, mode_show, mode_font).x if mode_show else 0.0
+    gap_w = 4 * 16.0 - 3.0
+    inner_w = gear_sz + (8.0 + mode_w if mode_show else 0.0) + 9.0 + gap_w
+    pill_x = rect.x + 12.0
+    pill_w = inner_w + 14.0
+    pill_h = 40.0
+    pill_rect = rl.Rectangle(pill_x, gy - pill_h * 0.5, pill_w, pill_h)
+    rl.draw_rectangle_rounded(pill_rect, 0.35, 8, rl.Color(6, 8, 12, 245))
+    rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.35, 8, 1.2, rl.Color(255, 255, 255, 60))
+
+    gx = pill_x + 6.0
+    g_rect = rl.Rectangle(gx, gy - gear_sz * 0.5, gear_sz, gear_sz)
+    rl.draw_rectangle_rounded(g_rect, 0.28, 6, rl.Color(0, 0, 0, 255))
+    rl.draw_rectangle_rounded_lines_ex(g_rect, 0.28, 6, 1.8,
+                                       rl.Color(52, 248, 152, 250) if self._engaged else rl.Color(150, 160, 170, 210))
+    draw_text_ui_style(gear, gx + gear_sz * 0.5, gy, 18, rl.WHITE,
+                       font=self._font_display, border_width=0.0, shadow_offset=0.0,
+                       align="center", y_offset=0.0)
+
+    cx = gx + gear_sz + 8.0
+    if mode_show:
+      draw_text_ui_style(mode_show, cx, gy, mode_font, mode_col,
+                         font=self._font_display, border_width=0.0, shadow_offset=0.0,
+                         align="left_center", y_offset=0.0)
+      cx += mode_w + 9.0
+    else:
+      cx += 1.0
+
+    for i in range(4):
+      bx = cx + i * 16.0
+      col = rl.Color(255, 154, 20, 255) if i < gap else rl.Color(92, 98, 108, 255)
+      rl.draw_rectangle_rounded(rl.Rectangle(bx, gy - 5.0, 13.0, 10.0), 0.7, 6, col)
+
   def _paint(self, rect: rl.Rectangle) -> None:
-
-    # self._torque_bar.render(rect) # 아이콘에 토크 적용: 토크바 미사용
-
-    # bottom-left panel (speed_bg)
-    self._draw_set_speed(rect)
-
-    self._draw_steering_wheel(rect)
-
-    self._draw_egpu_badge(rect)
+    self._draw_v3_scrims(rect)
+    self._draw_v3_speed_cluster(rect)
+    self._draw_v3_top_bar(rect)
+    if self._read_jetlink_thermal() is None:
+      self._draw_egpu_badge(rect)
 
 
   def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
@@ -514,12 +837,10 @@ class HudRenderer(Widget):
     animation_time = self._cruise_speed_animation_time
     interpolation_time = min(animation_time, CRUISE_SPEED_ANIMATION_MAX)
 
-    panel_x = rect.x + 10.0
-    panel_y = rect.y + rect.height - self._txt_speed_bg.height - 10.0
     start_x = rect.x + rect.width * 0.5
     start_y = rect.y + rect.height * 0.45
-    target_x = panel_x + self._txt_speed_bg.width * 0.76
-    target_y = panel_y + self._txt_speed_bg.height * 0.33
+    target_x = rect.x + 50.0
+    target_y = rect.y + 78.5
 
     x = int((start_x * interpolation_time + target_x * (CRUISE_SPEED_ANIMATION_MAX - interpolation_time)) /
             CRUISE_SPEED_ANIMATION_MAX)

@@ -309,7 +309,10 @@ class AugmentedRoadView(CameraView):
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
     _t = time.monotonic()
-    self._driver_state_renderer.draw_onroad(self.rect, alert_to_render is not None)
+    # Right status rail divider + compact DM eye icon (keeps the road view unobstructed)
+    rail_x = int(self._content_rect.x + self._content_rect.width)
+    rl.draw_line(rail_x, int(self.rect.y + 12), rail_x, int(self.rect.y + self.rect.height - 12),
+                 rl.Color(255, 255, 255, 36))
     ds_ms = (time.monotonic() - _t) * 1000.0
     _t = time.monotonic()
     # Driving screen scrolled in (hand-over after boot, or back from home): name the side numbers once. More than half
@@ -321,6 +324,8 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball
     self._traffic_light.render(self.rect)
     if not self._traffic_light.is_visible():
+      if ui_state.started and alert_to_render is None:
+        self._draw_rail_dm_eye(rail_x + SIDE_PANEL_WIDTH * 0.5, self.rect.y + 32.0)
       self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
@@ -360,6 +365,34 @@ class AugmentedRoadView(CameraView):
     if preview := getattr(self, '_driver_state_renderer', None):
       preview.close()
     super().close()
+
+  def _draw_rail_dm_eye(self, cx: float, cy: float) -> None:
+    sm = ui_state.sm
+    color = rl.Color(200, 208, 220, 210)
+    try:
+      if sm.valid['driverMonitoringState'] and sm.alive['driverMonitoringState']:
+        dm = sm['driverMonitoringState']
+        vision = dm.visionPolicyState
+        if dm.lockout or dm.alwaysOnLockout or vision.isDistracted:
+          color = rl.Color(255, 145, 95, 255)
+        elif vision.faceDetected:
+          color = rl.Color(232, 238, 246, 245)
+        elif str(dm.activePolicy) == 'wheeltouch':
+          color = rl.Color(160, 204, 229, 235)
+    except Exception:
+      pass
+    pts_top = []
+    pts_bot = []
+    for i in range(13):
+      t = (i / 12.0) * 2.0 - 1.0
+      dx = t * 16.0
+      dy = (1.0 - t * t) * 9.0
+      pts_top.append(rl.Vector2(cx + dx, cy - dy))
+      pts_bot.append(rl.Vector2(cx + dx, cy + dy))
+    for i in range(12):
+      rl.draw_line_ex(pts_top[i], pts_top[i + 1], 2.2, color)
+      rl.draw_line_ex(pts_bot[i], pts_bot[i + 1], 2.2, color)
+    rl.draw_circle(int(cx), int(cy), 5.0, color)
 
   def _road_view_mode(self):
     if not ui_state.started:

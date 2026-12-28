@@ -24,21 +24,21 @@ MIN_DRAW_DISTANCE = 10.0
 MAX_DRAW_DISTANCE = 100.0
 
 THROTTLE_COLORS = [
-  rl.Color(13, 248, 122, 102),   # HSLF(148/360, 0.94, 0.51, 0.4)
-  rl.Color(114, 255, 92, 89),    # HSLF(112/360, 1.0, 0.68, 0.35)
-  rl.Color(114, 255, 92, 0),     # HSLF(112/360, 1.0, 0.68, 0.0)
+  rl.Color(255, 138, 0, 122),
+  rl.Color(255, 165, 45, 76),
+  rl.Color(255, 180, 60, 18),
 ]
 
 NO_THROTTLE_COLORS = [
-  rl.Color(242, 242, 242, 102), # HSLF(148/360, 0.0, 0.95, 0.4)
-  rl.Color(242, 242, 242, 89),  # HSLF(112/360, 0.0, 0.95, 0.35)
-  rl.Color(242, 242, 242, 0),   # HSLF(112/360, 0.0, 0.95, 0.0)
+  rl.Color(232, 236, 242, 102),
+  rl.Color(220, 224, 230, 76),
+  rl.Color(220, 224, 230, 0),
 ]
 
 LANE_LINE_COLORS = {
   UIStatus.DISENGAGED: rl.Color(200, 200, 200, 255),
   UIStatus.OVERRIDE: rl.Color(255, 255, 255, 255),
-  UIStatus.ENGAGED: rl.Color(0, 255, 64, 255),
+  UIStatus.ENGAGED: rl.Color(255, 255, 255, 255),
 }
 
 
@@ -55,6 +55,7 @@ class LeadVehicle:
   fill_alpha: int = 0
   rect: list[tuple[float, float]] = field(default_factory=list)   # 4 corners (screen space)
   color: Optional[Any] = None
+  d_rel: float = 0.0
 
 @dataclass
 class RadarInfoItem:
@@ -89,6 +90,7 @@ class ModelRenderer(Widget):
     self._lane_lines = [ModelPoints() for _ in range(4)]
     self._lane_marking_codes = [-1] * 4
     self._lane_marking_segments: list[list[np.ndarray]] = [[] for _ in range(4)]
+    self._dashed_lane_segments: list[list[np.ndarray]] = [[] for _ in range(4)]
     self._road_edges = [ModelPoints() for _ in range(2)]
     self._acceleration_x = np.empty((0,), dtype=np.float32)
 
@@ -262,8 +264,8 @@ class ModelRenderer(Widget):
         center_x = (pt_left[0] + pt_right[0]) * 0.5
         center_y = (pt_left[1] + pt_right[1]) * 0.5
 
-        # 폭은 좌우 거리 기준, clamp는 유지
-        path_width = float(np.clip(abs(pt_right[0] - pt_left[0]), 60.0, 400.0))
+        # 폭은 좌우 거리 기준, clamp는 유지 (476x240 C4 v3 크기 맞춤)
+        path_width = float(np.clip(abs(pt_right[0] - pt_left[0]), 50.0, 260.0))
 
         # 중심 필터
         pt_x, pt_y = _filter_pt(0, (center_x, center_y), alpha=0.2)
@@ -274,7 +276,7 @@ class ModelRenderer(Widget):
         rect_y_max = self._rect.y + self._rect.height
 
         half_w = path_width * 0.5
-        rect_h = path_width * 0.8
+        rect_h = path_width * 0.72
 
         left = float(np.clip(pt_x - half_w, rect_x_min, rect_x_max))
         right = float(np.clip(pt_x + half_w, rect_x_min, rect_x_max))
@@ -282,17 +284,18 @@ class ModelRenderer(Widget):
         top = float(np.clip(pt_y - rect_h, rect_y_min, rect_y_max))
 
         if not bool(lead_one.radar):
-          c = rl.Color(0, 120, 255, 255)   # BLUE
+          c = rl.Color(0, 140, 255, 255)   # BLUE (vision only)
         else:
           track_id = int(getattr(lead_one, "radarTrackId", 0))
           if track_id in (0, 1):
-            c = rl.Color(201, 34, 49, 255) # RED
+            c = rl.Color(220, 48, 56, 255) # RED (SCC)
           else:
-            c = rl.Color(255, 115, 0, 255) # ORANGE
+            c = rl.Color(255, 178, 60, 255) # AMBER (radar track)
 
         self._lead_vehicles[0] = LeadVehicle(
           rect=[(left, top), (right, top), (right, bottom_y), (left, bottom_y)],
           color=c,
+          d_rel=d_rel,
         )
       else:
         self._lead_pt_filt[0] = None
@@ -312,6 +315,7 @@ class ModelRenderer(Widget):
         lane_line.raw_points, line_width_factor * self._lane_line_probs[i], 0.0, max_idx
       )
       self._lane_marking_segments[i] = []
+      self._dashed_lane_segments[i] = []
       code = self._lane_marking_codes[i]
       if code >= 0 and self._lane_line_probs[i] > 0.3:
         dashed = code % 10 == 0
@@ -324,6 +328,11 @@ class ModelRenderer(Widget):
           points = self._map_line_to_polygon(lane_line.raw_points + np.array([0, -0.3, 0], dtype=np.float32), 0.05, 0.0, max_idx)
           if points.size:
             self._lane_marking_segments[i].append(points)
+      elif i in (1, 2) and self._lane_line_probs[i] > 0.25:
+        for segment in lane_dash_segments(lane_line.raw_points, float(max_distance)):
+          points = self._map_line_to_polygon(segment, 0.10, 0.0, len(segment) - 1)
+          if points.size:
+            self._dashed_lane_segments[i].append(points)
 
     # Update road edges using raw points
     for road_edge in self._road_edges:
@@ -454,6 +463,11 @@ class ModelRenderer(Widget):
         continue
 
       color = self._get_ll_color(float(self._lane_line_probs[i]), i in (1, 2), i in (0, 1))
+      if i in (1, 2) and self._dashed_lane_segments[i]:
+        dash_color = rl.Color(color.r, color.g, color.b, int(max(color.a, min(215, int(self._lane_line_probs[i] * 255)))))
+        for points in self._dashed_lane_segments[i]:
+          draw_polygon(self._rect, points, dash_color)
+        continue
       draw_polygon(self._rect, lane_line.projected_points, color)
 
     for i, road_edge in enumerate(self._road_edges):
@@ -526,22 +540,34 @@ class ModelRenderer(Widget):
       rl.draw_triangle_fan(lead.chevron, len(lead.chevron), rl.Color(201, 34, 49, lead.fill_alpha))
 
   def _draw_lead_indicator(self):
-    # Carrot: draw outline rectangles only (no fill)
-    thickness = 4.0  # 원하는 두께 (float)
-
+    # v3: rounded amber outline box + large crisp distance pill below the box
+    thickness = 3.0
     for lead in self._lead_vehicles:
       if not lead.rect or lead.color is None:
         continue
 
       pts = lead.rect
       c = lead.color
+      x0, y0 = float(pts[0][0]), float(pts[0][1])
+      x1, y1 = float(pts[2][0]), float(pts[2][1])
+      w, h = max(4.0, x1 - x0), max(4.0, y1 - y0)
+      box_rect = rl.Rectangle(x0, y0, w, h)
+      rl.draw_rectangle_rounded_lines_ex(box_rect, 0.16, 8, thickness, c)
 
-      if native_draw.try_outline(rl, pts, c, thickness):
-        continue
-      rl.draw_line_ex(pts[0], pts[1], thickness, c)
-      rl.draw_line_ex(pts[1], pts[2], thickness, c)
-      rl.draw_line_ex(pts[2], pts[3], thickness, c)
-      rl.draw_line_ex(pts[3], pts[0], thickness, c)
+      if lead.d_rel > 0.0:
+        dist_text = f"{lead.d_rel:.1f}m"
+        font_size = 21
+        from openpilot.system.ui.lib.text_measure import measure_text_cached
+        tsz = measure_text_cached(self._font_display, dist_text, font_size)
+        pad_x, pad_y = 9.0, 4.0
+        pw, ph = tsz.x + pad_x * 2.0, tsz.y + pad_y * 2.0
+        cx = (x0 + x1) * 0.5
+        px = float(np.clip(cx - pw * 0.5, self._rect.x + 2.0, self._rect.x + self._rect.width - pw - 2.0))
+        py = float(np.clip(y1 + 6.0, self._rect.y + 2.0, self._rect.y + self._rect.height - ph - 2.0))
+        rl.draw_rectangle_rounded(rl.Rectangle(px, py, pw, ph), 0.32, 8, rl.Color(8, 10, 14, 228))
+        rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(px, py, pw, ph), 0.32, 8, 1.4, rl.Color(c.r, c.g, c.b, 175))
+        draw_text_ui_style(dist_text, px + pw * 0.5, py + ph * 0.5, font_size, rl.WHITE,
+                           font=self._font_display, border_width=0.0, shadow_offset=0.0, align="center", y_offset=0.0)
     
   @staticmethod
   def _get_path_length_idx(pos_x_array: np.ndarray, path_height: float) -> int:
@@ -668,16 +694,27 @@ class ModelRenderer(Widget):
         speed_val = v_sum * (3.6 if ui_state.is_metric else 2.2369363)
         text = f"{speed_val:.0f}"
 
-        font_size = 22
+        font_size = 15
         pad_x = 6
-        pad_y = 2
+        pad_y = 3
 
-        text_w = rl.measure_text(text, font_size)
-        box_w = float(text_w + pad_x * 2)
-        box_h = float(font_size + pad_y * 2)
+        from openpilot.system.ui.lib.text_measure import measure_text_cached
+        tsz = measure_text_cached(self._font_display, text, font_size)
+        box_w = float(tsz.x + pad_x * 2)
+        box_h = float(tsz.y + pad_y * 2)
 
         box_x = float(np.clip(x - box_w * 0.5, rect_x_min, rect_x_max - box_w))
         box_y = float(np.clip(y - box_h * 0.5, rect_y_min, rect_y_max - box_h))
+
+        # Safe-zone guard: never overlap left speed cluster, top bar, or lead box
+        if box_x < rect_x_min + 150.0 or box_y < rect_y_min + 66.0 or box_y + box_h > rect_y_max - 18.0:
+          continue
+        lead_rect = self._lead_vehicles[0].rect if self._lead_vehicles else []
+        if lead_rect:
+          lx0, ly0 = lead_rect[0][0] - 18.0, lead_rect[0][1] - 12.0
+          lx1, ly1 = lead_rect[2][0] + 18.0, lead_rect[2][1] + 42.0
+          if not (box_x + box_w < lx0 or box_x > lx1 or box_y + box_h < ly0 or box_y > ly1):
+            continue
 
         color = self._get_radar_info_color(l, v_sum)
 
@@ -698,36 +735,20 @@ class ModelRenderer(Widget):
     if not self._radar_info_items:
       return
 
-    font_size = 22
+    font_size = 15
 
     for item in self._radar_info_items:
       if item.color is None:
         continue
 
       if item.is_star:
-        tw = rl.measure_text(item.text, font_size)
-        draw_text_ui_style(item.text, item.x, item.y, font_size, item.color, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="center", y_offset=0.0)
+        draw_text_ui_style(item.text, item.x, item.y, font_size, item.color, font=self._font_display, border_width=1.0, shadow_offset=2.0, align="center", y_offset=0.0)
         continue
 
-      # 박스
-      rl.draw_rectangle_rounded(
-        rl.Rectangle(item.x, item.y, item.w, item.h),
-        0.28,
-        8,
-        item.color,
-      )
-
-      # 텍스트 중앙정렬
-      tw = rl.measure_text(item.text, font_size)
-      tx = int(item.x + (item.w - tw) / 2)
-      ty = int(item.y + (item.h - font_size) / 2 - 1)
-
-      #rl.draw_text(
-      #  item.text,
-      #  tx,
-      #  ty,
-      #  font_size,
-      #  rl.WHITE,
-      #)
-
-      draw_text_ui_style(item.text, tx, ty, font_size, rl.WHITE, font=self._font_display, border_width=1.0, shadow_offset=8.0, align="left_top", y_offset=0.0)
+      # v3 dark high-contrast pill with colored border
+      pill = rl.Rectangle(item.x, item.y, item.w, item.h)
+      rl.draw_rectangle_rounded(pill, 0.34, 8, rl.Color(14, 18, 24, 228))
+      rl.draw_rectangle_rounded_lines_ex(pill, 0.34, 8, 1.5, item.color)
+      draw_text_ui_style(item.text, item.x + item.w * 0.5, item.y + item.h * 0.5, font_size,
+                         rl.Color(255, 232, 165, 255), font=self._font_display,
+                         border_width=0.0, shadow_offset=0.0, align="center", y_offset=0.0)
