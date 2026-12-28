@@ -2671,7 +2671,7 @@
       "cdescr": "仅在驾驶员监控摄像头缺失或故障时关闭。\n将停用驾驶员监控、警告、强制减速和使用限制。\n须先确认安全要求及当地法规。",
       "min": 0,
       "max": 1,
-      "default": 1,
+      "default": 0,
       "unit": 1,
       "control": "toggle",
       "risk": "high",
