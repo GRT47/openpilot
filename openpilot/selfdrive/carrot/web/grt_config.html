@@ -762,6 +762,74 @@
     .toast.show { opacity: 1; }
     .toast.err { border-color: var(--cw-danger-border); color: var(--cw-danger-fg); }
 
+    .lb-group {
+      border: 1px solid var(--cw-border-default);
+      border-radius: var(--cw-radius-lg);
+      padding: 16px;
+      background: rgba(255, 255, 255, 0.015);
+      display: grid;
+      gap: 14px;
+    }
+    .lb-group--auto {
+      border-top: 3px solid var(--cw-ok-fg);
+    }
+    .lb-group--single {
+      border-top: 3px solid var(--cw-accent);
+    }
+    .lb-group__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    .lb-group__titlewrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .lb-group__title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 750;
+      color: var(--cw-fg-default);
+    }
+    .lb-group__tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: var(--cw-radius-full);
+      letter-spacing: 0.01em;
+    }
+    .lb-group__tag--auto {
+      background: rgba(74, 222, 128, 0.14);
+      border: 1px solid rgba(74, 222, 128, 0.35);
+      color: var(--cw-ok-fg);
+    }
+    .lb-group__tag--single {
+      background: rgba(245, 131, 79, 0.14);
+      border: 1px solid rgba(245, 131, 79, 0.38);
+      color: var(--cw-accent);
+    }
+    .lb-subgroup-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cw-fg-subtle);
+      margin: 4px 0 0 2px;
+      letter-spacing: 0.02em;
+    }
+    .lb-group__foot {
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+      padding: 8px 12px;
+      border-radius: var(--cw-radius-md);
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--cw-border-subtle);
+    }
+
     .top-tabs {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1067,10 +1135,13 @@
         </div>
       </section>
 
-      <section class="section">
-        <div class="section__header">
-          <h2 class="section__title">기본 설정</h2>
-          <span class="section__hint">변경 즉시 자동 반영 · 1초 안에 적용됩니다</span>
+      <section class="lb-group lb-group--auto">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">모델별 차선 중앙 자동 보정</h2>
+            <span class="lb-group__tag lb-group__tag--auto">그룹 1 · 양쪽 차선 기준</span>
+          </div>
+          <span class="section__hint">변경 즉시 자동 반영 · 1초 내 적용</span>
         </div>
         <div class="settings-list">
           <div class="setting-row setting-row--inline">
@@ -1078,7 +1149,7 @@
               <div class="row-title">모델별 차선 중앙 자동 보정<span class="row-key">enabled</span></div>
               <p class="row-desc">
                 <strong>켬:</strong> 모델을 바꿀 때마다 그 모델의 치우침을 자동으로 기억하고 보정합니다.<br />
-                <strong>끔:</strong> 아무 보정도 하지 않고 원래 주행 경로 그대로 갑니다.
+                <strong>끔:</strong> 아래 한쪽 차선 기능을 포함해 모든 차선 보정이 꺼집니다.
               </p>
             </div>
             <label class="switch" aria-label="모델별 차선 중앙 자동 보정">
@@ -1086,6 +1157,27 @@
               <span class="switch__track"></span>
             </label>
           </div>
+        </div>
+
+        <div class="lb-subgroup-title">세부 조정 (5개) · 잘 모르면 기본값 그대로 써 보세요</div>
+        <div class="settings-list" id="lb-slider-grid"></div>
+
+        <div class="lb-subgroup-title">모델별 기억된 값 &amp; 수동 고정 (cm, −좌 / +우)</div>
+        <div class="settings-list" id="lb-models-list"></div>
+      </section>
+
+      <section class="lb-group lb-group--single">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">한쪽 차선만 보일 때 거리 유지</h2>
+            <span class="lb-group__tag lb-group__tag--single">그룹 2 · 한쪽 차선 기준</span>
+          </div>
+          <span class="section__hint">신뢰도 60% 이상 한쪽 선만 보일 때 작동</span>
+        </div>
+        <div class="banner warn" id="lb-single-master-warn" hidden>
+          <strong>안내:</strong> 위 <strong>그룹 1 「모델별 차선 중앙 자동 보정」</strong> 스위치가 꺼져 있어 현재는 작동하지 않습니다.
+        </div>
+        <div class="settings-list">
           <div class="setting-row setting-row--inline">
             <div>
               <div class="row-title">한쪽 차선만 보일 때 거리 유지<span class="row-key">single_lane_enabled</span></div>
@@ -1104,22 +1196,9 @@
             <div class="settings-list" id="lb-single-slider-grid" style="margin-top:12px;"></div>
           </div>
         </div>
-      </section>
-
-      <section class="section">
-        <div class="section__header">
-          <h2 class="section__title">세부 조정 (5개)</h2>
-          <span class="section__hint">잘 모르면 기본값 그대로 켜서 써 보세요</span>
+        <div class="lb-group__foot">
+          양쪽 차선이 모두 흐리거나 불확실하면(<code>45%</code> 미만) 이 설정과 무관하게 <strong>자동 해제</strong>됩니다.
         </div>
-        <div class="settings-list" id="lb-slider-grid"></div>
-      </section>
-
-      <section class="section">
-        <div class="section__header">
-          <h2 class="section__title">모델별 기억된 값 &amp; 수동 고정</h2>
-          <span class="section__hint">수동 값을 넣으면 자동 학습 대신 그 값을 고정 사용합니다 (cm, -좌 / +우)</span>
-        </div>
-        <div class="settings-list" id="lb-models-list"></div>
       </section>
 
       <section class="section">
@@ -2506,9 +2585,11 @@
     function updateLbSinglePreview() {
       const wrap = document.getElementById("lb-single-controls");
       const el = document.getElementById("lb-single-preview");
+      const masterWarn = document.getElementById("lb-single-master-warn");
       if (!wrap || !el) return;
       const on = !!lbState.config.single_lane_enabled;
       wrap.hidden = !on;
+      if (masterWarn) masterWarn.hidden = !(on && !lbState.config.enabled);
       if (!on) return;
       const d = Math.round(Number(lbState.config.single_lane_dist_cm ?? 160));
       const m = Math.round(Number(lbState.config.single_lane_max_cm ?? 20));
@@ -3279,6 +3360,7 @@
     });
     document.getElementById("sw-lb-enabled").addEventListener("change", (e) => {
       lbState.config.enabled = e.target.checked;
+      updateLbSinglePreview();
       renderLbMeta();
       renderLbJson();
       scheduleAutoSave("lane", 0);
