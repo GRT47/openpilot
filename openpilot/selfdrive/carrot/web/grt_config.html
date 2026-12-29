@@ -1363,8 +1363,8 @@
             <div>
               <div class="row-title">한계 회전 보조 실험 기능<span class="row-key">turn_limit_enabled</span></div>
               <p class="row-desc">
-                <strong>1단계:</strong> 큰 조향각에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 부드럽게 낮춰(원본 값 보존) 회전력을 강화합니다.<br />
-                <strong>2단계:</strong> 그래도 토크 한계(포화)에 걸리면 설정한 하한 속도(기본 <code>5 km/h</code>)까지 부드럽게 감속합니다.<br />
+                <strong>1단계 (가변 조향 강화):</strong> 큰 조향각에서 <code>AccelFactor</code> 하향 · <code>Kf</code> 상향 · <code>Friction</code> 상향 · <code>STEER_DELTA_UP/DOWN</code> 부스트를 메모리에서만 부드럽게 적용합니다 (원본 값 보존).<br />
+                <strong>2단계 (한계 속도 감속):</strong> 그래도 토크 한계(포화)에 걸리면 설정한 하한 속도(기본 <code>5 km/h</code>)까지 부드럽게 감속합니다.<br />
                 <strong style="color:#ff9b5e;">주의:</strong> 최저 <code>5 km/h</code> 감속 테스트는 <strong>후방 차량이 없는 안전한 장소</strong>에서만 시험하세요. 가속·브레이크·핸들 개입 시 즉시 해제됩니다.
               </p>
             </div>
@@ -2577,8 +2577,12 @@
     };
     const TL_FALLBACK_SPECS = [
       { key: "factor_drop_pct", min: 0, max: 35, step: 1, unit: "%", scale: 1, label: "큰 회전 시 AccelFactor 최대 하향 폭 (0=끔)" },
-      { key: "factor_start_angle_deg", min: 20, max: 120, step: 5, unit: "°", scale: 1, label: "AccelFactor 하향 시작 조향각" },
-      { key: "factor_full_angle_deg", min: 45, max: 200, step: 5, unit: "°", scale: 1, label: "AccelFactor 최대 하향 도달 각도" },
+      { key: "kf_boost_pct", min: 0, max: 50, step: 5, unit: "%", scale: 1, label: "큰 회전 시 Kf 선제 토크 최대 상향 폭 (0=끔)" },
+      { key: "friction_boost_pct", min: 0, max: 100, step: 5, unit: "%", scale: 1, label: "큰 회전 시 Friction 마찰 보상 최대 상향 폭 (0=끔)" },
+      { key: "delta_up_boost", min: 0, max: 7, step: 1, unit: "", scale: 1, label: "큰 회전 시 STEER_DELTA_UP 추가 부스트 (0=끔)" },
+      { key: "delta_down_boost", min: 0, max: 5, step: 1, unit: "", scale: 1, label: "큰 회전 시 STEER_DELTA_DOWN 추가 부스트 (0=끔)" },
+      { key: "factor_start_angle_deg", min: 20, max: 120, step: 5, unit: "°", scale: 1, label: "가변 토크/델타 조절 시작 조향각" },
+      { key: "factor_full_angle_deg", min: 45, max: 200, step: 5, unit: "°", scale: 1, label: "가변 토크/델타 최대 도달 조향각" },
       { key: "min_speed_kph", min: 5, max: 30, step: 1, unit: "km/h", scale: 1, label: "한계 감지 시 감속 하한 속도" },
       { key: "trigger_angle_deg", min: 30, max: 180, step: 5, unit: "°", scale: 1, label: "감속 발동 최소 조향각" },
       { key: "sat_torque_pct", min: 75, max: 100, step: 1, unit: "%", scale: 1, label: "한계 판정 토크 출력 기준" },
@@ -2589,6 +2593,10 @@
     const TL_DEFAULT = {
       enabled: false,
       factor_drop_pct: 20,
+      kf_boost_pct: 15,
+      friction_boost_pct: 20,
+      delta_up_boost: 2,
+      delta_down_boost: 0,
       factor_start_angle_deg: 45,
       factor_full_angle_deg: 120,
       speed_drop_enabled: true,
@@ -2600,9 +2608,13 @@
       release_hold_ms: 600,
     };
     const TL_DOCS = {
-      factor_drop_pct: { title: "1단계 · AccelFactor 최대 하향 폭", desc: "큰 회전에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 최대 몇 %까지 낮출지 정합니다 (<code>0</code>=끔).", low: "▼ 낮게 (0~10%): 기본 감각 유지", high: "▲ 높게 (20~35%): 포화 전 구간 회전력 강화" },
-      factor_start_angle_deg: { title: "1단계 · 하향 시작 조향각", desc: "이 각도부터 <code>AccelFactor</code>가 서서히 낮아집니다. 직진 핑퐁을 막으려면 <code>40°</code> 이상을 권장합니다.", low: "▼ 낮게 (25~40°): 완만한 커브부터 개입", high: "▲ 높게 (50~90°): 큰 회전에서만 개입" },
-      factor_full_angle_deg: { title: "1단계 · 최대 하향 도달 각도", desc: "이 각도 이상에서 최대 하향 폭이 전부 적용됩니다.", low: "▼ 낮게 (80~110°): 더 빨리 강해짐", high: "▲ 높게 (120~180°): 아주 급한 회전에서 최대 적용" },
+      factor_drop_pct: { title: "1단계 · AccelFactor 최대 하향 폭", desc: "큰 회전에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 최대 몇 %까지 낮출지 정합니다 (<code>0</code>=끔, 최소 <code>1.0</code>).", low: "▼ 낮게 (0~10%): 기본 감각 유지", high: "▲ 높게 (20~35%): 포화 전 구간 회전력 강화" },
+      kf_boost_pct: { title: "1단계 · Kf 선제 토크 최대 상향 폭", desc: "큰 회전에서 <code>LateralTorqueKf</code>를 메모리에서만 최대 몇 %까지 올릴지 정합니다 (<code>0</code>=끔, 상한 <code>1.50</code>).", low: "▼ 낮게 (0~10%): 기존 선제 토크 유지", high: "▲ 높게 (15~50%): 회전 초입 밀어주는 힘 강화" },
+      friction_boost_pct: { title: "1단계 · Friction 마찰 보상 최대 상향 폭", desc: "큰 회전에서 <code>LateralTorqueFriction</code>을 메모리에서만 최대 몇 %까지 올릴지 정합니다 (<code>0</code>=끔, 상한 <code>0.30</code>).", low: "▼ 낮게 (0~15%): 직진/저마찰 감각 유지", high: "▲ 높게 (20~100%): 저속 MDPS 마찰 극복 강화" },
+      delta_up_boost: { title: "1단계 · STEER_DELTA_UP 추가 부스트", desc: "고정값 또는 <code>steer_delta_auto</code> 결과 위에 큰 회전 시 감는 속도를 최대 몇 단계 더할지 정합니다 (최종 <code>1~10</code>).", low: "▼ 낮게 (0): 기존 감는 속도 유지", high: "▲ 높게 (2~7): 교차로에서 최대 토크까지 빠르게 도달" },
+      delta_down_boost: { title: "1단계 · STEER_DELTA_DOWN 추가 부스트", desc: "큰 회전 시 핸들 푸는 속도를 추가로 더합니다 (기본 <code>0</code> 권장, 최종 <code>1~10</code>).", low: "▼ 낮게 (0): 자연스럽게 복귀", high: "▲ 높게 (1~5): 빠른 풀림 (과하면 튕김 주의)" },
+      factor_start_angle_deg: { title: "1단계 · 가변 조절 시작 조향각", desc: "이 각도부터 1단계(<code>AccelFactor</code>·<code>Kf</code>·<code>Friction</code>·<code>DELTA</code>)가 서서히 적용됩니다. 직진 핑퐁을 막으려면 <code>40°</code> 이상 권장.", low: "▼ 낮게 (25~40°): 완만한 커브부터 개입", high: "▲ 높게 (50~90°): 큰 회전에서만 개입" },
+      factor_full_angle_deg: { title: "1단계 · 가변 조절 최대 도달 각도", desc: "이 각도 이상에서 1단계 최대 변경 폭이 전부 적용됩니다.", low: "▼ 낮게 (80~110°): 더 빨리 강해짐", high: "▲ 높게 (120~180°): 아주 급한 회전에서 최대 적용" },
       min_speed_kph: { title: "2단계 · 감속 하한 속도", desc: "토크 한계(포화)가 계속될 때 이 속도까지 내려갑니다.", low: "▼ 낮게 (5 km/h): 차량 한계 탐색 실험용", high: "▲ 높게 (12~25 km/h): 일상 주행 안전 여유" },
       trigger_angle_deg: { title: "2단계 · 감속 발동 최소 조향각", desc: "이 각도 이상 회전 중일 때만 감속이 동작합니다.", low: "▼ 낮게 (40~65°): 중급 커브에서도 감속", high: "▲ 높게 (80~130°): 교차로 급회전 위주 감속" },
       sat_torque_pct: { title: "2단계 · 한계 판정 토크 출력", desc: "조향 토크 출력이 이 비율 이상일 때 한계로 봅니다 (<code>saturated</code> 신호는 항상 포함).", low: "▼ 낮게 (80~88%): 포화 직전 미리 감속", high: "▲ 높게 (92~100%): 실제 한계에 닿았을 때만 감속" },
@@ -3313,11 +3325,24 @@
       document.getElementById("tl-controls").hidden = !c.enabled;
       const baseF = Number(stState.params?.LateralTorqueAccelFactor || 2000) * 0.001;
       const minF = Math.max(Math.min(baseF, 1.0), baseF * (1 - c.factor_drop_pct * 0.01));
-      const stage1 = c.factor_drop_pct > 0
-        ? `1단계: ${c.factor_start_angle_deg}°→${c.factor_full_angle_deg}°에서 AccelFactor ${baseF.toFixed(3)}→${minF.toFixed(3)} (-${c.factor_drop_pct}%)`
-        : "1단계: 꺼짐 (0%)";
+      const baseKf = Number(stState.params?.LateralTorqueKf || 85) * 0.01;
+      const maxKf = baseKf > 0 ? Math.min(Math.max(baseKf, 1.5), baseKf * (1 + c.kf_boost_pct * 0.01)) : 0;
+      const baseFr = Number((stState.context && stState.context.LateralTorqueFriction) || 50) * 0.001;
+      const maxFr = baseFr > 0 ? Math.min(Math.max(baseFr, 0.3), baseFr * (1 + c.friction_boost_pct * 0.01)) : 0;
+      const baseUp = sdState.config.enabled ? sdState.config.turn_delta_up : (Number(stState.params?.CustomSteerDeltaUp || 0) || 3);
+      const maxUp = Math.min(10, baseUp + Number(c.delta_up_boost || 0));
+      const baseDn = sdState.config.enabled ? sdState.config.turn_delta_down : (Number(stState.params?.CustomSteerDeltaDown || 0) || 7);
+      const maxDn = Math.min(10, baseDn + Number(c.delta_down_boost || 0));
+      const parts = [];
+      if (c.factor_drop_pct > 0) parts.push(`AccelF ${baseF.toFixed(3)}→${minF.toFixed(3)}`);
+      if (c.kf_boost_pct > 0) parts.push(`Kf ${baseKf.toFixed(2)}→${maxKf.toFixed(2)}`);
+      if (c.friction_boost_pct > 0) parts.push(`Fric ${baseFr.toFixed(3)}→${maxFr.toFixed(3)}`);
+      if (c.delta_up_boost > 0 || c.delta_down_boost > 0) parts.push(`Delta ${baseUp}/${baseDn}→${maxUp}/${maxDn}`);
+      const stage1 = parts.length > 0
+        ? `1단계 (${c.factor_start_angle_deg}°→${c.factor_full_angle_deg}°): ${parts.join(" · ")}`
+        : "1단계: 꺼짐 (모두 0)";
       const stage2 = c.speed_drop_enabled
-        ? `2단계: ${c.trigger_angle_deg}°↑ + 토크 ${c.sat_torque_pct}%↑ (${c.trigger_hold_ms}ms) → 최저 ${c.min_speed_kph} km/h 감속 (-${(c.max_decel_mps2 * 0.1).toFixed(1)} m/s²)`
+        ? `2단계: ${c.trigger_angle_deg}°↑ + 토크 ${c.sat_torque_pct}%↑ (${c.trigger_hold_ms}ms) → 최저 ${c.min_speed_kph} km/h (-${(c.max_decel_mps2 * 0.1).toFixed(1)} m/s²)`
         : "2단계: 꺼짐";
       document.getElementById("tl-preview").textContent = `${stage1}  |  ${stage2}`;
     }

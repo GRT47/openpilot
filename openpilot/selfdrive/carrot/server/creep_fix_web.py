@@ -152,6 +152,10 @@ CUTIN_SPECS = (
 DEFAULT_TURN_LIMIT_CONFIG = {
   "enabled": False,
   "factor_drop_pct": 20,
+  "kf_boost_pct": 15,
+  "friction_boost_pct": 20,
+  "delta_up_boost": 2,
+  "delta_down_boost": 0,
   "factor_start_angle_deg": 45,
   "factor_full_angle_deg": 120,
   "speed_drop_enabled": True,
@@ -165,8 +169,12 @@ DEFAULT_TURN_LIMIT_CONFIG = {
 
 TURN_LIMIT_SPECS = (
   ("factor_drop_pct", 0, 35, 1, "%", 1.0, "큰 회전 시 AccelFactor 최대 하향 폭 (0=끔)"),
-  ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "AccelFactor 하향 시작 조향각"),
-  ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "AccelFactor 최대 하향 도달 각도"),
+  ("kf_boost_pct", 0, 50, 5, "%", 1.0, "큰 회전 시 Kf 선제 토크 최대 상향 폭 (0=끔)"),
+  ("friction_boost_pct", 0, 100, 5, "%", 1.0, "큰 회전 시 Friction 마찰 보상 최대 상향 폭 (0=끔)"),
+  ("delta_up_boost", 0, 7, 1, "", 1.0, "큰 회전 시 STEER_DELTA_UP 추가 부스트 (0=끔)"),
+  ("delta_down_boost", 0, 5, 1, "", 1.0, "큰 회전 시 STEER_DELTA_DOWN 추가 부스트 (0=끔)"),
+  ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "가변 토크/델타 조절 시작 조향각"),
+  ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "가변 토크/델타 최대 도달 조향각"),
   ("min_speed_kph", 5, 30, 1, "km/h", 1.0, "한계 감지 시 감속 하한 속도"),
   ("trigger_angle_deg", 30, 180, 5, "°", 1.0, "감속 발동 최소 조향각"),
   ("sat_torque_pct", 75, 100, 1, "%", 1.0, "한계 판정 토크 출력 기준"),

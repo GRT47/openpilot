@@ -18,6 +18,10 @@ RELOAD_INTERVAL_S = 1.0
 DEFAULT_CONFIG = {
   "enabled": False,
   "factor_drop_pct": 20,
+  "kf_boost_pct": 15,
+  "friction_boost_pct": 20,
+  "delta_up_boost": 2,
+  "delta_down_boost": 0,
   "factor_start_angle_deg": 45,
   "factor_full_angle_deg": 120,
   "speed_drop_enabled": True,
@@ -31,8 +35,12 @@ DEFAULT_CONFIG = {
 
 CONFIG_SPECS = (
   ("factor_drop_pct", 0, 35, 1, "%", 1.0, "큰 회전 시 AccelFactor 최대 하향 폭 (0=끔)"),
-  ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "AccelFactor 하향 시작 조향각"),
-  ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "AccelFactor 최대 하향 도달 각도"),
+  ("kf_boost_pct", 0, 50, 5, "%", 1.0, "큰 회전 시 Kf 선제 토크 최대 상향 폭 (0=끔)"),
+  ("friction_boost_pct", 0, 100, 5, "%", 1.0, "큰 회전 시 Friction 마찰 보상 최대 상향 폭 (0=끔)"),
+  ("delta_up_boost", 0, 7, 1, "", 1.0, "큰 회전 시 STEER_DELTA_UP 추가 부스트 (0=끔)"),
+  ("delta_down_boost", 0, 5, 1, "", 1.0, "큰 회전 시 STEER_DELTA_DOWN 추가 부스트 (0=끔)"),
+  ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "가변 토크/델타 조절 시작 조향각"),
+  ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "가변 토크/델타 최대 도달 조향각"),
   ("min_speed_kph", 5, 30, 1, "km/h", 1.0, "한계 감지 시 감속 하한 속도"),
   ("trigger_angle_deg", 30, 180, 5, "°", 1.0, "감속 발동 최소 조향각"),
   ("sat_torque_pct", 75, 100, 1, "%", 1.0, "한계 판정 토크 출력 기준"),
@@ -42,6 +50,8 @@ CONFIG_SPECS = (
 )
 
 _MIN_LAT_ACCEL_FACTOR = 1.0
+_MAX_KF = 1.50
+_MAX_FRICTION = 0.30
 _FACTOR_DROP_TAU_S = 0.15
 _FACTOR_RETURN_TAU_S = 0.40
 _RECOVER_ACCEL_MPS2 = 1.0
@@ -103,14 +113,44 @@ class _LiveConfigMixin:
 
 
 class TurnAccelFactorAdjuster(_LiveConfigMixin):
-  """Smoothly lowers latAccelFactor in-memory during large steering angles (never writes Params)."""
+  """Smoothly adjusts latAccelFactor, Kf, and friction in-memory during large steering angles."""
 
   def __init__(self) -> None:
     self._init_config()
-    self._drop_frac = 0.0
+    self._ramp = 0.0
 
   def reset(self) -> None:
-    self._drop_frac = 0.0
+    self._ramp = 0.0
+
+  def _step_ramp(self, angle_deg: float, active: bool, dt: float, now: float | None) -> float:
+    self._maybe_reload(time.monotonic() if now is None else float(now))
+    if not self._cfg["enabled"]:
+      self._ramp = 0.0
+      return 0.0
+
+    has_any = (
+      float(self._cfg["factor_drop_pct"]) > 0.0
+      or float(self._cfg["kf_boost_pct"]) > 0.0
+      or float(self._cfg["friction_boost_pct"]) > 0.0
+    )
+    if not has_any:
+      self._ramp = 0.0
+      return 0.0
+
+    if not active or not math.isfinite(float(angle_deg)):
+      target = 0.0
+    else:
+      ang_abs = abs(float(angle_deg))
+      start_deg = float(self._cfg["factor_start_angle_deg"])
+      full_deg = max(start_deg + 10.0, float(self._cfg["factor_full_angle_deg"]))
+      target = float(np.interp(ang_abs, [start_deg, full_deg], [0.0, 1.0]))
+
+    tau = _FACTOR_DROP_TAU_S if target > self._ramp else _FACTOR_RETURN_TAU_S
+    alpha = 1.0 - math.exp(-max(0.001, float(dt)) / tau)
+    self._ramp += alpha * (target - self._ramp)
+    if self._ramp < 1e-4 and target == 0.0:
+      self._ramp = 0.0
+    return self._ramp
 
   def update(
     self,
@@ -120,35 +160,46 @@ class TurnAccelFactorAdjuster(_LiveConfigMixin):
     dt: float = 0.01,
     now: float | None = None,
   ) -> float:
-    self._maybe_reload(time.monotonic() if now is None else float(now))
+    ramp = self._step_ramp(angle_deg, active, dt, now)
     base = float(base_factor)
-    if not math.isfinite(base) or base <= 0.0:
-      self._drop_frac = 0.0
+    if not math.isfinite(base) or base <= 0.0 or ramp <= 0.0:
       return base_factor
-
-    drop_pct = float(self._cfg["factor_drop_pct"])
-    if not self._cfg["enabled"] or drop_pct <= 0.0:
-      self._drop_frac = 0.0
+    drop = ramp * (float(self._cfg["factor_drop_pct"]) * 0.01)
+    if drop <= 0.0:
       return base
+    return max(min(base, _MIN_LAT_ACCEL_FACTOR), base * (1.0 - drop))
 
-    if not active or not math.isfinite(float(angle_deg)):
-      target = 0.0
+  def update_torque_params(
+    self,
+    base_factor: float,
+    base_kf: float,
+    base_friction: float,
+    angle_deg: float,
+    active: bool,
+    dt: float = 0.01,
+    now: float | None = None,
+  ) -> tuple[float, float, float]:
+    ramp = self._step_ramp(angle_deg, active, dt, now)
+    bf, bk, bfr = float(base_factor), float(base_kf), float(base_friction)
+    if ramp <= 0.0:
+      return bf, bk, bfr
+
+    if math.isfinite(bf) and bf > 0.0 and float(self._cfg["factor_drop_pct"]) > 0.0:
+      adj_factor = max(min(bf, _MIN_LAT_ACCEL_FACTOR), bf * (1.0 - ramp * float(self._cfg["factor_drop_pct"]) * 0.01))
     else:
-      ang_abs = abs(float(angle_deg))
-      start_deg = float(self._cfg["factor_start_angle_deg"])
-      full_deg = max(start_deg + 10.0, float(self._cfg["factor_full_angle_deg"]))
-      ramp = float(np.interp(ang_abs, [start_deg, full_deg], [0.0, 1.0]))
-      target = ramp * (drop_pct * 0.01)
+      adj_factor = bf
 
-    tau = _FACTOR_DROP_TAU_S if target > self._drop_frac else _FACTOR_RETURN_TAU_S
-    alpha = 1.0 - math.exp(-max(0.001, float(dt)) / tau)
-    self._drop_frac += alpha * (target - self._drop_frac)
-    if self._drop_frac < 1e-4 and target == 0.0:
-      self._drop_frac = 0.0
+    if math.isfinite(bk) and bk > 0.0 and float(self._cfg["kf_boost_pct"]) > 0.0:
+      adj_kf = min(max(bk, _MAX_KF), bk * (1.0 + ramp * float(self._cfg["kf_boost_pct"]) * 0.01))
+    else:
+      adj_kf = bk
 
-    if self._drop_frac <= 0.0:
-      return base
-    return max(min(base, _MIN_LAT_ACCEL_FACTOR), base * (1.0 - self._drop_frac))
+    if math.isfinite(bfr) and bfr > 0.0 and float(self._cfg["friction_boost_pct"]) > 0.0:
+      adj_friction = min(max(bfr, _MAX_FRICTION), bfr * (1.0 + ramp * float(self._cfg["friction_boost_pct"]) * 0.01))
+    else:
+      adj_friction = bfr
+
+    return adj_factor, adj_kf, adj_friction
 
 
 class TurnLimitSpeedLimiter(_LiveConfigMixin):

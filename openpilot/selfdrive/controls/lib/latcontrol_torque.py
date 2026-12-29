@@ -82,9 +82,11 @@ class LatControlTorque(LatControl):
     self.lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
     self.latAccelFactor_default = self.torque_params.latAccelFactor
     self.base_lat_accel_factor = self.torque_params.latAccelFactor
+    self.base_kf = float(self.pid.k_f)
     self.turn_factor_adj = TurnAccelFactorAdjuster()
     self.latAccelOffset_default = self.torque_params.latAccelOffset
     self.friction_default = self.torque_params.friction
+    self.base_friction = float(self.torque_params.friction)
 
     # Twilsonco's Lateral Neural Network Feedforward
     self.use_nnff = CI.use_nnff
@@ -139,6 +141,7 @@ class LatControlTorque(LatControl):
       return
 
     self.base_lat_accel_factor = latAccelFactor
+    self.base_friction = friction
     self.torque_params.latAccelFactor = latAccelFactor
     self.torque_params.latAccelOffset = latAccelOffset
     self.torque_params.friction = friction
@@ -149,29 +152,35 @@ class LatControlTorque(LatControl):
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
         self.base_lat_accel_factor = self.params.get_float("LateralTorqueAccelFactor")*0.001
-        self.torque_params.friction = self.params.get_float("LateralTorqueFriction")*0.001
+        self.base_friction = self.params.get_float("LateralTorqueFriction")*0.001
         lateralTorqueKp = self.params.get_float("LateralTorqueKpV")*0.01
         lateralTorqueKi = self.params.get_float("LateralTorqueKiV")*0.01
         lateralTorqueKf = self.params.get_float("LateralTorqueKf")*0.01
         lateralTorqueKd = self.params.get_float("LateralTorqueKd")*0.01
         self.pid._k_p = [[0], [lateralTorqueKp]]
         self.pid._k_i = [[0], [lateralTorqueKi]]
-        self.pid.k_f = lateralTorqueKf
+        self.base_kf = lateralTorqueKf
         self.pid._k_d = [[0], [lateralTorqueKd]]
         self.torque_params.latAccelOffset = self.latAccelOffset_default
       elif self.lateralTorqueCustom > 1:  # 1 -> 0, reset to default
         self.base_lat_accel_factor = self.latAccelFactor_default
-        self.torque_params.friction = self.friction_default
+        self.base_friction = self.friction_default
+        self.base_kf = float(self.torque_params.kf)
         self.torque_params.latAccelOffset = self.latAccelOffset_default
       self.lateralTorqueCustom = lateralTorqueCustom
 
     allow_factor_adj = bool(active) and not bool(CS.steeringPressed) and not bool(self.use_nnff)
-    self.torque_params.latAccelFactor = self.turn_factor_adj.update(
+    adj_factor, adj_kf, adj_friction = self.turn_factor_adj.update_torque_params(
       self.base_lat_accel_factor,
+      self.base_kf,
+      self.base_friction,
       CS.steeringAngleDeg,
       active=allow_factor_adj,
       dt=0.01,
     )
+    self.torque_params.latAccelFactor = adj_factor
+    self.pid.k_f = adj_kf
+    self.torque_params.friction = adj_friction
 
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     nn_log = None

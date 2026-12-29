@@ -417,8 +417,12 @@ class CarController(CarControllerBase):
       self.params.STEER_DELTA_UP = self.steerDeltaUpLC
       self.params.STEER_DELTA_DOWN = self.steerDeltaDownLC
     else:
-      self.params.STEER_DELTA_UP, self.params.STEER_DELTA_DOWN = steer_delta_auto.apply_deltas(
+      up, down = steer_delta_auto.apply_deltas(
         self.frame, self.steerDeltaUp, self.steerDeltaDown, CS.out.steeringAngleDeg, actuators.torque,
+      )
+      self.params.STEER_DELTA_UP, self.params.STEER_DELTA_DOWN = steer_delta_auto.apply_turn_limit_delta_boost(
+        self.frame, up, down, CS.out.steeringAngleDeg,
+        lat_active=bool(CC.latActive) and not bool(CS.out.steeringPressed),
       )
 
     angle_control = self.CP.flags & HyundaiFlags.ANGLE_CONTROL
