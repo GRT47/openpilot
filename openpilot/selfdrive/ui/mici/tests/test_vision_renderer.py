@@ -85,6 +85,7 @@ def test_mici_oem_lane_codes_override_default_and_draw_double_line(mici_modules)
   renderer._dashed_lane_segments = [[] for _ in range(4)]
   renderer._map_line_to_polygon = lambda points, *_args, **_kwargs: points[:, :2]
   renderer._acceleration_x = []
+  renderer._display_clock = SimpleNamespace(update_filter=lambda *_args: None)
   renderer._acceleration_x_filter = renderer._acceleration_x_filter2 = SimpleNamespace(update=lambda *_args: None)
   renderer._experimental_mode = False
   renderer._path_offset_z = 0
