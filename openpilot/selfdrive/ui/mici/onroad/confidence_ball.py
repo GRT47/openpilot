@@ -241,7 +241,7 @@ class ConfidenceBall(Widget):
       self.rect.height,
     )
 
-    trk_top = content_rect.y + 66.0
+    trk_top = content_rect.y + 18.0
     trk_bot = content_rect.y + content_rect.height - 28.0
     trk_w = 8.0
     left_x = content_rect.x + 16.5
