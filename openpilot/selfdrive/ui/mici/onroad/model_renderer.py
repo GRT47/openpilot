@@ -8,7 +8,7 @@ from openpilot.common.params import Params
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.vision_status import blindspot_source_packet, blindspot_sources
+from openpilot.selfdrive.ui.vision_status import blindspot_source_packet, blindspot_sources, oem_lane_types
 from openpilot.selfdrive.ui.road_markings import lane_dash_segments, project_blindspot_barrier, blindspot_barrier_quads
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -89,6 +89,7 @@ class ModelRenderer(Widget):
     self._path = ModelPoints()
     self._lane_lines = [ModelPoints() for _ in range(4)]
     self._lane_marking_codes = [-1] * 4
+    self._oem_lane_codes: tuple[int, int] | None = None
     self._lane_marking_segments: list[list[np.ndarray]] = [[] for _ in range(4)]
     self._dashed_lane_segments: list[list[np.ndarray]] = [[] for _ in range(4)]
     self._road_edges = [ModelPoints() for _ in range(2)]
@@ -160,9 +161,12 @@ class ModelRenderer(Widget):
     render_lead_indicator = self._longitudinal_control and radar_state is not None
 
     # Update model data when needed
+    oem_lanes = oem_lane_types(sm, time.monotonic_ns())
+    oem_lanes_changed = oem_lanes != self._oem_lane_codes
     model_updated = sm.recv_frame['modelV2'] != self._model_frame
-    if model_updated or sm.recv_frame['radarState'] != self._radar_frame or self._transform_dirty:
+    if model_updated or sm.recv_frame['radarState'] != self._radar_frame or oem_lanes_changed or self._transform_dirty:
       self._radar_frame = sm.recv_frame['radarState']
+      self._oem_lane_codes = oem_lanes
       if model_updated:
         self._model_frame = sm.recv_frame['modelV2']
         self._update_raw_points(model)
@@ -172,7 +176,7 @@ class ModelRenderer(Widget):
         return
 
       car_state = sm['carState'] if sm.valid['carState'] and sm.alive['carState'] else None
-      self._update_model(lead_one, path_x_array, car_state)
+      self._update_model(lead_one, path_x_array, car_state, oem_lanes)
       if render_lead_indicator:
         self._update_leads_carrot(radar_state, path_x_array)
         
@@ -300,14 +304,19 @@ class ModelRenderer(Widget):
       else:
         self._lead_pt_filt[0] = None
         
-  def _update_model(self, lead, path_x_array, car_state=None):
+  def _update_model(self, lead, path_x_array, car_state=None, oem_lane_codes=None):
     """Update model visualization data based on model message"""
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0], max_distance)
 
     # Update lane lines using raw points
     line_width_factor = 0.12
-    self._lane_marking_codes = [-1, car_state.leftLaneLine if car_state else -1, car_state.rightLaneLine if car_state else -1, -1]
+    if oem_lane_codes is not None:
+      left_code, right_code = oem_lane_codes
+    else:
+      left_code = car_state.leftLaneLine if car_state else -1
+      right_code = car_state.rightLaneLine if car_state else -1
+    self._lane_marking_codes = [-1, left_code, right_code, -1]
     for i, lane_line in enumerate(self._lane_lines):
       if i in (1, 2):
         line_width_factor = 0.16
@@ -318,16 +327,29 @@ class ModelRenderer(Widget):
       self._dashed_lane_segments[i] = []
       code = self._lane_marking_codes[i]
       if code >= 0 and self._lane_line_probs[i] > 0.3:
-        dashed = code % 10 == 0
-        segments = lane_dash_segments(lane_line.raw_points, float(max_distance)) if dashed else [lane_line.raw_points]
-        for segment in segments:
-          points = self._map_line_to_polygon(segment, 0.05, 0.0, len(segment) - 1 if dashed else max_idx)
-          if points.size:
-            self._lane_marking_segments[i].append(points)
-        if i == 1 and code % 10 == 4:
-          points = self._map_line_to_polygon(lane_line.raw_points + np.array([0, -0.3, 0], dtype=np.float32), 0.05, 0.0, max_idx)
-          if points.size:
-            self._lane_marking_segments[i].append(points)
+        kind = code % 10
+        if kind == 5 and i in (1, 2):
+          # Double line (solid inner + dashed outer)
+          inner_pts = self._map_line_to_polygon(lane_line.raw_points, 0.055, 0.0, max_idx)
+          if inner_pts.size:
+            self._lane_marking_segments[i].append(inner_pts)
+          outer_offset = np.array([0, -0.28 if i == 1 else 0.28, 0], dtype=np.float32)
+          for segment in lane_dash_segments(lane_line.raw_points + outer_offset, float(max_distance)):
+            points = self._map_line_to_polygon(segment, 0.055, 0.0, len(segment) - 1)
+            if points.size:
+              self._lane_marking_segments[i].append(points)
+        else:
+          dashed = kind == 0
+          width = 0.09 if kind in (0, 1) else 0.05
+          segments = lane_dash_segments(lane_line.raw_points, float(max_distance)) if dashed else [lane_line.raw_points]
+          for segment in segments:
+            points = self._map_line_to_polygon(segment, width, 0.0, len(segment) - 1 if dashed else max_idx)
+            if points.size:
+              self._lane_marking_segments[i].append(points)
+          if i == 1 and kind == 4:
+            points = self._map_line_to_polygon(lane_line.raw_points + np.array([0, -0.3, 0], dtype=np.float32), 0.05, 0.0, max_idx)
+            if points.size:
+              self._lane_marking_segments[i].append(points)
       elif i in (1, 2) and self._lane_line_probs[i] > 0.25:
         for segment in lane_dash_segments(lane_line.raw_points, float(max_distance)):
           points = self._map_line_to_polygon(segment, 0.10, 0.0, len(segment) - 1)
@@ -455,7 +477,8 @@ class ModelRenderer(Widget):
     for i, lane_line in enumerate(self._lane_lines):
       code = self._lane_marking_codes[i]
       if code >= 0 and self._lane_line_probs[i] > 0.3:
-        color = rl.Color(218, 202, 37, 220) if code >= 20 else rl.Color(255, 255, 255, 220)
+        alpha = 240 if code % 10 == 1 else 225
+        color = rl.Color(218, 202, 37, alpha) if code >= 20 else rl.Color(255, 255, 255, alpha)
         for points in self._lane_marking_segments[i]:
           draw_polygon(self._rect, points, color)
         continue

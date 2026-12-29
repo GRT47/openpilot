@@ -42,6 +42,16 @@ from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
 REPLAY = "REPLAY" in os.environ
 XIAOGE_LANE_ERROR_LOG_INTERVAL_NS = 5_000_000_000
 XIAOGE_SOURCE_HEARTBEAT_NS = 1_000_000_000
+OEM_LANE_TYPE_TIMEOUT_NS = 500_000_000
+
+
+def _decode_niro_ev_lane_type(b0: int) -> int:
+  # Visual-only decode of Niro EV bus=1 0x266 (left) / 0x268 (right) byte 0:
+  # bits [5:4] = quality (0..3), bits [3:0] = type (0: dashed, 1: solid, 5: double).
+  if ((b0 >> 4) & 0x03) == 0:
+    return -1
+  lane_type = b0 & 0x0F
+  return lane_type if lane_type in (0, 1, 5) else -1
 
 EventName = log.OnroadEvent.EventName
 ButtonType = car.CarState.ButtonEvent.Type
@@ -206,6 +216,11 @@ class Car:
     self.xiaoge_blindspot_sources = (False, False, False, False)
     self.xiaoge_blindspot_sources_published = None
     self.xiaoge_blindspot_sources_published_ns = 0
+    self.oem_lane_left = -1
+    self.oem_lane_right = -1
+    self.oem_lane_left_ns = 0
+    self.oem_lane_right_ns = 0
+    self.oem_lane_types_published = (-1, -1)
     self.xiaoge_vision_error_log_at_ns = 0
     self.card_diag_stage_names = ('decode', 'ci_update', 'sm_update', 'vision', 'state_tail',
                                   'state_total', 'publish', 'apply', 'sendcan', 'total')
@@ -287,6 +302,16 @@ class Car:
     CS.rightBlindspotOnnx = right_vision
     CS.blindspotSplitSourcesValid = True
     apply_xiaoge_vision_result(CS, self.xiaoge_vision_result, sm_done_ns)
+    if self.CP.carFingerprint == "KIA_NIRO_EV":
+      for _, msgs in can_list:
+        for addr, dat, src in msgs:
+          if src == 1 and len(dat) == 8:
+            if addr == 0x266:
+              self.oem_lane_left = _decode_niro_ev_lane_type(dat[0])
+              self.oem_lane_left_ns = sm_done_ns
+            elif addr == 0x268:
+              self.oem_lane_right = _decode_niro_ev_lane_type(dat[0])
+              self.oem_lane_right_ns = sm_done_ns
     #self.t1 = time.monotonic()
 
     can_rcv_valid = len(can_strs) > 0
@@ -375,20 +400,28 @@ class Car:
 
     now_ns = time.monotonic_ns()
     sources = self.xiaoge_blindspot_sources
+    oem_left = self.oem_lane_left if (self.oem_lane_left_ns and 0 <= now_ns - self.oem_lane_left_ns <= OEM_LANE_TYPE_TIMEOUT_NS) else -1
+    oem_right = self.oem_lane_right if (self.oem_lane_right_ns and 0 <= now_ns - self.oem_lane_right_ns <= OEM_LANE_TYPE_TIMEOUT_NS) else -1
+    oem_lanes = (oem_left, oem_right)
     if sources != self.xiaoge_blindspot_sources_published or \
+       oem_lanes != self.oem_lane_types_published or \
        now_ns - self.xiaoge_blindspot_sources_published_ns >= XIAOGE_SOURCE_HEARTBEAT_NS:
-      payload = json.dumps({
+      body = {
         "type": "xiaogeBlindspotSources",
         "version": 1,
         "receivedMonoTimeNanos": now_ns,
         "left": {"oem": sources[0], "vision": sources[2]},
         "right": {"oem": sources[1], "vision": sources[3]},
-      }, separators=(",", ":")).encode()
+      }
+      if self.CP.carFingerprint == "KIA_NIRO_EV":
+        body["oemLane"] = {"left": oem_left, "right": oem_right, "receivedMonoTimeNanos": now_ns}
+      payload = json.dumps(body, separators=(",", ":")).encode()
       source_msg = messaging.new_message("customReservedRawData1", size=len(payload), valid=True)
       source_msg.customReservedRawData1 = payload
       self.pm.send("customReservedRawData1", source_msg)
       self.xiaoge_blindspot_sources_published = sources
       self.xiaoge_blindspot_sources_published_ns = now_ns
+      self.oem_lane_types_published = oem_lanes
 
     # Publish source metadata before the merged carState so UI never sees a new warning with old source colors.
     cs_send = messaging.new_message('carState')

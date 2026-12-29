@@ -5,8 +5,8 @@ import pytest
 
 from cereal import car
 from openpilot.selfdrive.ui.vision_status import (
-  blindspot_source_packet, blindspot_sources, parse_blindspot_source_packet,
-  parse_vision_display_packet, vision_display_state,
+  blindspot_source_packet, blindspot_sources, oem_lane_types, parse_blindspot_source_packet,
+  parse_oem_lane_types, parse_vision_display_packet, vision_display_state,
 )
 
 NOW = 10_000_000_000
@@ -98,6 +98,43 @@ def test_blindspot_sources_prefer_carstate_split_fields():
   )
 
   assert blindspot_sources(car_state, "left", None) == (False, True)
+
+
+def test_oem_lane_types_parses_fresh_and_ignores_stale_or_invalid():
+  class SM(dict):
+    valid = {"customReservedRawData1": True}
+
+  payload = json.dumps({
+    "type": "xiaogeBlindspotSources",
+    "version": 1,
+    "receivedMonoTimeNanos": NOW,
+    "left": {"oem": False, "vision": False},
+    "right": {"oem": False, "vision": False},
+    "oemLane": {"left": 0, "right": 5, "receivedMonoTimeNanos": NOW},
+  }).encode()
+  assert parse_blindspot_source_packet(payload).left_oem is False
+  assert parse_oem_lane_types(payload) == (0, 5, NOW)
+  assert oem_lane_types(SM(customReservedRawData1=payload), NOW) == (0, 5)
+  assert oem_lane_types(SM(customReservedRawData1=payload), NOW + 500_000_001) is None
+
+  no_lane = json.dumps({
+    "type": "xiaogeBlindspotSources",
+    "version": 1,
+    "receivedMonoTimeNanos": NOW,
+    "left": {"oem": False, "vision": False},
+    "right": {"oem": False, "vision": False},
+  }).encode()
+  assert oem_lane_types(SM(customReservedRawData1=no_lane), NOW) is None
+
+  bad_lane = json.dumps({
+    "type": "xiaogeBlindspotSources",
+    "version": 1,
+    "receivedMonoTimeNanos": NOW,
+    "left": {"oem": False, "vision": False},
+    "right": {"oem": False, "vision": False},
+    "oemLane": {"left": 9, "right": 1, "receivedMonoTimeNanos": NOW},
+  }).encode()
+  assert oem_lane_types(SM(customReservedRawData1=bad_lane), NOW) is None
   assert blindspot_sources(car_state, "right", None) == (True, False)
 
 

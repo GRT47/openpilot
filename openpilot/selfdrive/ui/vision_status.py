@@ -8,6 +8,9 @@ from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
   XIAOGE_BLINDSPOT_TIMEOUT_NS, XIAOGE_LANE_TIMEOUT_NS, XiaogeVisionResult, parse_xiaoge_vision_payload,
 )
 
+OEM_LANE_TYPE_TIMEOUT_NS = 500_000_000
+VALID_OEM_LANE_TYPES = (-1, 0, 1, 5)
+
 
 @dataclass(frozen=True)
 class VisionDisplayPacket:
@@ -59,6 +62,37 @@ def blindspot_source_packet(sm, now_nanos: int) -> BlindspotSourcePacket | None:
     return None
   age_nanos = now_nanos - packet.received_nanos
   return packet if 0 <= age_nanos <= XIAOGE_BLINDSPOT_TIMEOUT_NS else None
+
+
+def parse_oem_lane_types(payload: bytes) -> tuple[int, int, int] | None:
+  data = json.loads(payload)
+  if not isinstance(data, dict) or data.get("type") != "xiaogeBlindspotSources" or data.get("version") != 1:
+    return None
+  lane = data.get("oemLane")
+  if not isinstance(lane, dict):
+    return None
+  received_nanos = lane.get("receivedMonoTimeNanos")
+  left = lane.get("left")
+  right = lane.get("right")
+  if isinstance(received_nanos, bool) or not isinstance(received_nanos, int) or received_nanos < 0:
+    return None
+  if any(isinstance(v, bool) or not isinstance(v, int) or v not in VALID_OEM_LANE_TYPES for v in (left, right)):
+    return None
+  return left, right, received_nanos
+
+
+def oem_lane_types(sm, now_nanos: int) -> tuple[int, int] | None:
+  try:
+    if not sm.valid["customReservedRawData1"]:
+      return None
+    parsed = parse_oem_lane_types(bytes(sm["customReservedRawData1"]))
+  except (KeyError, UnicodeDecodeError, ValueError, TypeError):
+    return None
+  if parsed is None:
+    return None
+  left, right, received_nanos = parsed
+  age_nanos = now_nanos - received_nanos
+  return (left, right) if 0 <= age_nanos <= OEM_LANE_TYPE_TIMEOUT_NS else None
 
 
 def blindspot_sources(car_state, side: str, packet: BlindspotSourcePacket | None = None) -> tuple[bool, bool]:

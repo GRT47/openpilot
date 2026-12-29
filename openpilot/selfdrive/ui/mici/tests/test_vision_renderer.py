@@ -73,6 +73,38 @@ def test_mici_blindspot_is_independent_of_radar(mici_modules, monkeypatch, left,
   assert len(calls) == expected_sides
 
 
+def test_mici_oem_lane_codes_override_default_and_draw_double_line(mici_modules):
+  module, _ = mici_modules
+  renderer = object.__new__(module.ModelRenderer)
+  line = np.array([[x, 0, 0] for x in range(0, 61, 2)], dtype=np.float32)
+  renderer._lane_lines = [module.ModelPoints(raw_points=line.copy()) for _ in range(4)]
+  renderer._road_edges = []
+  renderer._path = module.ModelPoints(raw_points=line.copy())
+  renderer._lane_line_probs = np.ones(4, dtype=np.float32)
+  renderer._lane_marking_segments = [[] for _ in range(4)]
+  renderer._dashed_lane_segments = [[] for _ in range(4)]
+  renderer._map_line_to_polygon = lambda points, *_args, **_kwargs: points[:, :2]
+  renderer._acceleration_x = []
+  renderer._acceleration_x_filter = renderer._acceleration_x_filter2 = SimpleNamespace(update=lambda *_args: None)
+  renderer._experimental_mode = False
+  renderer._path_offset_z = 0
+
+  # oem_lane_codes=(-1, 5) must override Niro EV default carState.leftLaneLine=0
+  renderer._update_model(None, line[:, 0], SimpleNamespace(leftLaneLine=0, rightLaneLine=0), (-1, 5))
+  assert renderer._lane_marking_codes == [-1, -1, 5, -1]
+  assert renderer._lane_marking_segments[1] == []
+  assert len(renderer._lane_marking_segments[2]) > 2
+  # First segment of double line is continuous inner solid line
+  assert np.ptp(renderer._lane_marking_segments[2][0][:, 0]) >= 59.0
+  # Remaining segments are outer dashed line offset outward (+0.28 m)
+  assert all(np.isclose(pts[0, 1], 0.28, atol=1e-4) for pts in renderer._lane_marking_segments[2][1:])
+
+  # Solid right line (1) renders as a single continuous segment
+  renderer._update_model(None, line[:, 0], SimpleNamespace(leftLaneLine=0, rightLaneLine=0), (0, 1))
+  assert len(renderer._lane_marking_segments[1]) > 2
+  assert len(renderer._lane_marking_segments[2]) == 1
+
+
 @pytest.mark.parametrize(
   "side,oem,vision,expected_rgb",
   [
