@@ -1,4 +1,7 @@
+import json
 import math
+import os
+import time
 import pyray as rl
 from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -7,8 +10,19 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.common.filter_simple import FirstOrderFilter
 
-LANE_HIGH_PROB = 0.70  # Matches lane_bias_auto default min_lane_prob (70%)
-LANE_LOW_PROB = 0.45   # Matches lane_bias_auto _LANE_LOW_PROB (45%)
+LANE_HIGH_PROB = 0.70         # Default lane_bias_auto min_lane_prob (70%)
+LANE_SINGLE_MIN_PROB = 0.60   # Matches lane_bias_auto _SINGLE_LANE_MIN_PROB (60%)
+LANE_LOW_PROB = 0.45          # Matches lane_bias_auto _LANE_LOW_PROB (45%)
+_CONFIG_RELOAD_S = 1.0
+LANE_BIAS_CONFIG_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "lane_bias_config.json",
+)
+
+_MINT_COLOR = rl.Color(0, 248, 196, 255)
+_AMBER_COLOR = rl.Color(255, 198, 28, 255)
+_RED_COLOR = rl.Color(255, 58, 78, 255)
 
 
 def _clamp_prob(value: float) -> float:
@@ -21,27 +35,45 @@ def _clamp_prob(value: float) -> float:
   return max(0.0, min(1.0, v))
 
 
-def _lane_colors(prob: float, active: bool) -> tuple[rl.Color, rl.Color, rl.Color]:
+def _load_lane_bias_thresholds(path: str = LANE_BIAS_CONFIG_PATH) -> tuple[float, bool]:
+  try:
+    with open(path, "r", encoding="utf-8") as f:
+      data = json.load(f)
+    if not isinstance(data, dict):
+      return LANE_HIGH_PROB, False
+    raw = data.get("min_lane_prob", 70)
+    if isinstance(raw, bool):
+      high_pct = 70.0
+    else:
+      high_pct = max(50.0, min(90.0, float(raw)))
+    if not math.isfinite(high_pct):
+      high_pct = 70.0
+    return round(high_pct / 100.0, 4), bool(data.get("single_lane_enabled", False))
+  except (OSError, ValueError, TypeError):
+    return LANE_HIGH_PROB, False
+
+
+def _lane_colors(prob: float, active: bool, high_prob: float = LANE_HIGH_PROB) -> tuple[rl.Color, rl.Color, rl.Color]:
   if not active:
     return (
       rl.Color(110, 116, 126, 255),
       rl.Color(80, 86, 96, 140),
       rl.Color(150, 158, 170, 190),
     )
-  if prob >= LANE_HIGH_PROB:
+  if prob >= high_prob:
     return (
-      rl.Color(0, 248, 196, 255),
+      _MINT_COLOR,
       rl.Color(0, 232, 142, 215),
       rl.Color(135, 255, 210, 245),
     )
   if prob >= LANE_LOW_PROB:
     return (
-      rl.Color(255, 198, 28, 255),
+      _AMBER_COLOR,
       rl.Color(255, 160, 20, 215),
       rl.Color(255, 215, 120, 245),
     )
   return (
-    rl.Color(255, 58, 78, 255),
+    _RED_COLOR,
     rl.Color(255, 42, 72, 215),
     rl.Color(255, 132, 148, 245),
   )
@@ -71,6 +103,28 @@ class ConfidenceBall(Widget):
     self._left_filter = FirstOrderFilter(0.0, 0.15, dt)
     self._right_filter = FirstOrderFilter(0.0, 0.15, dt)
     self._font_label: rl.Font = gui_app.font(FontWeight.BOLD)
+    self._high_prob = LANE_HIGH_PROB
+    self._single_lane_enabled = False
+    self._cfg_mtime_ns: int | None = None
+    self._cfg_next_check = 0.0
+    self._reload_thresholds(force=True)
+
+  def _reload_thresholds(self, force: bool = False, now: float | None = None) -> None:
+    t = time.monotonic() if now is None else float(now)
+    if not force and t < self._cfg_next_check:
+      return
+    self._cfg_next_check = t + _CONFIG_RELOAD_S
+    try:
+      mtime = os.stat(LANE_BIAS_CONFIG_PATH).st_mtime_ns
+    except OSError:
+      mtime = -1
+    if not force and mtime == self._cfg_mtime_ns:
+      return
+    self._cfg_mtime_ns = mtime
+    if mtime > 0:
+      self._high_prob, self._single_lane_enabled = _load_lane_bias_thresholds(LANE_BIAS_CONFIG_PATH)
+    else:
+      self._high_prob, self._single_lane_enabled = LANE_HIGH_PROB, False
 
   def update_filter(self, value: float, right_value: float | None = None):
     left = _clamp_prob(value)
@@ -82,6 +136,7 @@ class ConfidenceBall(Widget):
     if self._demo:
       return
 
+    self._reload_thresholds()
     l_prob, r_prob = 0.0, 0.0
     sm = ui_state.sm
     if ui_state.started and sm.recv_frame["modelV2"] >= ui_state.started_frame:
@@ -97,7 +152,8 @@ class ConfidenceBall(Widget):
     p = _clamp_prob(prob)
     trk_h = max(10.0, trk_bot - trk_top)
     knob_y = trk_bot - p * trk_h
-    knob_color, fill_color, label_color = _lane_colors(p, active)
+    high_y = trk_bot - self._high_prob * trk_h
+    knob_color, fill_color, label_color = _lane_colors(p, active, self._high_prob)
 
     # Background track
     rl.draw_rectangle_rounded(
@@ -112,6 +168,19 @@ class ConfidenceBall(Widget):
         rl.Rectangle(cx - trk_w * 0.5, knob_y, trk_w, fill_h),
         1.0, 6, fill_color,
       )
+
+    # Configured min_lane_prob threshold bar directly across the slider
+    bar_w = 14.0
+    bar_h = 2.0
+    bar_color = rl.Color(0, 248, 196, 235) if active else rl.Color(145, 152, 162, 180)
+    rl.draw_rectangle_rounded(
+      rl.Rectangle(cx - (bar_w * 0.5 + 1.0), high_y - (bar_h * 0.5 + 1.0), bar_w + 2.0, bar_h + 2.0),
+      1.0, 4, rl.Color(0, 0, 0, 190),
+    )
+    rl.draw_rectangle_rounded(
+      rl.Rectangle(cx - bar_w * 0.5, high_y - bar_h * 0.5, bar_w, bar_h),
+      1.0, 4, bar_color,
+    )
 
     # Slider thumb capsule with thin dark outline + crisp center notch
     thumb_w = 18.0
@@ -156,12 +225,18 @@ class ConfidenceBall(Widget):
     mid_x = content_rect.x + content_rect.width * 0.5
     active = bool(ui_state.started or self._demo)
 
-    # Reference threshold ticks (70% high, 45% low) between the two tracks
-    for level in (LANE_HIGH_PROB, LANE_LOW_PROB):
-      tick_y = trk_bot - level * trk_h
+    # Colored reference ticks between the two tracks
+    ticks = [
+      (self._high_prob, rl.Color(0, 248, 196, 235) if active else rl.Color(145, 152, 162, 160)),
+      (LANE_LOW_PROB, rl.Color(255, 68, 86, 235) if active else rl.Color(135, 140, 150, 140)),
+    ]
+    if self._single_lane_enabled:
+      ticks.append((LANE_SINGLE_MIN_PROB, rl.Color(255, 198, 28, 235) if active else rl.Color(140, 146, 156, 150)))
+    for level, tick_color in ticks:
+      tick_y = trk_bot - _clamp_prob(level) * trk_h
       rl.draw_rectangle_rounded(
-        rl.Rectangle(mid_x - 3.0, tick_y - 1.0, 6.0, 2.0),
-        1.0, 2, rl.Color(255, 255, 255, 95),
+        rl.Rectangle(mid_x - 4.0, tick_y - 1.25, 8.0, 2.5),
+        1.0, 2, tick_color,
       )
 
     self._draw_slider(left_x, trk_top, trk_bot, trk_w, self._left_filter.x, "L", active)
