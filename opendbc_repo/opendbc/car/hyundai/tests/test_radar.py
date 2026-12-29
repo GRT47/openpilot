@@ -247,6 +247,46 @@ class TestMandoRadar:
     assert not restored.errors.canError
     assert [p.trackId for p in restored.points] == [95]
 
+  @staticmethod
+  def _pack_mando(state, state2, long_dist, azimuth):
+    az_raw = round(azimuth / 0.2) & 0x3FF
+    dist_raw = round(long_dist / 0.1) & 0x7FF
+    b1 = ((state & 0x7) << 5) | ((az_raw >> 5) & 0x1F)
+    b2 = ((az_raw & 0x1F) << 3) | ((dist_raw >> 8) & 0x7)
+    b3 = dist_raw & 0xFF
+    b6 = (state2 & 0x3) << 6
+    return bytes((0, b1, b2, b3, 0, 0, b6, 0))
+
+  def test_saturated_values_rejected_and_state2_demoted_to_tentative(self, monkeypatch):
+    radar = self.make_interface(monkeypatch)
+    specs = {
+      0x500: (3, 2, 15.0, 2.0),
+      0x501: (3, 3, 15.0, 2.0),
+      0x502: (3, 1, 15.0, 2.0),
+      0x503: (4, 0, 15.0, 2.0),
+      0x504: (3, 0, 15.0, 2.0),
+      0x505: (3, 2, 204.4, 2.0),
+      0x506: (3, 2, 15.0, 102.2),
+      0x507: (3, 2, 15.0, -102.4),
+    }
+    bank = [(a, self._pack_mando(*specs[a]) if a in specs else bytes(8), 1) for a in range(0x500, 0x520)]
+    data = radar.update([1, bank])
+    by_id = {p.trackId: p for p in data.points}
+
+    assert by_id[32].measured and by_id[32].trackState == 0
+    assert by_id[33].measured and by_id[33].trackState == 0
+    assert by_id[34].measured and by_id[34].trackState == 1
+    assert by_id[35].measured and by_id[35].trackState == 1
+    assert by_id[36].measured and by_id[36].trackState == 0
+    assert 37 not in by_id
+    assert 38 not in by_id
+    assert 39 not in by_id
+
+    # Clearing slot 0x502 must reset trackState to 0 rather than leaving stale tentative state.
+    radar.update([50_000_000, [(a, bytes(8), 1) for a in range(0x500, 0x520)]])
+    assert not radar.pts[34].measured
+    assert radar.pts[34].trackState == 0
+
 
 class TestCanfdGroup2Radar:
   @staticmethod

@@ -25,6 +25,8 @@ RADAR_START_ADDR = 0x500
 RADAR_MSG_COUNT = 64
 RADAR_REQUIRED_MSG_COUNT = 32
 MANDO_HALF_PERIOD_NS = 25_000_000  # 20 Hz. Bound a missing tail to half a scan.
+MANDO_MAX_LONG_DIST = 204.0  # 11-bit raw max is 204.7 m (saturated sentinel).
+MANDO_MAX_ABS_AZIMUTH = 102.0  # 10-bit signed raw max is -102.4 / +102.2 deg.
 RADAR_MSG_COUNT4 = 8
 RADAR_GROUP4_MAX_LONG_DIST = 325.0
 RADAR_GROUP4_MAX_YREL = 6.0
@@ -54,6 +56,25 @@ CORNER_OBJECT_430_DBC = 'hyundai_canfd_corner_radar_430_generated'
 def canfd_group2_track_status(msg):
   """Return the existing age gate and the radar-native object state."""
   return msg['VALID_CNT'] > 10, int(msg['VALID'])
+
+
+def mando_track_status(msg):
+  """Filter saturated Mando slots and demote low-confidence STATE/STATE_2 to tentative trackState."""
+  state = int(msg['STATE'])
+  state2 = int(msg['STATE_2'])
+  valid = (
+    state in (3, 4)
+    and msg['LONG_DIST'] < MANDO_MAX_LONG_DIST
+    and abs(msg['AZIMUTH']) < MANDO_MAX_ABS_AZIMUTH
+  )
+  if not valid:
+    return False, 0
+  # Niro EV logs show STATE=4 (STATE_2=0) and STATE=3/STATE_2=1 skew heavily toward
+  # wide-angle/coasted tracks (median yRel err 1.05-4.24 m vs 0.13-0.33 m for STATE_2 in {2, 3}).
+  # Mark them tentative (1) so radar_motion blocks radar-only promotion without dropping
+  # vision-backed tracks; keep STATE_2 in {2, 3} (and unused STATE=3/STATE_2=0) at 0.
+  track_state = 1 if (state == 4 or state2 == 1) else 0
+  return True, track_state
 
 
 CORNER_OBJECT_430_EMPTY_RAW_VALUES = (0x010d1f40, 0x00010d1f)
@@ -995,7 +1016,10 @@ class RadarInterface(RadarInterfaceBase):
                  abs(msg['LAT_DIST']) <= RADAR_GROUP4_MAX_YREL)
       else:
         # Only report measurements from this scan, including on a tail timeout.
-        valid = addr in updated_messages and msg['STATE'] in (3, 4)
+        if addr in updated_messages:
+          valid, track_state = mando_track_status(msg)
+        else:
+          valid, track_state = False, 0
 
       self.pts[t_id].measured = bool(valid)
       if not valid:
@@ -1005,6 +1029,7 @@ class RadarInterface(RadarInterfaceBase):
         self.pts[t_id].vLead = self.pts[t_id].vRel + self.v_ego
         self.pts[t_id].aRel = float('nan')
         self.pts[t_id].yvRel = 0
+        self.pts[t_id].trackState = 0
       elif self.radar_group1:
         self.pts[t_id].dRel = msg['LONG_DIST1']
         self.pts[t_id].yRel = msg['LAT_DIST1']
@@ -1035,6 +1060,7 @@ class RadarInterface(RadarInterfaceBase):
         self.pts[t_id].vLead = self.pts[t_id].vRel + self.v_ego
         self.pts[t_id].aRel = msg['REL_ACCEL']
         self.pts[t_id].yvRel = 0.0
+        self.pts[t_id].trackState = track_state
 
       t_id += 1
     # Radar group 1 carries two messages per object.
