@@ -260,7 +260,7 @@ class AugmentedRoadView(CameraView):
 
     road_view_mode = self._road_view_mode()
     _t = time.monotonic()
-    if self._suppress_camera_for_cluster or road_view_mode in (2, 3):
+    if self._suppress_camera_for_cluster or not ui_state.started or road_view_mode in (2, 3):
       rl.draw_rectangle_rec(self._content_rect, rl.BLACK)
     else:
       # Render the base camera view
@@ -324,16 +324,11 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball
     self._traffic_light.render(self.rect)
     if not self._traffic_light.is_visible():
-      if ui_state.started and alert_to_render is None:
+      if alert_to_render is None:
         self._draw_rail_dm_eye(rail_x + SIDE_PANEL_WIDTH * 0.5, self.rect.y + 32.0)
       self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
-
-    # Draw darkened background and text if not onroad
-    if not ui_state.started:
-      rl.draw_rectangle(int(self.rect.x), int(self.rect.y), int(self.rect.width), int(self.rect.height), rl.Color(0, 0, 0, 175))
-      self._offroad_label.render(self._content_rect)
 
     if gui_app.is_recording():
       x = int(self._content_rect.x + 16)

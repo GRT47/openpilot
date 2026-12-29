@@ -140,7 +140,7 @@ class MiciMainLayout(Scroller):
       if self._alerts_layout.active_alerts() > 0:
         self._scroller.scroll_to(self._alerts_layout.rect.x)
       else:
-        self._scroller.scroll_to(self._rect.width)
+        self._scroller.scroll_to(self._onroad_layout.rect.x)
       self._setup = True
 
     # Render
@@ -168,11 +168,11 @@ class MiciMainLayout(Scroller):
       self._prev_onroad = ui_state.started
 
       # onroad: after delay, pop nav stack and scroll to onroad
-      # offroad: immediately scroll to home, but don't pop nav stack (can stay in settings)
+      # offroad: keep driving UI visible (tap or swipe left to access home/settings)
       if ui_state.started:
         self._onroad_time_delay = rl.get_time()
       else:
-        self._scroll_to(self._home_layout)
+        self._onroad_time_delay = None
 
     # FIXME: these two pops can interrupt user interacting in the settings
     if self._onroad_time_delay is not None and rl.get_time() - self._onroad_time_delay >= ONROAD_DELAY:
@@ -214,7 +214,7 @@ class MiciMainLayout(Scroller):
     else:
       # Screen turns off on timeout offroad, so pop immediately without animation
       gui_app.pop_widgets_to(self, instant=True)
-      self._scroll_to(self._home_layout)
+      self._scroll_to(self._onroad_layout)
 
   def _on_bookmark_clicked(self):
     user_bookmark = messaging.new_message('bookmarkButton')

@@ -172,7 +172,7 @@ class ConfidenceBall(Widget):
     # Configured min_lane_prob threshold bar directly across the slider
     bar_w = 14.0
     bar_h = 2.0
-    bar_color = rl.Color(0, 248, 196, 235) if active else rl.Color(145, 152, 162, 180)
+    bar_color = rl.Color(0, 248, 196, 235)
     rl.draw_rectangle_rounded(
       rl.Rectangle(cx - (bar_w * 0.5 + 1.0), high_y - (bar_h * 0.5 + 1.0), bar_w + 2.0, bar_h + 2.0),
       1.0, 4, rl.Color(0, 0, 0, 190),
@@ -225,13 +225,13 @@ class ConfidenceBall(Widget):
     mid_x = content_rect.x + content_rect.width * 0.5
     active = bool(ui_state.started or self._demo)
 
-    # Colored reference ticks between the two tracks
+    # Colored reference ticks between the two tracks (always visible, including offroad)
     ticks = [
-      (self._high_prob, rl.Color(0, 248, 196, 235) if active else rl.Color(145, 152, 162, 160)),
-      (LANE_LOW_PROB, rl.Color(255, 68, 86, 235) if active else rl.Color(135, 140, 150, 140)),
+      (self._high_prob, rl.Color(0, 248, 196, 235)),
+      (LANE_LOW_PROB, rl.Color(255, 68, 86, 235)),
     ]
     if self._single_lane_enabled:
-      ticks.append((LANE_SINGLE_MIN_PROB, rl.Color(255, 198, 28, 235) if active else rl.Color(140, 146, 156, 150)))
+      ticks.append((LANE_SINGLE_MIN_PROB, rl.Color(255, 198, 28, 235)))
     for level, tick_color in ticks:
       tick_y = trk_bot - _clamp_prob(level) * trk_h
       rl.draw_rectangle_rounded(
