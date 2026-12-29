@@ -147,21 +147,18 @@ class ConfidenceBall(Widget):
     self._left_filter.update(l_prob)
     self._right_filter.update(r_prob)
 
-  def _draw_slider(self, cx: float, trk_top: float, trk_bot: float, trk_w: float,
-                   prob: float, label: str, active: bool) -> None:
+  def _draw_track(self, cx: float, trk_top: float, trk_bot: float, trk_w: float,
+                  prob: float, active: bool) -> None:
     p = _clamp_prob(prob)
     trk_h = max(10.0, trk_bot - trk_top)
     knob_y = trk_bot - p * trk_h
-    high_y = trk_bot - self._high_prob * trk_h
-    knob_color, fill_color, label_color = _lane_colors(p, active, self._high_prob)
+    _, fill_color, _ = _lane_colors(p, active, self._high_prob)
 
-    # Background track
     rl.draw_rectangle_rounded(
       rl.Rectangle(cx - trk_w * 0.5, trk_top, trk_w, trk_h),
       1.0, 6, rl.Color(255, 255, 255, 42),
     )
 
-    # Active fill from bottom to knob height
     fill_h = trk_bot - knob_y
     if fill_h > 2.0:
       rl.draw_rectangle_rounded(
@@ -169,34 +166,62 @@ class ConfidenceBall(Widget):
         1.0, 6, fill_color,
       )
 
-    # Configured min_lane_prob threshold bar directly across the slider
-    bar_w = 14.0
-    bar_h = 2.0
-    bar_color = rl.Color(0, 248, 196, 235)
+  def _draw_threshold_line(self, content_rect: rl.Rectangle, trk_top: float, trk_bot: float,
+                           level: float, line_color: rl.Color, text_color: rl.Color,
+                           label: str, line_h: float = 3.0) -> None:
+    trk_h = max(10.0, trk_bot - trk_top)
+    y = trk_bot - _clamp_prob(level) * trk_h
+    x0 = content_rect.x + 5.0
+    line_w = content_rect.width - 10.0
+    mid_x = content_rect.x + content_rect.width * 0.5
+
+    # Full-width dark halo + vivid threshold bar crossing both L and R sliders
     rl.draw_rectangle_rounded(
-      rl.Rectangle(cx - (bar_w * 0.5 + 1.0), high_y - (bar_h * 0.5 + 1.0), bar_w + 2.0, bar_h + 2.0),
-      1.0, 4, rl.Color(0, 0, 0, 190),
+      rl.Rectangle(x0 - 1.0, y - (line_h * 0.5 + 1.0), line_w + 2.0, line_h + 2.0),
+      1.0, 4, rl.Color(0, 0, 0, 220),
     )
     rl.draw_rectangle_rounded(
-      rl.Rectangle(cx - bar_w * 0.5, high_y - bar_h * 0.5, bar_w, bar_h),
-      1.0, 4, bar_color,
+      rl.Rectangle(x0, y - line_h * 0.5, line_w, line_h),
+      1.0, 4, line_color,
     )
 
-    # Slider thumb capsule with thin dark outline + crisp center notch
+    # High-contrast center percentage pill (e.g. "70", "45")
+    pill_w = 19.0
+    pill_h = 13.0
+    pill_rect = rl.Rectangle(mid_x - pill_w * 0.5, y - pill_h * 0.5, pill_w, pill_h)
+    rl.draw_rectangle_rounded(pill_rect, 0.45, 4, rl.Color(0, 0, 0, 245))
+    rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.45, 4, 1.0, line_color)
+    font_size = 11
+    sz = measure_text_cached(self._font_label, label, font_size)
+    rl.draw_text_ex(
+      self._font_label,
+      label,
+      rl.Vector2(mid_x - sz.x * 0.5, y - sz.y * 0.5),
+      font_size,
+      0.0,
+      text_color,
+    )
+
+  def _draw_thumb_and_label(self, cx: float, trk_top: float, trk_bot: float,
+                            prob: float, label: str, active: bool) -> None:
+    p = _clamp_prob(prob)
+    trk_h = max(10.0, trk_bot - trk_top)
+    knob_y = trk_bot - p * trk_h
+    knob_color, _, label_color = _lane_colors(p, active, self._high_prob)
+
     thumb_w = 18.0
     thumb_h = 9.0
     thumb_rect = rl.Rectangle(cx - thumb_w * 0.5, knob_y - thumb_h * 0.5, thumb_w, thumb_h)
     rl.draw_rectangle_rounded(
       rl.Rectangle(thumb_rect.x - 1.0, thumb_rect.y - 1.0, thumb_rect.width + 2.0, thumb_rect.height + 2.0),
-      1.0, 6, rl.Color(0, 0, 0, 220),
+      1.0, 6, rl.Color(0, 0, 0, 225),
     )
     rl.draw_rectangle_rounded(thumb_rect, 1.0, 6, knob_color)
     rl.draw_rectangle_rounded(
       rl.Rectangle(cx - 5.0, knob_y - 1.0, 10.0, 2.0),
-      1.0, 4, rl.Color(255, 255, 255, 215),
+      1.0, 4, rl.Color(255, 255, 255, 220),
     )
 
-    # Lane label below slider
     font_size = 15
     label_sz = measure_text_cached(self._font_label, label, font_size)
     rl.draw_text_ex(
@@ -218,26 +243,31 @@ class ConfidenceBall(Widget):
 
     trk_top = content_rect.y + 66.0
     trk_bot = content_rect.y + content_rect.height - 28.0
-    trk_h = max(10.0, trk_bot - trk_top)
     trk_w = 8.0
     left_x = content_rect.x + 16.5
     right_x = content_rect.x + content_rect.width - 16.5
-    mid_x = content_rect.x + content_rect.width * 0.5
     active = bool(ui_state.started or self._demo)
 
-    # Colored reference ticks between the two tracks (always visible, including offroad)
-    ticks = [
-      (self._high_prob, rl.Color(0, 248, 196, 235)),
-      (LANE_LOW_PROB, rl.Color(255, 68, 86, 235)),
-    ]
-    if self._single_lane_enabled:
-      ticks.append((LANE_SINGLE_MIN_PROB, rl.Color(255, 198, 28, 235)))
-    for level, tick_color in ticks:
-      tick_y = trk_bot - _clamp_prob(level) * trk_h
-      rl.draw_rectangle_rounded(
-        rl.Rectangle(mid_x - 4.0, tick_y - 1.25, 8.0, 2.5),
-        1.0, 2, tick_color,
+    # 1) Slider tracks + active fills
+    self._draw_track(left_x, trk_top, trk_bot, trk_w, self._left_filter.x, active)
+    self._draw_track(right_x, trk_top, trk_bot, trk_w, self._right_filter.x, active)
+
+    # 2) Crisp full-width colored threshold bars + center percentage pills (always visible)
+    high_label = str(int(round(self._high_prob * 100)))
+    self._draw_threshold_line(
+      content_rect, trk_top, trk_bot, self._high_prob,
+      _MINT_COLOR, rl.Color(125, 255, 218, 255), high_label, line_h=3.0,
+    )
+    self._draw_threshold_line(
+      content_rect, trk_top, trk_bot, LANE_LOW_PROB,
+      rl.Color(255, 68, 86, 255), rl.Color(255, 134, 150, 255), "45", line_h=3.0,
+    )
+    if self._single_lane_enabled and abs(self._high_prob - LANE_SINGLE_MIN_PROB) >= 0.05:
+      self._draw_threshold_line(
+        content_rect, trk_top, trk_bot, LANE_SINGLE_MIN_PROB,
+        _AMBER_COLOR, rl.Color(255, 222, 128, 255), "60", line_h=2.0,
       )
 
-    self._draw_slider(left_x, trk_top, trk_bot, trk_w, self._left_filter.x, "L", active)
-    self._draw_slider(right_x, trk_top, trk_bot, trk_w, self._right_filter.x, "R", active)
+    # 3) Slider thumbs + L/R labels on top
+    self._draw_thumb_and_label(left_x, trk_top, trk_bot, self._left_filter.x, "L", active)
+    self._draw_thumb_and_label(right_x, trk_top, trk_bot, self._right_filter.x, "R", active)
