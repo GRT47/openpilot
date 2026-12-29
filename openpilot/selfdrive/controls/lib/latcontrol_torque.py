@@ -11,6 +11,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from opendbc.car.interfaces import LatControlInputs
 from opendbc.car.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
+from openpilot.selfdrive.controls.lib.turn_limit import TurnAccelFactorAdjuster
 from openpilot.common.pid import PIDController
 
 from openpilot.common.params import Params
@@ -80,6 +81,8 @@ class LatControlTorque(LatControl):
     self.params = Params()
     self.lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
     self.latAccelFactor_default = self.torque_params.latAccelFactor
+    self.base_lat_accel_factor = self.torque_params.latAccelFactor
+    self.turn_factor_adj = TurnAccelFactorAdjuster()
     self.latAccelOffset_default = self.torque_params.latAccelOffset
     self.friction_default = self.torque_params.friction
 
@@ -135,6 +138,7 @@ class LatControlTorque(LatControl):
     if self.lateralTorqueCustom > 0:
       return
 
+    self.base_lat_accel_factor = latAccelFactor
     self.torque_params.latAccelFactor = latAccelFactor
     self.torque_params.latAccelOffset = latAccelOffset
     self.torque_params.friction = friction
@@ -144,7 +148,7 @@ class LatControlTorque(LatControl):
     if self.frame % 10 == 0:
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
-        self.torque_params.latAccelFactor = self.params.get_float("LateralTorqueAccelFactor")*0.001
+        self.base_lat_accel_factor = self.params.get_float("LateralTorqueAccelFactor")*0.001
         self.torque_params.friction = self.params.get_float("LateralTorqueFriction")*0.001
         lateralTorqueKp = self.params.get_float("LateralTorqueKpV")*0.01
         lateralTorqueKi = self.params.get_float("LateralTorqueKiV")*0.01
@@ -156,10 +160,18 @@ class LatControlTorque(LatControl):
         self.pid._k_d = [[0], [lateralTorqueKd]]
         self.torque_params.latAccelOffset = self.latAccelOffset_default
       elif self.lateralTorqueCustom > 1:  # 1 -> 0, reset to default
-        self.torque_params.latAccelFactor = self.latAccelFactor_default
+        self.base_lat_accel_factor = self.latAccelFactor_default
         self.torque_params.friction = self.friction_default
         self.torque_params.latAccelOffset = self.latAccelOffset_default
       self.lateralTorqueCustom = lateralTorqueCustom
+
+    allow_factor_adj = bool(active) and not bool(CS.steeringPressed) and not bool(self.use_nnff)
+    self.torque_params.latAccelFactor = self.turn_factor_adj.update(
+      self.base_lat_accel_factor,
+      CS.steeringAngleDeg,
+      active=allow_factor_adj,
+      dt=0.01,
+    )
 
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     nn_log = None

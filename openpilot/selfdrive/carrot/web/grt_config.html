@@ -1350,6 +1350,55 @@
         </div>
       </section>
 
+      <section class="section lb-group" id="sec-turn-limit">
+        <div class="section__header">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">교차로 · 한계 회전 보조 (실험)</h2>
+            <span class="lb-group__tag lb-group__tag--single">그룹 3 · 기본 꺼짐 · 주의</span>
+          </div>
+          <span class="section__hint">크루즈 상태와 무관하게 1초 내 바로 반영</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">한계 회전 보조 실험 기능<span class="row-key">turn_limit_enabled</span></div>
+              <p class="row-desc">
+                <strong>1단계:</strong> 큰 조향각에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 부드럽게 낮춰(원본 값 보존) 회전력을 강화합니다.<br />
+                <strong>2단계:</strong> 그래도 토크 한계(포화)에 걸리면 설정한 하한 속도(기본 <code>5 km/h</code>)까지 부드럽게 감속합니다.<br />
+                <strong style="color:#ff9b5e;">주의:</strong> 최저 <code>5 km/h</code> 감속 테스트는 <strong>후방 차량이 없는 안전한 장소</strong>에서만 시험하세요. 가속·브레이크·핸들 개입 시 즉시 해제됩니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="한계 회전 보조 실험 기능">
+              <input type="checkbox" id="sw-tl-enabled" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="cb-subcontrols" id="tl-controls" hidden>
+            <div class="setting-row setting-row--inline">
+              <div>
+                <div class="row-title">토크 한계 시 속도 감속 사용<span class="row-key">speed_drop_enabled</span></div>
+                <p class="row-desc">끄면 1단계(가변 <code>AccelFactor</code> 하향)만 단독으로 테스트할 수 있습니다.</p>
+              </div>
+              <label class="switch" aria-label="토크 한계 시 속도 감속 사용">
+                <input type="checkbox" id="sw-tl-speed-drop" />
+                <span class="switch__track"></span>
+              </label>
+            </div>
+            <div id="tl-slider-grid"></div>
+            <div class="setting-row">
+              <p class="cb-preview" id="tl-preview">-</p>
+            </div>
+            <div class="setting-row">
+              <div class="util-row">
+                <button type="button" class="btn" id="btn-tl-copy">실험 설정 JSON 복사</button>
+                <button type="button" class="btn btn-danger" id="btn-tl-reset">실험 설정 기본값 복원</button>
+              </div>
+              <pre class="json-box" id="tl-json-preview">{}</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="section">
         <div class="section__header">
           <h2 class="section__title">증상별 빠른 이동</h2>
@@ -1650,6 +1699,7 @@
       lane: makeAutoSaveChannel(),
       steer: makeAutoSaveChannel(),
       steer_delta: makeAutoSaveChannel(),
+      turn_limit: makeAutoSaveChannel(),
       cutin: makeAutoSaveChannel(),
     };
 
@@ -1659,7 +1709,7 @@
 
     function channelNamesForTab(tab = activeTab) {
       if (tab === "lane") return ["lane"];
-      if (tab === "steer") return ["steer", "steer_delta"];
+      if (tab === "steer") return ["steer", "steer_delta", "turn_limit"];
       if (tab === "cutin") return ["cutin"];
       return ["creep"];
     }
@@ -1669,6 +1719,7 @@
       if (name === "lane") return JSON.stringify(lbState.config);
       if (name === "steer") return JSON.stringify(stState.params);
       if (name === "steer_delta") return JSON.stringify(sdState.config);
+      if (name === "turn_limit") return JSON.stringify(tlState.config);
       if (name === "cutin") return JSON.stringify(ciState.config);
       return "";
     }
@@ -1678,6 +1729,7 @@
       if (name === "lane") return lbState.savedJson;
       if (name === "steer") return stState.savedJson;
       if (name === "steer_delta") return sdState.savedJson;
+      if (name === "turn_limit") return tlState.savedJson;
       if (name === "cutin") return ciState.savedJson;
       return "";
     }
@@ -1691,6 +1743,7 @@
       if (name === "lane") return "/api/lane_bias";
       if (name === "steer") return "/api/steer";
       if (name === "steer_delta") return "/api/steer_delta";
+      if (name === "turn_limit") return "/api/turn_limit";
       if (name === "cutin") return "/api/cutin";
       return null;
     }
@@ -1840,6 +1893,17 @@
           });
           updateSdPreview();
           renderSdJson();
+        } else if (name === "turn_limit") {
+          tlState.config = { ...TL_DEFAULT, ...data.config };
+          tlState.savedJson = JSON.stringify(tlState.config);
+          document.getElementById("sw-tl-enabled").checked = !!tlState.config.enabled;
+          document.getElementById("sw-tl-speed-drop").checked = !!tlState.config.speed_drop_enabled;
+          tlState.specs.forEach((spec) => {
+            const v = tlState.config[spec.key] ?? 0;
+            syncControlInPlace(`tl-rng-${spec.key}`, `tl-val-${spec.key}`, `tl-row-${spec.key}`, spec, v, tlFmtVal(spec, v));
+          });
+          updateTlPreview();
+          renderTlJson();
         } else if (name === "cutin") {
           ciState.config = { ...CI_DEFAULT, ...data.config };
           ciState.savedJson = JSON.stringify(ciState.config);
@@ -2511,8 +2575,52 @@
       config: { ...SD_DEFAULT },
       savedJson: JSON.stringify(SD_DEFAULT),
     };
+    const TL_FALLBACK_SPECS = [
+      { key: "factor_drop_pct", min: 0, max: 35, step: 1, unit: "%", scale: 1, label: "큰 회전 시 AccelFactor 최대 하향 폭 (0=끔)" },
+      { key: "factor_start_angle_deg", min: 20, max: 120, step: 5, unit: "°", scale: 1, label: "AccelFactor 하향 시작 조향각" },
+      { key: "factor_full_angle_deg", min: 45, max: 200, step: 5, unit: "°", scale: 1, label: "AccelFactor 최대 하향 도달 각도" },
+      { key: "min_speed_kph", min: 5, max: 30, step: 1, unit: "km/h", scale: 1, label: "한계 감지 시 감속 하한 속도" },
+      { key: "trigger_angle_deg", min: 30, max: 180, step: 5, unit: "°", scale: 1, label: "감속 발동 최소 조향각" },
+      { key: "sat_torque_pct", min: 75, max: 100, step: 1, unit: "%", scale: 1, label: "한계 판정 토크 출력 기준" },
+      { key: "trigger_hold_ms", min: 0, max: 800, step: 50, unit: "ms", scale: 1, label: "한계 지속 판정 시간" },
+      { key: "max_decel_mps2", min: 5, max: 25, step: 1, unit: "m/s²", scale: 0.1, label: "감속 강도 상한" },
+      { key: "release_hold_ms", min: 0, max: 2000, step: 100, unit: "ms", scale: 1, label: "한계 해제 후 속도 유지 시간" },
+    ];
+    const TL_DEFAULT = {
+      enabled: false,
+      factor_drop_pct: 20,
+      factor_start_angle_deg: 45,
+      factor_full_angle_deg: 120,
+      speed_drop_enabled: true,
+      min_speed_kph: 5,
+      trigger_angle_deg: 80,
+      sat_torque_pct: 92,
+      trigger_hold_ms: 150,
+      max_decel_mps2: 12,
+      release_hold_ms: 600,
+    };
+    const TL_DOCS = {
+      factor_drop_pct: { title: "1단계 · AccelFactor 최대 하향 폭", desc: "큰 회전에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 최대 몇 %까지 낮출지 정합니다 (<code>0</code>=끔).", low: "▼ 낮게 (0~10%): 기본 감각 유지", high: "▲ 높게 (20~35%): 포화 전 구간 회전력 강화" },
+      factor_start_angle_deg: { title: "1단계 · 하향 시작 조향각", desc: "이 각도부터 <code>AccelFactor</code>가 서서히 낮아집니다. 직진 핑퐁을 막으려면 <code>40°</code> 이상을 권장합니다.", low: "▼ 낮게 (25~40°): 완만한 커브부터 개입", high: "▲ 높게 (50~90°): 큰 회전에서만 개입" },
+      factor_full_angle_deg: { title: "1단계 · 최대 하향 도달 각도", desc: "이 각도 이상에서 최대 하향 폭이 전부 적용됩니다.", low: "▼ 낮게 (80~110°): 더 빨리 강해짐", high: "▲ 높게 (120~180°): 아주 급한 회전에서 최대 적용" },
+      min_speed_kph: { title: "2단계 · 감속 하한 속도", desc: "토크 한계(포화)가 계속될 때 이 속도까지 내려갑니다.", low: "▼ 낮게 (5 km/h): 차량 한계 탐색 실험용", high: "▲ 높게 (12~25 km/h): 일상 주행 안전 여유" },
+      trigger_angle_deg: { title: "2단계 · 감속 발동 최소 조향각", desc: "이 각도 이상 회전 중일 때만 감속이 동작합니다.", low: "▼ 낮게 (40~65°): 중급 커브에서도 감속", high: "▲ 높게 (80~130°): 교차로 급회전 위주 감속" },
+      sat_torque_pct: { title: "2단계 · 한계 판정 토크 출력", desc: "조향 토크 출력이 이 비율 이상일 때 한계로 봅니다 (<code>saturated</code> 신호는 항상 포함).", low: "▼ 낮게 (80~88%): 포화 직전 미리 감속", high: "▲ 높게 (92~100%): 실제 한계에 닿았을 때만 감속" },
+      trigger_hold_ms: { title: "2단계 · 한계 지속 판정 시간", desc: "한계 상태가 이 시간 동안 이어져야 감속을 시작합니다.", low: "▼ 짧게 (0~100ms): 즉각 반응", high: "▲ 길게 (200~500ms): 순간 튐 무시" },
+      max_decel_mps2: { title: "2단계 · 감속 강도 상한", desc: "한계 감지 시 초당 속도를 줄이는 최대 감속도입니다.", low: "▼ 낮게 (0.5~1.0 m/s²): 부드럽게 감속", high: "▲ 높게 (1.5~2.5 m/s²): 빠르게 감속" },
+      release_hold_ms: { title: "2단계 · 해제 후 유지 시간", desc: "포화가 풀린 뒤 이 시간 동안 현재 속도를 유지한 후 천천히 복귀합니다.", low: "▼ 짧게 (0~300ms): 빠른 재가속", high: "▲ 길게 (600~1500ms): 핑퐁 없는 안정 복귀" },
+    };
+    let tlState = {
+      specs: TL_FALLBACK_SPECS,
+      config: { ...TL_DEFAULT },
+      savedJson: JSON.stringify(TL_DEFAULT),
+    };
     function isStDirty() {
-      return JSON.stringify(stState.params) !== stState.savedJson || JSON.stringify(sdState.config) !== sdState.savedJson;
+      return (
+        JSON.stringify(stState.params) !== stState.savedJson
+        || JSON.stringify(sdState.config) !== sdState.savedJson
+        || JSON.stringify(tlState.config) !== tlState.savedJson
+      );
     }
 
     const CI_FALLBACK_SPECS = [
@@ -3194,15 +3302,144 @@
       }
     }
 
+    function tlFmtVal(spec, raw) {
+      const n = Number(raw);
+      if (spec.scale && spec.scale !== 1) return `${(n * spec.scale).toFixed(1)} ${spec.unit || ""}`.trim();
+      return spec.unit ? `${Math.round(n)} ${spec.unit}` : `${Math.round(n)}`;
+    }
+
+    function updateTlPreview() {
+      const c = tlState.config;
+      document.getElementById("tl-controls").hidden = !c.enabled;
+      const baseF = Number(stState.params?.LateralTorqueAccelFactor || 2000) * 0.001;
+      const minF = Math.max(Math.min(baseF, 1.0), baseF * (1 - c.factor_drop_pct * 0.01));
+      const stage1 = c.factor_drop_pct > 0
+        ? `1단계: ${c.factor_start_angle_deg}°→${c.factor_full_angle_deg}°에서 AccelFactor ${baseF.toFixed(3)}→${minF.toFixed(3)} (-${c.factor_drop_pct}%)`
+        : "1단계: 꺼짐 (0%)";
+      const stage2 = c.speed_drop_enabled
+        ? `2단계: ${c.trigger_angle_deg}°↑ + 토크 ${c.sat_torque_pct}%↑ (${c.trigger_hold_ms}ms) → 최저 ${c.min_speed_kph} km/h 감속 (-${(c.max_decel_mps2 * 0.1).toFixed(1)} m/s²)`
+        : "2단계: 꺼짐";
+      document.getElementById("tl-preview").textContent = `${stage1}  |  ${stage2}`;
+    }
+
+    function renderTlSliders() {
+      const grid = document.getElementById("tl-slider-grid");
+      grid.innerHTML = "";
+      tlState.specs.forEach((spec) => {
+        const doc = TL_DOCS[spec.key] || { title: spec.label, desc: "", low: "", high: "" };
+        const val = tlState.config[spec.key] ?? 0;
+        const row = document.createElement("div");
+        row.className = "setting-row";
+        row.id = `tl-row-${spec.key}`;
+        row.innerHTML = `
+          <div class="row-head">
+            <div>
+              <div class="row-title">${doc.title}<span class="row-key">${spec.key}</span></div>
+              <p class="row-desc">${doc.desc}</p>
+            </div>
+            <span class="val-chip" id="tl-val-${spec.key}">${tlFmtVal(spec, val)}</span>
+          </div>
+          <div class="slider-wrap">
+            <button type="button" class="step-btn" data-dir="-1" aria-label="${doc.title} 감소">−</button>
+            <span class="slider-bound">${spec.scale && spec.scale !== 1 ? (spec.min * spec.scale).toFixed(1) : spec.min}</span>
+            <input type="range" id="tl-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${doc.title}" />
+            <span class="slider-bound right">${spec.scale && spec.scale !== 1 ? (spec.max * spec.scale).toFixed(1) : spec.max}</span>
+            <button type="button" class="step-btn" data-dir="1" aria-label="${doc.title} 증가">+</button>
+          </div>
+          <div class="impact-grid">
+            <div class="impact-box">${doc.low}</div>
+            <div class="impact-box">${doc.high}</div>
+          </div>
+        `;
+        const rng = row.querySelector("input");
+        const btnDec = row.querySelector('[data-dir="-1"]');
+        const btnInc = row.querySelector('[data-dir="1"]');
+        const syncBtns = (cur) => {
+          btnDec.disabled = cur <= spec.min;
+          btnInc.disabled = cur >= spec.max;
+        };
+        const applyVal = (next) => {
+          const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+          tlState.config[spec.key] = clamped;
+          rng.value = String(clamped);
+          syncBtns(clamped);
+          document.getElementById(`tl-val-${spec.key}`).textContent = tlFmtVal(spec, clamped);
+          updateTlPreview();
+          renderTlJson();
+          updateDirtyUi();
+          return clamped;
+        };
+        syncBtns(Number(val));
+        bindRangeAutoSave(rng, "turn_limit", applyVal);
+        bindStepperButton(btnDec, -spec.step, (d) => {
+          applyVal(tlState.config[spec.key] + d);
+          scheduleAutoSave("turn_limit", AUTO_SAVE_STEP_MS);
+        });
+        bindStepperButton(btnInc, spec.step, (d) => {
+          applyVal(tlState.config[spec.key] + d);
+          scheduleAutoSave("turn_limit", AUTO_SAVE_STEP_MS);
+        });
+        grid.appendChild(row);
+      });
+      updateTlPreview();
+    }
+
+    function renderTlJson() {
+      document.getElementById("tl-json-preview").textContent = JSON.stringify(tlState.config, null, 2);
+    }
+
+    function renderTlAll() {
+      document.getElementById("sw-tl-enabled").checked = !!tlState.config.enabled;
+      document.getElementById("sw-tl-speed-drop").checked = !!tlState.config.speed_drop_enabled;
+      renderTlSliders();
+      renderTlJson();
+      updateDirtyUi();
+    }
+
+    async function loadTurnLimit() {
+      try {
+        const res = await fetch("/api/turn_limit", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        tlState.specs = data.specs || TL_FALLBACK_SPECS;
+        tlState.config = { ...TL_DEFAULT, ...data.config };
+        tlState.savedJson = JSON.stringify(tlState.config);
+        renderTlAll();
+      } catch (err) {
+        showToast(`한계 회전 설정 로드 실패: ${err.message}`, true);
+        renderTlAll();
+      }
+    }
+
+    async function resetTurnLimit() {
+      cancelAutoSave("turn_limit");
+      const reqSeq = autoSaveState.turn_limit.seq;
+      await waitChannelIdle("turn_limit");
+      try {
+        const res = await fetch("/api/turn_limit/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (autoSaveState.turn_limit.seq !== reqSeq) return;
+        tlState.config = { ...TL_DEFAULT, ...data.config };
+        tlState.savedJson = JSON.stringify(tlState.config);
+        autoSaveState.turn_limit.lastSavedAt = Date.now();
+        renderTlAll();
+        showToast("한계 회전 실험 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    }
+
     async function saveSteerTab() {
       flushAutoSave("steer");
       flushAutoSave("steer_delta");
-      await Promise.all([waitChannelIdle("steer"), waitChannelIdle("steer_delta")]);
+      flushAutoSave("turn_limit");
+      await Promise.all([waitChannelIdle("steer"), waitChannelIdle("steer_delta"), waitChannelIdle("turn_limit")]);
       updateDirtyUi();
     }
 
     async function reloadSteerTab() {
-      await Promise.all([loadSteer(), loadSteerDelta()]);
+      await Promise.all([loadSteer(), loadSteerDelta(), loadTurnLimit()]);
     }
 
     document.querySelectorAll("[data-jump-st]").forEach((tr) => {
@@ -3456,6 +3693,38 @@
       updateSdPreview();
       renderSdJson();
       scheduleAutoSave("steer_delta", 0);
+    });
+    document.getElementById("sw-tl-enabled").addEventListener("change", (e) => {
+      tlState.config.enabled = e.target.checked;
+      updateTlPreview();
+      renderTlJson();
+      scheduleAutoSave("turn_limit", 0);
+    });
+    document.getElementById("sw-tl-speed-drop").addEventListener("change", (e) => {
+      tlState.config.speed_drop_enabled = e.target.checked;
+      updateTlPreview();
+      renderTlJson();
+      scheduleAutoSave("turn_limit", 0);
+    });
+    document.getElementById("btn-tl-reset").addEventListener("click", resetTurnLimit);
+    document.getElementById("btn-tl-copy").addEventListener("click", async () => {
+      const text = JSON.stringify(tlState.config, null, 2);
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? "실험 설정 JSON 복사 완료" : "복사 실패", !ok);
     });
     document.getElementById("btn-sd-reset").addEventListener("click", resetSteerDelta);
     document.getElementById("btn-sd-copy").addEventListener("click", async () => {

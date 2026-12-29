@@ -26,6 +26,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_preview import (
 )
 from openpilot.selfdrive.controls.lib.queue_follow import QueueFollow
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
+from openpilot.selfdrive.controls.lib.turn_limit import TurnLimitSpeedLimiter
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
@@ -106,6 +107,7 @@ class LongitudinalPlanner:
     self.tesla_traffic_blended = False
     self._tesla_traffic_status = None
     self._tesla_traffic_log_ns = 0
+    self.turn_limit = TurnLimitSpeedLimiter()
 
   def update_tesla_traffic_stop(self, sm, carrot, reset_state, now=None):
     if self.tesla_traffic_stop is None:
@@ -204,6 +206,36 @@ class LongitudinalPlanner:
     reset_state = long_control_off if self.CP.openpilotLongitudinalControl else not sm['selfdriveState'].enabled
     # PCM cruise speed may be updated a few cycles later, check if initialized
     reset_state = reset_state or not v_cruise_initialized or carrot.soft_hold_active
+
+    lat_ctrl = sm['controlsState'].lateralControlState
+    lat_which = lat_ctrl.which()
+    if lat_which == 'torqueState':
+      tl_sat = bool(lat_ctrl.torqueState.saturated)
+      tl_out = float(lat_ctrl.torqueState.output)
+    elif lat_which == 'angleState':
+      tl_sat = bool(lat_ctrl.angleState.saturated)
+      tl_out = 0.0
+    else:
+      tl_sat = False
+      tl_out = 0.0
+    v_cruise, tl_event = self.turn_limit.update(
+      v_cruise=v_cruise,
+      v_ego=v_ego,
+      angle_deg=sm['carState'].steeringAngleDeg,
+      torque_saturated=tl_sat,
+      torque_output=tl_out,
+      lat_active=bool(sm['carControl'].latActive),
+      reset_state=reset_state,
+      gas_pressed=bool(sm['carState'].gasPressed),
+      brake_pressed=bool(sm['carState'].brakePressed),
+      steering_pressed=bool(sm['carState'].steeringPressed),
+      dt=self.dt,
+    )
+    if tl_event == "enter":
+      cloudlog.info(f"TurnLimit enter: v_ego={v_ego * 3.6:.1f}kph cap={v_cruise * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg out={tl_out:.2f} sat={tl_sat}")
+    elif tl_event == "exit":
+      cloudlog.info(f"TurnLimit exit: v_ego={v_ego * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg")
+
     if getattr(self, 'tesla_traffic_stop', None) is not None:
       self.update_tesla_traffic_stop(sm, carrot, reset_state)
       self.tesla_traffic_blended = self.mpc.mode == 'blended' and self.tesla_traffic_decision.active

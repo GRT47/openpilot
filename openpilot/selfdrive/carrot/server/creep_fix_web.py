@@ -43,6 +43,11 @@ _CUTIN_CONFIG_PATH = os.path.join(
   "state",
   "cutin_config.json",
 )
+_TURN_LIMIT_CONFIG_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "state",
+  "turn_limit_config.json",
+)
 _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
@@ -142,6 +147,32 @@ CUTIN_SPECS = (
   ("low_sensitivity", 0, 5, 1, "", 1.0, "기준 속도 이하 민감도 (0=끔)"),
   ("high_sensitivity", 0, 5, 1, "", 1.0, "기준 속도 이상 민감도 (0=끔)"),
   ("hysteresis_kph", 0, 10, 1, "km/h", 1.0, "경계 흔들림 방지 폭"),
+)
+
+DEFAULT_TURN_LIMIT_CONFIG = {
+  "enabled": False,
+  "factor_drop_pct": 20,
+  "factor_start_angle_deg": 45,
+  "factor_full_angle_deg": 120,
+  "speed_drop_enabled": True,
+  "min_speed_kph": 5,
+  "trigger_angle_deg": 80,
+  "sat_torque_pct": 92,
+  "trigger_hold_ms": 150,
+  "max_decel_mps2": 12,
+  "release_hold_ms": 600,
+}
+
+TURN_LIMIT_SPECS = (
+  ("factor_drop_pct", 0, 35, 1, "%", 1.0, "큰 회전 시 AccelFactor 최대 하향 폭 (0=끔)"),
+  ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "AccelFactor 하향 시작 조향각"),
+  ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "AccelFactor 최대 하향 도달 각도"),
+  ("min_speed_kph", 5, 30, 1, "km/h", 1.0, "한계 감지 시 감속 하한 속도"),
+  ("trigger_angle_deg", 30, 180, 5, "°", 1.0, "감속 발동 최소 조향각"),
+  ("sat_torque_pct", 75, 100, 1, "%", 1.0, "한계 판정 토크 출력 기준"),
+  ("trigger_hold_ms", 0, 800, 50, "ms", 1.0, "한계 지속 판정 시간"),
+  ("max_decel_mps2", 5, 25, 1, "m/s²", 0.1, "감속 강도 상한"),
+  ("release_hold_ms", 0, 2000, 100, "ms", 1.0, "한계 해제 후 속도 유지 시간"),
 )
 
 if _REPO_ROOT not in sys.path:
@@ -358,6 +389,26 @@ def normalize_cutin_config(raw) -> dict:
         out[key] = max(lo, min(hi, int(round(float(src[key])))))
       except (TypeError, ValueError):
         pass
+  return out
+
+
+def normalize_turn_limit_config(raw) -> dict:
+  src = raw if isinstance(raw, dict) else {}
+  out = dict(DEFAULT_TURN_LIMIT_CONFIG)
+  out["enabled"] = bool(src.get("enabled", DEFAULT_TURN_LIMIT_CONFIG["enabled"]))
+  out["speed_drop_enabled"] = bool(src.get("speed_drop_enabled", DEFAULT_TURN_LIMIT_CONFIG["speed_drop_enabled"]))
+  for key, lo, hi, *_ in TURN_LIMIT_SPECS:
+    if key in src and not isinstance(src[key], bool):
+      try:
+        v = float(src[key])
+        if math.isfinite(v):
+          out[key] = max(lo, min(hi, int(round(v))))
+      except (TypeError, ValueError):
+        pass
+  if out["factor_full_angle_deg"] < out["factor_start_angle_deg"] + 10:
+    out["factor_full_angle_deg"] = min(200, out["factor_start_angle_deg"] + 10)
+    if out["factor_full_angle_deg"] < out["factor_start_angle_deg"] + 10:
+      out["factor_start_angle_deg"] = out["factor_full_angle_deg"] - 10
   return out
 
 
@@ -630,6 +681,19 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/turn_limit":
+      raw_cfg, mtime = _read_json_file(_TURN_LIMIT_CONFIG_PATH)
+      cfg = normalize_turn_limit_config(raw_cfg) if mtime is not None else dict(DEFAULT_TURN_LIMIT_CONFIG)
+      self._send_json({
+        "ok": True,
+        "config": cfg,
+        "defaults": DEFAULT_TURN_LIMIT_CONFIG,
+        "specs": _serialize_specs(TURN_LIMIT_SPECS),
+        "config_path": _TURN_LIMIT_CONFIG_PATH,
+        "updated_at": mtime,
+        "server_ts": round(time.time(), 3),
+      })
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -791,6 +855,29 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "config": cfg, "context": _read_cutin_context(), "config_path": _CUTIN_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/turn_limit/reset":
+      cfg = dict(DEFAULT_TURN_LIMIT_CONFIG)
+      try:
+        mtime = _write_json_atomic(_TURN_LIMIT_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _TURN_LIMIT_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/turn_limit":
+      body = self._read_json_body()
+      if body is None:
+        return
+      cfg = normalize_turn_limit_config(body)
+      try:
+        mtime = _write_json_atomic(_TURN_LIMIT_CONFIG_PATH, cfg)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "config": cfg, "config_path": _TURN_LIMIT_CONFIG_PATH, "updated_at": mtime})
       return
 
     self.send_error(404, "Not Found")
