@@ -1363,9 +1363,9 @@
             <div>
               <div class="row-title">한계 회전 보조 실험 기능<span class="row-key">turn_limit_enabled</span></div>
               <p class="row-desc">
-                <strong>1단계 (가변 조향 강화):</strong> 큰 조향각에서 <code>AccelFactor</code> 하향 · <code>Kf</code> 상향 · <code>Friction</code> 상향 · <code>STEER_DELTA_UP/DOWN</code> 부스트를 메모리에서만 부드럽게 적용합니다 (원본 값 보존).<br />
-                <strong>2단계 (한계 속도 감속):</strong> 그래도 토크 한계(포화)에 걸리면 설정한 하한 속도(기본 <code>5 km/h</code>)까지 부드럽게 감속합니다.<br />
-                <strong style="color:#ff9b5e;">주의:</strong> 최저 <code>5 km/h</code> 감속 테스트는 <strong>후방 차량이 없는 안전한 장소</strong>에서만 시험하세요. 가속·브레이크·핸들 개입 시 즉시 해제됩니다.
+                쉽게 말해 <strong>1단계는 "핸들을 더 힘차고 빠르게 감아주기"</strong>, <strong>2단계는 "그래도 힘에 부치면 차 속도를 줄여 코너를 끝까지 돌게 해주기"</strong>입니다.<br />
+                원본 설정값은 건드리지 않고 핸들이 많이 꺾였을 때만 임시로 바꿨다가 직진하면 원래대로 돌아옵니다. (끄면 두 단계 모두 정지)<br />
+                <strong style="color:#ff9b5e;">주의:</strong> 최저 <code>5 km/h</code> 감속 테스트는 <strong>후방 차량이 없는 안전한 장소</strong>에서만 시험하세요. 가속·브레이크 페달이나 핸들을 직접 만지면 즉시 풀립니다.
               </p>
             </div>
             <label class="switch" aria-label="한계 회전 보조 실험 기능">
@@ -1377,7 +1377,7 @@
             <div class="setting-row setting-row--inline">
               <div>
                 <div class="row-title">토크 한계 시 속도 감속 사용<span class="row-key">speed_drop_enabled</span></div>
-                <p class="row-desc">끄면 1단계(가변 <code>AccelFactor</code> 하향)만 단독으로 테스트할 수 있습니다.</p>
+                <p class="row-desc">끄면 <strong>1단계(핸들 힘·반응 강화)만</strong> 단독으로 테스트할 수 있습니다. 힘 변화부터 먼저 확인할 때 끄고 비교해 보세요.</p>
               </div>
               <label class="switch" aria-label="토크 한계 시 속도 감속 사용">
                 <input type="checkbox" id="sw-tl-speed-drop" />
@@ -2608,19 +2608,19 @@
       release_hold_ms: 600,
     };
     const TL_DOCS = {
-      factor_drop_pct: { title: "1단계 · AccelFactor 최대 하향 폭", desc: "큰 회전에서 <code>LateralTorqueAccelFactor</code>를 메모리에서만 최대 몇 %까지 낮출지 정합니다 (<code>0</code>=끔, 최소 <code>1.0</code>).", low: "▼ 낮게 (0~10%): 기본 감각 유지", high: "▲ 높게 (20~35%): 포화 전 구간 회전력 강화" },
-      kf_boost_pct: { title: "1단계 · Kf 선제 토크 최대 상향 폭", desc: "큰 회전에서 <code>LateralTorqueKf</code>를 메모리에서만 최대 몇 %까지 올릴지 정합니다 (<code>0</code>=끔, 상한 <code>1.50</code>).", low: "▼ 낮게 (0~10%): 기존 선제 토크 유지", high: "▲ 높게 (15~50%): 회전 초입 밀어주는 힘 강화" },
-      friction_boost_pct: { title: "1단계 · Friction 마찰 보상 최대 상향 폭", desc: "큰 회전에서 <code>LateralTorqueFriction</code>을 메모리에서만 최대 몇 %까지 올릴지 정합니다 (<code>0</code>=끔, 상한 <code>0.30</code>).", low: "▼ 낮게 (0~15%): 직진/저마찰 감각 유지", high: "▲ 높게 (20~100%): 저속 MDPS 마찰 극복 강화" },
-      delta_up_boost: { title: "1단계 · STEER_DELTA_UP 추가 부스트", desc: "고정값 또는 <code>steer_delta_auto</code> 결과 위에 큰 회전 시 감는 속도를 최대 몇 단계 더할지 정합니다 (최종 <code>1~10</code>).", low: "▼ 낮게 (0): 기존 감는 속도 유지", high: "▲ 높게 (2~7): 교차로에서 최대 토크까지 빠르게 도달" },
-      delta_down_boost: { title: "1단계 · STEER_DELTA_DOWN 추가 부스트", desc: "큰 회전 시 핸들 푸는 속도를 추가로 더합니다 (기본 <code>0</code> 권장, 최종 <code>1~10</code>).", low: "▼ 낮게 (0): 자연스럽게 복귀", high: "▲ 높게 (1~5): 빠른 풀림 (과하면 튕김 주의)" },
-      factor_start_angle_deg: { title: "1단계 · 가변 조절 시작 조향각", desc: "이 각도부터 1단계(<code>AccelFactor</code>·<code>Kf</code>·<code>Friction</code>·<code>DELTA</code>)가 서서히 적용됩니다. 직진 핑퐁을 막으려면 <code>40°</code> 이상 권장.", low: "▼ 낮게 (25~40°): 완만한 커브부터 개입", high: "▲ 높게 (50~90°): 큰 회전에서만 개입" },
-      factor_full_angle_deg: { title: "1단계 · 가변 조절 최대 도달 각도", desc: "이 각도 이상에서 1단계 최대 변경 폭이 전부 적용됩니다.", low: "▼ 낮게 (80~110°): 더 빨리 강해짐", high: "▲ 높게 (120~180°): 아주 급한 회전에서 최대 적용" },
-      min_speed_kph: { title: "2단계 · 감속 하한 속도", desc: "토크 한계(포화)가 계속될 때 이 속도까지 내려갑니다.", low: "▼ 낮게 (5 km/h): 차량 한계 탐색 실험용", high: "▲ 높게 (12~25 km/h): 일상 주행 안전 여유" },
-      trigger_angle_deg: { title: "2단계 · 감속 발동 최소 조향각", desc: "이 각도 이상 회전 중일 때만 감속이 동작합니다.", low: "▼ 낮게 (40~65°): 중급 커브에서도 감속", high: "▲ 높게 (80~130°): 교차로 급회전 위주 감속" },
-      sat_torque_pct: { title: "2단계 · 한계 판정 토크 출력", desc: "조향 토크 출력이 이 비율 이상일 때 한계로 봅니다 (<code>saturated</code> 신호는 항상 포함).", low: "▼ 낮게 (80~88%): 포화 직전 미리 감속", high: "▲ 높게 (92~100%): 실제 한계에 닿았을 때만 감속" },
-      trigger_hold_ms: { title: "2단계 · 한계 지속 판정 시간", desc: "한계 상태가 이 시간 동안 이어져야 감속을 시작합니다.", low: "▼ 짧게 (0~100ms): 즉각 반응", high: "▲ 길게 (200~500ms): 순간 튐 무시" },
-      max_decel_mps2: { title: "2단계 · 감속 강도 상한", desc: "한계 감지 시 초당 속도를 줄이는 최대 감속도입니다.", low: "▼ 낮게 (0.5~1.0 m/s²): 부드럽게 감속", high: "▲ 높게 (1.5~2.5 m/s²): 빠르게 감속" },
-      release_hold_ms: { title: "2단계 · 해제 후 유지 시간", desc: "포화가 풀린 뒤 이 시간 동안 현재 속도를 유지한 후 천천히 복귀합니다.", low: "▼ 짧게 (0~300ms): 빠른 재가속", high: "▲ 길게 (600~1500ms): 핑퐁 없는 안정 복귀" },
+      factor_drop_pct: { title: "1단계 · 커브 버티는 힘 키우기 (AccelFactor 낮추기)", desc: "커브 버티는 힘 기준값을 <strong>낮춰서</strong> 같은 커브에서 <strong>팔 힘을 더 세게</strong> 줍니다 (원본 보존, <code>0</code>=끔, 최소 <code>1.0</code>).", low: "▼ 내리면 (0~10%): 원래 힘 유지", high: "▲ 올리면 (20~35%): 포화 전 구간에서 훨씬 묵직하게 더 안쪽으로 감음" },
+      kf_boost_pct: { title: "1단계 · 코너 초입 미리 밀어주는 힘 (Kf 올리기)", desc: "커브가 <strong>시작되는 순간 미리 밀어주는 힘</strong>을 키워줍니다 (원본 보존, <code>0</code>=끔, 상한 <code>1.50</code>).", low: "▼ 내리면 (0~10%): 기존 선제 힘 유지", high: "▲ 올리면 (15~50%): 초입에 덜 밀리고 즉각 따라감 (과하면 안쪽으로 확 파고듦)" },
+      friction_boost_pct: { title: "1단계 · 저속 핸들 뻣뻣함 이기기 (Friction 올리기)", desc: "저속에서 핸들 모터 안의 <strong>뻣뻣한 마찰을 이기는 초기 힘</strong>을 보강합니다 (원본 보존, <code>0</code>=끔, 상한 <code>0.30</code>).", low: "▼ 내리면 (0~15%): 직진/기본 감각 유지", high: "▲ 올리면 (20~100%): 느리게 돌 때 첫 움직임이 잘 붙음 (과하면 거칠거나 떨림)" },
+      delta_up_boost: { title: "1단계 · 핸들 감는 속도 추가 부스트 (DELTA_UP)", desc: "핸들을 <strong>얼마나 빨리 감느냐</strong>에 추가로 더해줍니다 (<code>steer_delta_auto</code> 또는 고정값 위 합산, 최대 <code>10</code>).", low: "▼ 내리면 (0): 원래 감는 속도 유지", high: "▲ 올리면 (2~7): 교차로에서 최대 힘까지 훨씬 빨리 도달" },
+      delta_down_boost: { title: "1단계 · 핸들 푸는 속도 추가 부스트 (DELTA_DOWN)", desc: "핸들을 <strong>되돌려 푸는 속도</strong>에 추가로 더해줍니다 (최대 <code>10</code>, 기본 <code>0</code> 권장).", low: "▼ 기본 (0): 코너 탈출 시 자연스럽게 복귀", high: "▲ 올리면 (1~5): 빠르게 풀림 (과하면 확 튕길 수 있음)" },
+      factor_start_angle_deg: { title: "1단계 · 가변 조절 시작 조향각", desc: "핸들이 <strong>이 각도 이상</strong> 꺾이기 시작할 때부터 1단계가 서서히 들어갑니다.", low: "▼ 낮추면 (25~40°): 완만한 커브부터 개입 (직진 핑퐁 주의)", high: "▲ 올리면 (50~90°): 진짜 큰 회전에서만 개입" },
+      factor_full_angle_deg: { title: "1단계 · 가변 조절 최대 도달 각도", desc: "핸들이 <strong>이 각도 이상</strong> 꺾이면 1단계 설정값이 <strong>100% 최대로</strong> 들어갑니다.", low: "▼ 낮추면 (80~110°): 더 일찍 최고 힘 발휘", high: "▲ 올리면 (120~180°): 아주 급한 교차로에서만 최고 힘" },
+      min_speed_kph: { title: "2단계 · 감속 하한 속도", desc: "한계가 계속되면 <strong>최저 이 속도까지</strong> 내립니다. (가속·브레이크·핸들 개입 시 즉시 해제)", low: "▼ 낮추면 (5 km/h): 차량 진짜 한계 탐색 실험용", high: "▲ 올리면 (12~25 km/h): 일상 주행 시 뒤차 부담 완화" },
+      trigger_angle_deg: { title: "2단계 · 감속 발동 최소 조향각", desc: "핸들이 <strong>이 각도 이상</strong> 돌아가 있어야 감속을 시작합니다 (고속도로 완만한 커브 오작동 방지).", low: "▼ 낮추면 (40~65°): 일반 커브에서도 감속", high: "▲ 올리면 (80~130°): 교차로 좌·우회전 같은 급회전에서만 감속" },
+      sat_torque_pct: { title: "2단계 · 한계 판정 힘 비율", desc: "핸들 힘이 <strong>최대치의 몇 % 이상</strong> 차면 '한계다'라고 판단할지 정합니다 (<code>saturated</code> 신호는 항상 포함).", low: "▼ 낮추면 (80~88%): 한계 닿기 직전에 미리 감속", high: "▲ 올리면 (95~100%): 진짜 꽉 찼을 때만 감속" },
+      trigger_hold_ms: { title: "2단계 · 한계 지속 판정 시간", desc: "한계 상태가 <strong>이 시간 동안 계속</strong>돼야 감속을 시작합니다 (순간 튐 무시).", low: "▼ 줄이면 (0~100ms): 거의 즉각 감속", high: "▲ 늘리면 (200~500ms): 확실히 못 도는 구간에서만 감속" },
+      max_decel_mps2: { title: "2단계 · 감속 강도 상한", desc: "속도를 줄일 때 <strong>브레이크를 얼마나 세게</strong> 밟을지 상한을 정합니다.", low: "▼ 낮추면 (0.5~1.0 m/s²): 부드럽게 천천히 감속", high: "▲ 올리면 (1.5~2.5 m/s²): 빠르게 속도 낮춤" },
+      release_hold_ms: { title: "2단계 · 해제 후 유지 시간", desc: "핸들 한계가 풀린 뒤 <strong>바로 재가속하지 않고</strong> 잠깐 현재 속도를 유지합니다.", low: "▼ 줄이면 (0~300ms): 코너 빠져나오자마자 빠르게 가속", high: "▲ 늘리면 (600~1500ms): 속도 출렁임(핑퐁) 없이 매끄럽게 복귀" },
     };
     let tlState = {
       specs: TL_FALLBACK_SPECS,
