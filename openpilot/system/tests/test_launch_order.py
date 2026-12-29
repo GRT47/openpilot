@@ -135,9 +135,9 @@ def test_display_upgrade_once(tmp_path, web, ui):
   params.get.side_effect = values.get
   params.put_int.side_effect = values.__setitem__
   migrate_display_modes(params, marker)
-  assert values == {"CarrotWebMode": 1, "CarrotUiRenderer": 1}
+  assert values == {"CarrotWebMode": 1, "CarrotUiRenderer": 0}
   assert marker.is_file()
-  assert params.put_int.call_count == (web != 1) + (ui != 1)
+  assert params.put_int.call_count == (web != 1) + (ui != 0)
 
   params.reset_mock()
   for selected_web, selected_ui in [(0, 1), (1, 0), (0, 0), (1, 1)]:
@@ -149,7 +149,7 @@ def test_display_upgrade_once(tmp_path, web, ui):
 
 def test_display_upgrade_retries_incomplete_write(tmp_path):
   marker = tmp_path / "done"
-  values = {"CarrotWebMode": 0, "CarrotUiRenderer": 0}
+  values = {"CarrotWebMode": 0, "CarrotUiRenderer": 1}
   params = Mock()
   params.get.side_effect = values.get
 
@@ -165,7 +165,7 @@ def test_display_upgrade_retries_incomplete_write(tmp_path):
   params.reset_mock()
   params.put_int.side_effect = values.__setitem__
   migrate_display_modes(params, marker)
-  params.put_int.assert_called_once_with("CarrotUiRenderer", 1)
+  params.put_int.assert_called_once_with("CarrotUiRenderer", 0)
   assert marker.is_file()
 
 
