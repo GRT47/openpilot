@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
+import re
 import sys
 import tempfile
 import time
@@ -45,6 +47,13 @@ _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
 )
+_JETLINK_MODEL_STATUS_PATH = os.environ.get(
+  "CARROT_JETLINK_MODEL_STATUS_PATH",
+  "/dev/shm/carrot-jetlink-model.json",
+)
+_JETLINK_STATUS_TTL_S = 3.0
+_JETLINK_HASH_SUFFIX_RE = re.compile(r"\s*\([0-9a-fA-F]{6,}\)\s*$")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
 _PARAMS_DIR = os.environ.get("PARAMS_ROOT", "/data/params/d")
 
 DEFAULT_LANE_BIAS_CONFIG = {
@@ -423,12 +432,50 @@ def _write_json_atomic(path: str, data: dict) -> float:
   return round(os.stat(path).st_mtime, 3)
 
 
+def _detect_jetlink_model_key(
+  status_path: str = _JETLINK_MODEL_STATUS_PATH,
+  now: float | None = None,
+) -> str | None:
+  data, _ = _read_json_file(status_path)
+  if not isinstance(data, dict) or not bool(data.get("active")):
+    return None
+  try:
+    updated = float(data["updated"])
+  except (KeyError, TypeError, ValueError):
+    return None
+  t_now = time.monotonic() if now is None else float(now)
+  if not math.isfinite(updated) or not (0.0 <= t_now - updated < _JETLINK_STATUS_TTL_S):
+    return None
+  sha_raw = str(data.get("sha256") or "").strip().lower()
+  sha8 = sha_raw[:8] if len(sha_raw) >= 8 and all(c in "0123456789abcdef" for c in sha_raw[:8]) else ""
+  name = str(data.get("model") or "").strip()
+  if sha8:
+    base = _JETLINK_HASH_SUFFIX_RE.sub("", name).strip()
+    slug = _SLUG_RE.sub("-", base.lower()).strip("-")[:56]
+    suffix = f"{slug}-{sha8}" if slug else sha8
+  elif name:
+    slug = _SLUG_RE.sub("-", name.lower()).strip("-")[:64]
+    suffix = slug or "default"
+  else:
+    suffix = "default"
+  return f"jetlink:{suffix}"[:96]
+
+
 def _detect_active_model() -> dict:
   usbgpu_raw = _read_param_file("UsbGpuActive")
   usbgpu_active = usbgpu_raw in ("1", "true", "True")
   boot_sel, _ = _read_json_file(os.path.join(_MODELS_DIR, "boot-selection.json"))
   sel = boot_sel.get("selected") if isinstance(boot_sel.get("selected"), str) else None
   internal = boot_sel.get("internal") if isinstance(boot_sel.get("internal"), str) else "cd210"
+  jetlink_key = _detect_jetlink_model_key(status_path=_JETLINK_MODEL_STATUS_PATH)
+  if jetlink_key:
+    return {
+      "key": jetlink_key,
+      "usbgpu_active": usbgpu_active,
+      "jetlink_active": True,
+      "selected": sel,
+      "internal": internal,
+    }
   if usbgpu_active and sel:
     key = f"egpu:{sel}"
   elif usbgpu_active:
@@ -441,6 +488,7 @@ def _detect_active_model() -> dict:
   return {
     "key": key,
     "usbgpu_active": usbgpu_active,
+    "jetlink_active": False,
     "selected": sel,
     "internal": internal,
   }

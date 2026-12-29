@@ -27,6 +27,13 @@ MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
 )
+JETLINK_MODEL_STATUS_PATH = os.environ.get(
+  "CARROT_JETLINK_MODEL_STATUS_PATH",
+  "/dev/shm/carrot-jetlink-model.json",
+)
+_JETLINK_STATUS_TTL_S = 3.0
+_JETLINK_HASH_SUFFIX_RE = re.compile(r"\s*\([0-9a-fA-F]{6,}\)\s*$")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 DEFAULT_CONFIG = {
   "enabled": False,
@@ -484,8 +491,47 @@ def _write_json_atomic(path: str, data: dict) -> None:
         pass
 
 
-def detect_active_model_key(params=None, models_dir: str = MODELS_DIR) -> str:
-  """Identify the currently active driving model (eGPU vs internal) without capnp changes."""
+def detect_jetlink_model_key(
+  status_path: str = JETLINK_MODEL_STATUS_PATH,
+  now: float | None = None,
+) -> str | None:
+  """Return a stable lane-bias key while Jetlink actively serves modelV2."""
+  data = _read_json(status_path)
+  if not data or not bool(data.get("active")):
+    return None
+  try:
+    updated = float(data["updated"])
+  except (KeyError, TypeError, ValueError):
+    return None
+  t_now = time.monotonic() if now is None else float(now)
+  if not math.isfinite(updated) or not (0.0 <= t_now - updated < _JETLINK_STATUS_TTL_S):
+    return None
+  sha_raw = str(data.get("sha256") or "").strip().lower()
+  sha8 = sha_raw[:8] if len(sha_raw) >= 8 and all(c in "0123456789abcdef" for c in sha_raw[:8]) else ""
+  name = str(data.get("model") or "").strip()
+  if sha8:
+    base = _JETLINK_HASH_SUFFIX_RE.sub("", name).strip()
+    slug = _SLUG_RE.sub("-", base.lower()).strip("-")[:56]
+    suffix = f"{slug}-{sha8}" if slug else sha8
+  elif name:
+    slug = _SLUG_RE.sub("-", name.lower()).strip("-")[:64]
+    suffix = slug or "default"
+  else:
+    suffix = "default"
+  return f"jetlink:{suffix}"[:96]
+
+
+def detect_active_model_key(
+  params=None,
+  models_dir: str = MODELS_DIR,
+  jetlink_status_path: str = JETLINK_MODEL_STATUS_PATH,
+  now: float | None = None,
+) -> str:
+  """Identify the currently active driving model (Jetlink vs eGPU vs internal) without capnp changes."""
+  jetlink_key = detect_jetlink_model_key(jetlink_status_path, now=now)
+  if jetlink_key:
+    return jetlink_key
+
   usbgpu_active = False
   if params is not None:
     try:
@@ -524,10 +570,12 @@ class LaneBiasAuto:
     self.model_key = "internal:cd210"
     self.current_bias = 0.0
     self._saved_bias = 0.0
+    self._current_samples = 0
+    self._prev_lat_active = False
     self._last_save_t = -_SAVE_INTERVAL_SEC
     self._reload_config(force=True)
     self._reload_state(force=True)
-    self._refresh_model_key()
+    self._refresh_model_key(can_persist=False)
 
   def _reload_config(self, force: bool = False) -> None:
     try:
@@ -539,13 +587,13 @@ class LaneBiasAuto:
     self._cfg_mtime_ns = mtime
     self.cfg = normalize_config(_read_json(CONFIG_PATH)) if mtime > 0 else dict(DEFAULT_CONFIG)
 
-  def _reload_state(self, force: bool = False) -> None:
+  def _reload_state(self, force: bool = False) -> bool:
     try:
       mtime = os.stat(STATE_PATH).st_mtime_ns
     except OSError:
       mtime = -1
     if not force and mtime == self._state_mtime_ns:
-      return
+      return False
     self._state_mtime_ns = mtime
     raw = _read_json(STATE_PATH) if mtime > 0 else {}
     models = raw.get("models")
@@ -565,17 +613,28 @@ class LaneBiasAuto:
     entry = self.models.get(self.model_key)
     self.current_bias = float(entry["bias"]) if entry else 0.0
     self._saved_bias = self.current_bias
+    self._current_samples = int(entry["samples"]) if entry else 0
+    return True
 
-  def _refresh_model_key(self) -> None:
-    key = detect_active_model_key(self.params)
+  def _refresh_model_key(self, now: float | None = None, can_persist: bool = True) -> None:
+    key = detect_active_model_key(
+      self.params,
+      models_dir=MODELS_DIR,
+      jetlink_status_path=JETLINK_MODEL_STATUS_PATH,
+      now=now,
+    )
     if key != self.model_key:
+      if can_persist and self.cfg.get("enabled") and self.model_key not in self.cfg.get("model_overrides", {}):
+        t_now = time.monotonic() if now is None else float(now)
+        self._maybe_persist(t_now, self._current_samples, force=True)
       self.model_key = key
       entry = self.models.get(key)
       self.current_bias = float(entry["bias"]) if entry else 0.0
       self._saved_bias = self.current_bias
+      self._current_samples = int(entry["samples"]) if entry else 0
 
-  def _maybe_persist(self, now: float, samples: int) -> None:
-    if (now - self._last_save_t) < _SAVE_INTERVAL_SEC:
+  def _maybe_persist(self, now: float, samples: int, force: bool = False) -> None:
+    if not force and (now - self._last_save_t) < _SAVE_INTERVAL_SEC:
       return
     if abs(self.current_bias - self._saved_bias) < _SAVE_MIN_DELTA_M:
       return
@@ -614,10 +673,23 @@ class LaneBiasAuto:
   ) -> float:
     """Return lateral path offset bias in meters (0.0 when disabled)."""
     self.frame += 1
+    reloaded = False
+    lat_active_bool = bool(lat_active)
     if self.frame % _RELOAD_FRAMES == 0:
       self._reload_config()
-      self._reload_state()
-      self._refresh_model_key()
+      reloaded = self._reload_state()
+      t_check = time.monotonic() if now is None else float(now)
+      if not reloaded and self.cfg["enabled"] and self.model_key not in self.cfg.get("model_overrides", {}):
+        self._maybe_persist(t_check, self._current_samples)
+      self._refresh_model_key(now=now, can_persist=not reloaded)
+
+    lat_fell = self._prev_lat_active and not lat_active_bool
+    self._prev_lat_active = lat_active_bool
+    if lat_fell and not reloaded:
+      reloaded = self._reload_state()
+    if lat_fell and not reloaded and self.cfg["enabled"] and self.model_key not in self.cfg.get("model_overrides", {}):
+      t_flush = time.monotonic() if now is None else float(now)
+      self._maybe_persist(t_flush, self._current_samples, force=True)
 
     if not self.cfg["enabled"]:
       return 0.0
@@ -647,14 +719,14 @@ class LaneBiasAuto:
         bias_m=0.0,
         curvature=curvature,
         desired_curv=float(getattr(getattr(model_v2, "action", None), "desiredCurvature", curvature)) if model_v2 is not None else curvature,
-        lat_active=lat_active,
+        lat_active=lat_active_bool,
         atc_active=atc_active,
         check_prev_curv=False,
       )
 
     straight_ok = (
       bool(model_valid)
-      and bool(lat_active)
+      and lat_active_bool
       and not bool(steering_pressed)
       and not bool(blinker_active)
       and lc_off
@@ -697,11 +769,12 @@ class LaneBiasAuto:
           alpha = min(1.0, DT_MDL / tau)
           self.current_bias = float(np.clip(self.current_bias + alpha * (err - self.current_bias), -max_bias_m, max_bias_m))
           samples = int(entry.get("samples", 0)) + 1
+          self._current_samples = samples
           self.models[self.model_key] = {
             "bias": round(self.current_bias, 4),
             "samples": samples,
             "updated_at": entry.get("updated_at"),
           }
-          self._maybe_persist(time.monotonic() if now is None else now, samples)
+          self._maybe_persist(time.monotonic() if now is None else float(now), samples)
 
     return float(np.clip(self.current_bias, -max_bias_m, max_bias_m))
