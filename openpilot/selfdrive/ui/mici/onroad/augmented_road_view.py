@@ -324,8 +324,6 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer.draw_obd_tires_side(self.rect)  # side column, under the traffic light / confidence ball
     self._traffic_light.render(self.rect)
     if not self._traffic_light.is_visible():
-      if alert_to_render is None:
-        self._draw_rail_dm_eye(rail_x + SIDE_PANEL_WIDTH * 0.5, self.rect.y + 32.0)
       self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
