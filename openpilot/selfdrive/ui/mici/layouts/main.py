@@ -140,7 +140,10 @@ class MiciMainLayout(Scroller):
       if self._alerts_layout.active_alerts() > 0:
         self._scroller.scroll_to(self._alerts_layout.rect.x)
       else:
-        self._scroller.scroll_to(self._onroad_layout.rect.x)
+        visible = [item for item in self._scroller.items if item.is_visible]
+        if self._onroad_layout in visible:
+          pos = sum(item.rect.width for item in visible[:visible.index(self._onroad_layout)])
+          self._scroller.scroll_to(pos)
       self._setup = True
 
     # Render
