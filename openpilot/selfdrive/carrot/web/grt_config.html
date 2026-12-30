@@ -1134,6 +1134,16 @@
       .model-ctl { justify-content: flex-start; }
     }
     .auth-modal[hidden] { display: none !important; }
+    .api-reveal-box[hidden] { display: none !important; }
+    .api-reveal-box {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      display: grid;
+      gap: 8px;
+    }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -1951,6 +1961,51 @@
           <div id="wifi-metered-list"></div>
         </div>
       </section>
+
+      <section class="lb-group lb-group--single" id="api-token-card">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">Bearer API 키 관리</h2>
+            <span class="lb-group__tag">자동 발급</span>
+          </div>
+          <span class="section__hint" id="api-token-hint">확인 중...</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <p class="row-desc">
+              서버 시작 시 API 키 파일이 없거나 24자 미만이면 자동으로 생성합니다. (권한 <code>0600</code>)<br />
+              외부 에이전트에는 아래 <strong>키 복사</strong>로 전달하고, 유출이 의심되면 즉시 <strong>새 키 발급(교체)</strong>을 누르세요. (기존 키는 즉시 무효화됩니다.)
+            </p>
+            <div class="kv-grid" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 16px;">
+              <div>
+                <div class="row-desc">마스킹 미리보기</div>
+                <div id="api-token-preview" style="font-family:var(--cw-mono);font-size:13px;font-weight:700;color:var(--cw-fg-default);">-</div>
+              </div>
+              <div>
+                <div class="row-desc">마지막 발급 시각</div>
+                <div id="api-token-updated" style="font-family:var(--cw-mono);font-size:13px;color:var(--cw-fg-default);">-</div>
+              </div>
+              <div>
+                <div class="row-desc">저장 경로</div>
+                <div id="api-token-path" style="font-family:var(--cw-mono);font-size:12px;color:var(--cw-fg-subtle);word-break:break-all;">/data/carrot/state/agent_api_token</div>
+              </div>
+            </div>
+            <div class="util-row" style="margin-top:12px;">
+              <button type="button" class="btn" id="btn-token-reveal">현재 키 보기</button>
+              <button type="button" class="btn" id="btn-token-copy">키 복사</button>
+              <button type="button" class="btn btn-danger" id="btn-token-rotate">새 API 키 발급 (교체)</button>
+            </div>
+            <div class="api-reveal-box" id="api-token-reveal-box" hidden>
+              <div id="api-token-reveal-note" class="row-desc">보안 주의: 외부에 노출되지 않도록 보안 카드에만 붙여넣으세요.</div>
+              <code id="api-token-reveal-val" style="font-family:var(--cw-mono);font-size:12.5px;color:var(--cw-fg-default);word-break:break-all;user-select:all;"></code>
+              <div class="util-row">
+                <button type="button" class="btn btn-sm" id="btn-token-copy-revealed">복사</button>
+                <button type="button" class="btn btn-sm" id="btn-token-hide">숨기기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -1970,7 +2025,7 @@
     <form class="auth-card" id="auth-form">
       <h2 class="auth-title" id="auth-modal-title">API 키 인증</h2>
       <p class="auth-desc">
-        GRT Config API는 <code>Authorization: Bearer</code> 인증이 필요합니다. 기기에서 아래 명령으로 키를 확인해 입력해 주세요. (브라우저의 <code>localStorage</code>에 저장됩니다.)
+        GRT Config API는 <code>Authorization: Bearer</code> 인증이 필요합니다. 서버 기동 시 키가 없으면 기기에 자동 발급되며, 아래 명령으로 확인해 입력해 주세요. (브라우저 <code>localStorage</code> 저장)
       </p>
       <p class="auth-cmd">ssh comma@192.168.1.124 'cat /data/carrot/state/agent_api_token'</p>
       <input
@@ -4759,7 +4814,7 @@
       if (activeTab === "lane") await loadLaneBias();
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
-      else if (activeTab === "tailscale") { await loadTailscale(); await loadWifiLocalOnly(); }
+      else if (activeTab === "tailscale") { await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
       else await loadFromDevice();
       updateDirtyUi();
     });
@@ -4769,6 +4824,98 @@
     });
     window.addEventListener("pagehide", flushAllPendingKeepalive);
 
+    // --- Bearer API token management ---
+    function formatTokenTs(ts) {
+      if (!ts) return "-";
+      try {
+        return new Date(ts * 1000).toLocaleString("ko-KR", { hour12: false });
+      } catch (_err) {
+        return "-";
+      }
+    }
+    function renderAgentTokenMeta(data) {
+      const hint = document.getElementById("api-token-hint");
+      const preview = document.getElementById("api-token-preview");
+      const updated = document.getElementById("api-token-updated");
+      const pathEl = document.getElementById("api-token-path");
+      if (hint) {
+        const autoLabel = data.auto_issue ? "자동 발급 켜짐" : "자동 발급 꺼짐";
+        hint.textContent = data.configured ? `설정됨 (${data.length}자) · ${autoLabel}` : `미설정 · ${autoLabel}`;
+      }
+      if (preview) preview.textContent = data.preview || "-";
+      if (updated) updated.textContent = formatTokenTs(data.updated_at);
+      if (pathEl && data.path) pathEl.textContent = data.path;
+    }
+    function showRevealedToken(token, noteText) {
+      const box = document.getElementById("api-token-reveal-box");
+      const val = document.getElementById("api-token-reveal-val");
+      const note = document.getElementById("api-token-reveal-note");
+      if (val) val.textContent = token || "";
+      if (note && noteText) note.textContent = noteText;
+      if (box) box.hidden = false;
+    }
+    function hideRevealedToken() {
+      const box = document.getElementById("api-token-reveal-box");
+      const val = document.getElementById("api-token-reveal-val");
+      if (val) val.textContent = "";
+      if (box) box.hidden = true;
+    }
+    async function loadAgentToken(silent = false) {
+      try {
+        const res = await fetch("/api/agent_token", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        renderAgentTokenMeta(data);
+      } catch (err) {
+        if (!silent) showToast(`API 키 상태 조회 실패: ${err.message}`, true);
+      }
+    }
+    document.getElementById("btn-token-reveal").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/api/agent_token/reveal", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.token) throw new Error(data.error || `HTTP ${res.status}`);
+        renderAgentTokenMeta(data);
+        showRevealedToken(data.token, "보안 주의: 외부에 노출되지 않도록 보안 카드에만 붙여넣으세요.");
+      } catch (err) {
+        showToast(`API 키 조회 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-token-hide").addEventListener("click", hideRevealedToken);
+    document.getElementById("btn-token-copy").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/api/agent_token/reveal", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.token) throw new Error(data.error || `HTTP ${res.status}`);
+        renderAgentTokenMeta(data);
+        copyPlainText(data.token, "Bearer API 키");
+      } catch (err) {
+        showToast(`API 키 복사 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-token-copy-revealed").addEventListener("click", () => {
+      const val = document.getElementById("api-token-reveal-val");
+      if (val && val.textContent) copyPlainText(val.textContent, "Bearer API 키");
+    });
+    document.getElementById("btn-token-rotate").addEventListener("click", async () => {
+      if (!window.confirm("새 Bearer API 키를 발급할까요?\n기존 키를 쓰는 다른 에이전트·브라우저는 즉시 연결이 끊어지며 새 키로 교체해야 합니다.")) return;
+      const btn = document.getElementById("btn-token-rotate");
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch("/api/agent_token/rotate", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.token) throw new Error(data.error || `HTTP ${res.status}`);
+        setSavedApiKey(data.token);
+        renderAgentTokenMeta(data);
+        showRevealedToken(data.token, "새 API 키가 발급되었습니다. 현재 브라우저는 자동 갱신되었으며, 외부 에이전트 키를 교체해 주세요.");
+        showToast("새 Bearer API 키 발급 완료");
+      } catch (err) {
+        showToast(`API 키 발급 실패: ${err.message}`, true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
     function loadAllTabs() {
       loadFromDevice();
       loadLaneBias();
@@ -4776,6 +4923,7 @@
       loadCutIn();
       loadTailscale(true);
       loadWifiLocalOnly(true);
+      loadAgentToken(true);
     }
 
     document.getElementById("btn-api-key").addEventListener("click", () => {

@@ -10,8 +10,10 @@ import json
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 
@@ -59,27 +61,102 @@ _API_TOKEN_PATH = os.environ.get(
   "CARROT_API_TOKEN_PATH",
   os.path.join(os.environ.get("CARROT_DATA_DIR", "/data/carrot"), "state", "agent_api_token"),
 )
+_AUTO_ISSUE_API_TOKEN = os.environ.get("CARROT_API_AUTO_ISSUE", "1").strip().lower() not in ("0", "false", "no", "off")
 _MIN_API_TOKEN_LEN = 24
+_API_TOKEN_LOCK = threading.Lock()
 _TOKEN_CACHE: dict[str, object] = {"mtime": None, "size": None, "token": ""}
 
 
-def _load_api_token() -> str:
+def _mask_api_token(tok: str) -> str:
+  if not tok:
+    return "-"
+  if len(tok) < 12:
+    return "*" * len(tok)
+  return f"{tok[:4]}••••{tok[-4:]}"
+
+
+def _write_api_token_atomic(tok: str) -> float:
+  parent = os.path.dirname(_API_TOKEN_PATH)
+  if parent:
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+  tmp = f"{_API_TOKEN_PATH}.tmp.{os.getpid()}"
+  fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
   try:
-    st = os.stat(_API_TOKEN_PATH)
-  except OSError:
-    _TOKEN_CACHE.update({"mtime": None, "size": None, "token": ""})
-    return ""
-  if _TOKEN_CACHE["mtime"] == st.st_mtime_ns and _TOKEN_CACHE["size"] == st.st_size:
-    return str(_TOKEN_CACHE["token"])
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+      f.write(tok + "\n")
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(tmp, _API_TOKEN_PATH)
+  except Exception:
+    try:
+      os.unlink(tmp)
+    except OSError:
+      pass
+    raise
   try:
-    with open(_API_TOKEN_PATH, "r", encoding="utf-8") as f:
-      tok = f.read().strip()
+    os.chmod(_API_TOKEN_PATH, 0o600)
   except OSError:
-    return ""
-  if len(tok) < _MIN_API_TOKEN_LEN:
-    tok = ""
+    pass
+  st = os.stat(_API_TOKEN_PATH)
   _TOKEN_CACHE.update({"mtime": st.st_mtime_ns, "size": st.st_size, "token": tok})
-  return tok
+  return st.st_mtime
+
+
+def _load_api_token() -> str:
+  with _API_TOKEN_LOCK:
+    try:
+      st = os.stat(_API_TOKEN_PATH)
+    except OSError:
+      _TOKEN_CACHE.update({"mtime": None, "size": None, "token": ""})
+      return ""
+    if _TOKEN_CACHE["mtime"] == st.st_mtime_ns and _TOKEN_CACHE["size"] == st.st_size:
+      return str(_TOKEN_CACHE["token"])
+    try:
+      with open(_API_TOKEN_PATH, "r", encoding="utf-8") as f:
+        tok = f.read().strip()
+    except OSError:
+      return ""
+    if len(tok) < _MIN_API_TOKEN_LEN:
+      tok = ""
+    _TOKEN_CACHE.update({"mtime": st.st_mtime_ns, "size": st.st_size, "token": tok})
+    return tok
+
+
+def _generate_and_save_api_token() -> tuple[str, float]:
+  tok = secrets.token_urlsafe(32)
+  with _API_TOKEN_LOCK:
+    mtime = _write_api_token_atomic(tok)
+  return tok, mtime
+
+
+def ensure_api_token() -> tuple[str, bool, float | None]:
+  existing = _load_api_token()
+  if existing:
+    try:
+      os.chmod(_API_TOKEN_PATH, 0o600)
+      mtime = os.stat(_API_TOKEN_PATH).st_mtime
+    except OSError:
+      mtime = None
+    return existing, False, mtime
+  tok, mtime = _generate_and_save_api_token()
+  return tok, True, mtime
+
+
+def _get_api_token_meta() -> dict[str, object]:
+  tok = _load_api_token()
+  mtime: float | None = None
+  try:
+    mtime = os.stat(_API_TOKEN_PATH).st_mtime
+  except OSError:
+    pass
+  return {
+    "configured": bool(tok),
+    "length": len(tok),
+    "preview": _mask_api_token(tok),
+    "updated_at": round(mtime, 3) if mtime is not None else None,
+    "path": _API_TOKEN_PATH,
+    "auto_issue": _AUTO_ISSUE_API_TOKEN,
+  }
 _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
@@ -772,6 +849,16 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
+    if path == "/api/agent_token":
+      self._send_json({"ok": True, **_get_api_token_meta()})
+      return
+    if path == "/api/agent_token/reveal":
+      tok = _load_api_token()
+      if not tok:
+        self._send_json({"ok": False, "error": "api token not configured"}, status=503)
+        return
+      self._send_json({"ok": True, "token": tok, **_get_api_token_meta()})
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -1007,6 +1094,15 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
       return
 
+    if path == "/api/agent_token/rotate":
+      try:
+        tok, _mtime = _generate_and_save_api_token()
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": True, "rotated": True, "token": tok, **_get_api_token_meta()})
+      return
+
     self.send_error(404, "Not Found")
 
 
@@ -1015,6 +1111,14 @@ def main() -> None:
   parser.add_argument("--host", default="0.0.0.0")
   parser.add_argument("--port", type=int, default=7001)
   args = parser.parse_args()
+
+  if _AUTO_ISSUE_API_TOKEN:
+    try:
+      tok, created, _ = ensure_api_token()
+      state_label = "created" if created else "existing"
+      print(f"[grt_config] api token {state_label}: {_API_TOKEN_PATH} (len={len(tok)})", flush=True)
+    except OSError as exc:
+      print(f"[grt_config] WARNING: failed to auto-issue api token: {exc}", flush=True)
 
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
   print(f"[grt_config] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
