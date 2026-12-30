@@ -742,8 +742,8 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       ip = ip.ipv4_mapped
     return any(ip in net for net in _LAN_BYPASS_NETS)
 
-  def _require_bearer_auth(self, allow_lan_bypass: bool = True) -> bool:
-    if allow_lan_bypass and self._is_direct_lan_request():
+  def _require_bearer_auth(self) -> bool:
+    if self._is_direct_lan_request():
       return True
     expected = _load_api_token()
     if not expected:
@@ -785,7 +785,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     parsed = agent_gateway.parse_proxy_path(self.path)
     if parsed is None:
       return False
-    if not self._require_bearer_auth(allow_lan_bypass=False):
+    if not self._require_bearer_auth():
       return True
     port, upstream_path, query = parsed
     agent_gateway.proxy_http_request(
@@ -799,7 +799,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
 
   def _handle_proxy_only_method(self) -> None:
     if not self._handle_proxy_if_matched():
-      if not self._require_bearer_auth(allow_lan_bypass=False):
+      if not self._require_bearer_auth():
         return
       self.send_error(404, "Not Found")
 
@@ -833,7 +833,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_html()
       return
     if path in ("/api/ports", "/api/tunnel"):
-      if not self._require_bearer_auth(allow_lan_bypass=False):
+      if not self._require_bearer_auth():
         return
       if path == "/api/ports":
         ports = agent_gateway.list_listening_ports(self_port=self.server.server_port)
@@ -982,7 +982,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       return
     path = urllib.parse.urlsplit(self.path).path
     if path == "/api/exec":
-      if not self._require_bearer_auth(allow_lan_bypass=False):
+      if not self._require_bearer_auth():
         return
       body = self._read_json_body()
       if body is None:

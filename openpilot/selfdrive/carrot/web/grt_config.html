@@ -5272,7 +5272,7 @@
         "- GRT Config GET: `/api/creep_fix`, `/api/lane_bias`, `/api/steer`, `/api/steer_delta`, `/api/turn_limit`, `/api/cutin`, `/api/tailscale`, `/api/wifi_metered`, `/api/agent_token`",
         "- GRT Config POST (JSON body): `/api/creep_fix`, `/api/creep_fix/reset`, `/api/lane_bias`, `/api/lane_bias/reset`, `/api/lane_bias/clear`, `/api/steer`, `/api/steer/reset`, `/api/steer_delta`, `/api/steer_delta/reset`, `/api/turn_limit`, `/api/turn_limit/reset`, `/api/cutin`, `/api/cutin/reset`, `/api/tailscale/install`, `/api/tailscale/up`, `/api/tailscale/down`, `/api/tailscale/logout`, `/api/tailscale/funnel`, `/api/wifi_metered`, `/api/agent_token/rotate`",
         "",
-        "## 4. 전체 로컬 포트 프록시 · 원격 제어 (내부망에서도 Bearer 필수)",
+        "## 4. 전체 로컬 포트 프록시 · 원격 제어 (외부 Funnel 접속 시 Bearer 필수)",
         `- 열린 포트 조회: \`GET ${baseUrl}/api/ports\``,
         `- HTTP 리버스 프록시 (GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS): \`${baseUrl}/proxy/<포트>/<경로>\``,
         `  - 예: Carrot Web -> \`${baseUrl}/proxy/7000/\`, 내부 서비스 -> \`${baseUrl}/proxy/6999/\``,
