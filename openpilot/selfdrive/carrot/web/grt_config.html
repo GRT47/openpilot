@@ -1144,6 +1144,20 @@
       display: grid;
       gap: 8px;
     }
+    .agent-prompt-ta {
+      width: 100%;
+      min-height: 220px;
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-surface);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+      box-sizing: border-box;
+    }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -2002,6 +2016,26 @@
                 <button type="button" class="btn btn-sm" id="btn-token-copy-revealed">복사</button>
                 <button type="button" class="btn btn-sm" id="btn-token-hide">숨기기</button>
               </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-title">에이전트 연결 프롬프트 생성</div>
+            <p class="row-desc">
+              다른 에이전트에 그대로 붙여넣으면 접속 주소·인증 방식·연결 검증·API 목록을 파악해 자동으로 연결합니다.<br />
+              기본값은 <strong>키 미포함</strong>(권장: 키는 보안 카드로 별도 전달)이며, 필요 시 실제 키를 포함해 복사할 수 있습니다.
+            </p>
+            <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--cw-fg-subtle);cursor:pointer;">
+              <input type="checkbox" id="sw-prompt-include-key" />
+              <span>프롬프트에 실제 API 키 포함 <strong style="color:var(--cw-danger-fg);">(보안 주의)</strong></span>
+            </label>
+            <div class="util-row" style="margin-top:10px;">
+              <button type="button" class="btn btn-primary" id="btn-prompt-build">프롬프트 생성 / 보기</button>
+              <button type="button" class="btn" id="btn-prompt-copy">프롬프트 복사</button>
+              <button type="button" class="btn" id="btn-prompt-hide" hidden>숨기기</button>
+            </div>
+            <div class="api-reveal-box" id="agent-prompt-box" hidden>
+              <div id="agent-prompt-note" class="row-desc">권장 모드: API 키는 제외되어 있습니다. 다른 에이전트의 보안 카드로 키를 별도 전달하세요.</div>
+              <textarea id="agent-prompt-ta" class="agent-prompt-ta" readonly spellcheck="false"></textarea>
             </div>
           </div>
         </div>
@@ -4908,6 +4942,7 @@
         setSavedApiKey(data.token);
         renderAgentTokenMeta(data);
         showRevealedToken(data.token, "새 API 키가 발급되었습니다. 현재 브라우저는 자동 갱신되었으며, 외부 에이전트 키를 교체해 주세요.");
+        if (!document.getElementById("agent-prompt-box").hidden) hideAgentPrompt();
         showToast("새 Bearer API 키 발급 완료");
       } catch (err) {
         showToast(`API 키 발급 실패: ${err.message}`, true);
@@ -4915,6 +4950,122 @@
         if (btn) btn.disabled = false;
       }
     });
+
+    // --- Agent connection prompt generator ---
+    function resolveFunnelBaseUrl() {
+      const dns = tsState && tsState.dns_name ? String(tsState.dns_name).trim().replace(/\.+$/, "") : "";
+      if (dns) return { url: `https://${dns}`, resolved: true };
+      const host = (window.location.hostname || "").toLowerCase();
+      if (host.endsWith(".ts.net")) return { url: window.location.origin, resolved: true };
+      return { url: "https://<기기명>.tailbf3c2.ts.net", resolved: false };
+    }
+    function buildAgentPromptText(baseUrl, apiKey, includeKey) {
+      const keyLine = includeKey ? apiKey : "<API_KEY>";
+      const authNote = includeKey
+        ? "- 주의: 아래 Bearer API 키 원문은 응답·로그·Git 커밋·파일에 그대로 출력하거나 저장하지 마세요."
+        : "- API 키는 이 메시지에 포함하지 않았으며 별도 보안 카드로 전달합니다. 받은 키를 아래 `<API_KEY>` 자리에 넣어 사용하세요.";
+      return [
+        "아래 GRT Config(comma 기기) 원격 API에 연결하고 인증 검증을 수행해 주세요.",
+        "",
+        "## 1. 접속 및 인증 정보",
+        `- Base URL: ${baseUrl}`,
+        `- Authorization 헤더: Authorization: Bearer ${keyLine}`,
+        "- 비브라우저 요청이므로 `Origin` 헤더 없이 통과됩니다.",
+        "- HTTPS(Tailscale Funnel) 경유이며 모든 `/api/*` GET 및 POST 요청에 위 헤더가 필수입니다.",
+        authNote,
+        "",
+        "## 2. 자동 연결 및 검증 절차 (순서대로 실행)",
+        `1. 비인증 차단 확인: \`GET ${baseUrl}/api/tailscale\` (헤더 없음) -> HTTP 401 및 \`WWW-Authenticate: Bearer\` 확인`,
+        `2. 인증 연결 확인: \`GET ${baseUrl}/api/tailscale\` (\`Authorization: Bearer ${keyLine}\`) -> HTTP 200 확인`,
+        "3. 기본 상태 조회: 아래 읽기 API를 호출해 현재 설정 요약을 보고",
+        `   - \`GET ${baseUrl}/api/creep_fix\``,
+        `   - \`GET ${baseUrl}/api/lane_bias\``,
+        `   - \`GET ${baseUrl}/api/steer\``,
+        `   - \`GET ${baseUrl}/api/wifi_metered\``,
+        "",
+        "## 3. 사용 가능한 전체 API 목록",
+        "- GET: `/api/creep_fix`, `/api/lane_bias`, `/api/steer`, `/api/steer_delta`, `/api/turn_limit`, `/api/cutin`, `/api/tailscale`, `/api/wifi_metered`, `/api/agent_token`",
+        "- POST (JSON body): `/api/creep_fix`, `/api/creep_fix/reset`, `/api/lane_bias`, `/api/lane_bias/reset`, `/api/lane_bias/clear`, `/api/steer`, `/api/steer/reset`, `/api/steer_delta`, `/api/steer_delta/reset`, `/api/turn_limit`, `/api/turn_limit/reset`, `/api/cutin`, `/api/cutin/reset`, `/api/tailscale/install`, `/api/tailscale/up`, `/api/tailscale/down`, `/api/tailscale/logout`, `/api/wifi_metered`, `/api/agent_token/rotate`",
+        "",
+        "## 4. 안전 수칙",
+        "- 주행·조향·네트워크·Tailscale 설정을 바꾸는 `POST` 요청이나 `/api/agent_token/rotate`는 실행 전에 반드시 사용자에게 변경 내용 확인을 받으세요.",
+        "- HTTP 401이면 키 오류/교체 여부를, 503이면 기기 토큰 파일 누락을, TLS/연결 오류면 Tailscale Funnel 상태를 바로 알려 주세요.",
+      ].join("\n");
+    }
+    function hideAgentPrompt() {
+      const box = document.getElementById("agent-prompt-box");
+      const ta = document.getElementById("agent-prompt-ta");
+      const hideBtn = document.getElementById("btn-prompt-hide");
+      if (ta) ta.value = "";
+      if (box) box.hidden = true;
+      if (hideBtn) hideBtn.hidden = true;
+    }
+    async function generateAgentPrompt(showPreview = true) {
+      const cb = document.getElementById("sw-prompt-include-key");
+      const includeKey = !!(cb && cb.checked);
+      if (!tsState || !tsState.dns_name) {
+        try { await loadTailscale(true); } catch (_err) {}
+      }
+      const { url, resolved } = resolveFunnelBaseUrl();
+      let apiKey = "";
+      if (includeKey) {
+        const res = await fetch("/api/agent_token/reveal", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.token) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        renderAgentTokenMeta(data);
+        apiKey = data.token;
+      }
+      const text = buildAgentPromptText(url, apiKey, includeKey);
+      if (showPreview) {
+        const box = document.getElementById("agent-prompt-box");
+        const ta = document.getElementById("agent-prompt-ta");
+        const note = document.getElementById("agent-prompt-note");
+        const hideBtn = document.getElementById("btn-prompt-hide");
+        if (ta) ta.value = text;
+        if (note) {
+          const dnsWarn = resolved ? "" : " (Tailscale DNS 미확인: URL의 <기기명>을 확인해 주세요.)";
+          note.textContent = includeKey
+            ? `주의: 실제 API 키가 포함되어 있습니다. 신뢰할 수 있는 채널에만 붙여넣고 사용 후 숨기기를 누르세요.${dnsWarn}`
+            : `권장 모드: API 키는 제외되어 있습니다. 다른 에이전트의 보안 카드로 키를 별도 전달하세요.${dnsWarn}`;
+        }
+        if (box) box.hidden = false;
+        if (hideBtn) hideBtn.hidden = false;
+      }
+      return { text, resolved, includeKey };
+    }
+    document.getElementById("sw-prompt-include-key").addEventListener("change", (ev) => {
+      const cb = ev.target;
+      if (cb.checked) {
+        const ok = window.confirm("프롬프트에 실제 Bearer API 키 원문을 포함할까요?\n일반 채팅·로그·메일에 붙여넣으면 기기 설정 권한이 노출될 수 있습니다.\n보안 카드가 있다면 체크를 끄고 따로 전달하는 것을 권장합니다.");
+        if (!ok) {
+          cb.checked = false;
+          return;
+        }
+      }
+      if (!document.getElementById("agent-prompt-box").hidden) {
+        generateAgentPrompt(true).catch((err) => showToast(`프롬프트 갱신 실패: ${err.message}`, true));
+      }
+    });
+    document.getElementById("btn-prompt-build").addEventListener("click", async () => {
+      try {
+        const { resolved } = await generateAgentPrompt(true);
+        if (!resolved) showToast("Tailscale 주소를 아직 가져오지 못해 기본 형식으로 표시했습니다.", true);
+      } catch (err) {
+        showToast(`프롬프트 생성 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-prompt-copy").addEventListener("click", async () => {
+      try {
+        const { text, includeKey, resolved } = await generateAgentPrompt(true);
+        copyPlainText(text, includeKey ? "에이전트 연결 프롬프트(키 포함)" : "에이전트 연결 프롬프트");
+        if (!resolved) showToast("Tailscale 주소를 확인한 뒤 <기기명> 부분을 바꿔 주세요.", true);
+      } catch (err) {
+        showToast(`프롬프트 복사 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-prompt-hide").addEventListener("click", hideAgentPrompt);
 
     function loadAllTabs() {
       loadFromDevice();
