@@ -251,7 +251,7 @@ class MainActivity : ComponentActivity() {
           scope.launch {
             when (val ex = PairingClient.exchangePairingCode(parsed, wifiConnected = wifiConnected)) {
               is PairingResult.Success -> {
-                val chosenTs = ex.tsIp.ifBlank { ex.tsDns }
+                val chosenTs = ex.tsDns.ifBlank { ex.tsIp }
                 if (ex.lanIp.isNotBlank()) {
                   prefs.rememberIp(ex.lanIp)
                   savedIps = prefs.getSavedIps()

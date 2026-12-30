@@ -7,6 +7,24 @@ import org.junit.Test
 
 class PairingClientTest {
   @Test
+  fun parsesValidCompactV2PairingPayload() {
+    val v2 = "2:C0A8017C:COMMA-41A910B8.TAILBF3C2:AB12CD34"
+    val p = PairingClient.parsePairingPayload(v2)
+    assertNotNull(p)
+    assertEquals(2, p!!.version)
+    assertEquals("AB12CD34", p.code)
+    assertEquals("192.168.1.124", p.lanIp)
+    assertEquals("", p.tsIp)
+    assertEquals("comma-41a910b8.tailbf3c2.ts.net", p.tsDns)
+
+    val dnsOnly = PairingClient.parsePairingPayload("2:00000000:COMMA-41A910B8.TAILBF3C2:ab12cd34")
+    assertNotNull(dnsOnly)
+    assertEquals("", dnsOnly!!.lanIp)
+    assertEquals("comma-41a910b8.tailbf3c2.ts.net", dnsOnly.tsDns)
+    assertEquals("AB12CD34", dnsOnly.code)
+  }
+
+  @Test
   fun parsesValidCompactPairingPayload() {
     val compact = "1C0A8017C64457B26D9ZEXX8N"
     val p = PairingClient.parsePairingPayload(compact)

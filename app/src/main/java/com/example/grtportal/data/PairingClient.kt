@@ -1,5 +1,6 @@
 package com.example.grtportal.data
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -26,6 +27,8 @@ sealed interface PairingResult {
 }
 
 object PairingClient {
+  private const val LOG_TAG = "GRTPairing"
+  private val COMPACT_V2_QR_RE = Regex("^2:([0-9A-F]{8}):([A-Z0-9.-]+):([0-9A-Z]{8})$")
   private val COMPACT_QR_RE = Regex("^1([0-9A-F]{8})([0-9A-F]{8})([0-9A-Z]{8})$")
   private val MANUAL_CODE_RE = Regex("^[0-9A-Z]{8}$")
   private val JSON_STR_TEMPLATE = { key: String ->
@@ -123,8 +126,26 @@ object PairingClient {
 
   fun parsePairingPayload(raw: String): PairingPayload? {
     val text = raw.trim()
-    // New compact v1 pure Alphanumeric QR (25 chars, QR Version 1 EC=L)
-    val compactMatch = COMPACT_QR_RE.matchEntire(text.uppercase())
+    val upper = text.uppercase()
+    // Compact v2 pure Alphanumeric QR with Funnel DNS (works without Tailscale app on phone)
+    val v2Match = COMPACT_V2_QR_RE.matchEntire(upper)
+    if (v2Match != null) {
+      val lanIp = hex8ToIpv4(v2Match.groupValues[1])
+      val shortDns = v2Match.groupValues[2].lowercase().removeSuffix(".ts.net")
+      val tsDns = NetworkScanner.normalizeTailscaleHost("$shortDns.ts.net")
+        .takeIf { NetworkScanner.isFunnelDomain(it) }.orEmpty()
+      val code = v2Match.groupValues[3]
+      if (lanIp.isEmpty() && tsDns.isEmpty()) return null
+      return PairingPayload(
+        version = 2,
+        code = code,
+        lanIp = lanIp,
+        tsIp = "",
+        tsDns = tsDns,
+      )
+    }
+    // Compact v1 pure Alphanumeric QR (25 chars, QR Version 1 EC=L)
+    val compactMatch = COMPACT_QR_RE.matchEntire(upper)
     if (compactMatch != null) {
       val lanIp = hex8ToIpv4(compactMatch.groupValues[1])
       val tsIp = hex8ToIpv4(compactMatch.groupValues[2])
@@ -180,6 +201,43 @@ object PairingClient {
     return out
   }
 
+  suspend fun establishFunnelWebSession(funnelHost: String, bearerVal: String): String? = withContext(Dispatchers.IO) {
+    val cleanHost = NetworkScanner.normalizeTailscaleHost(funnelHost)
+    if (!NetworkScanner.isFunnelDomain(cleanHost) || bearerVal.isBlank()) return@withContext null
+    val authUrl = "https://$cleanHost:${NetworkScanner.FUNNEL_CARROT_WEB_PORT}/__grt_auth"
+    var conn: HttpURLConnection? = null
+    try {
+      conn = (URL(authUrl).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        instanceFollowRedirects = false
+        connectTimeout = 3500
+        readTimeout = 4000
+        setRequestProperty("Authorization", "Bearer ${bearerVal.trim()}")
+        setRequestProperty("Connection", "close")
+        setFixedLengthStreamingMode(0)
+      }
+      conn.outputStream.use { }
+      val code = conn.responseCode
+      if (code !in 200..299) {
+        runCatching { Log.w(LOG_TAG, "Funnel web session auth failed: HTTP $code at $authUrl") }
+        return@withContext null
+      }
+      val setCookies = conn.headerFields["Set-Cookie"]
+        ?: conn.headerFields.entries.firstOrNull { it.key?.equals("Set-Cookie", ignoreCase = true) == true }?.value
+      val sessionCookie = setCookies?.firstOrNull { it.trimStart().startsWith("grt_cw_session=") }
+      if (sessionCookie != null) {
+        runCatching { Log.i(LOG_TAG, "Funnel web session cookie acquired for $cleanHost") }
+      }
+      sessionCookie
+    } catch (exc: Exception) {
+      runCatching { Log.w(LOG_TAG, "Funnel web session error at $authUrl: ${exc.javaClass.simpleName}: ${exc.message}") }
+      null
+    } finally {
+      conn?.disconnect()
+    }
+  }
+
   suspend fun exchangePairingCode(
     payload: PairingPayload,
     wifiConnected: Boolean,
@@ -191,11 +249,12 @@ object PairingClient {
     }
 
     val bodyBytes = """{"code":${escapeJsonString(payload.code)}}""".toByteArray(Charsets.UTF_8)
-    var lastErr = "콤마 기기에 연결하지 못했습니다. Wi-Fi 또는 Tailscale 연결을 확인해 주세요."
+    var lastErr = "콤마 기기에 연결하지 못했습니다. 인터넷·Wi-Fi 연결을 확인해 주세요."
 
     for ((mode, url) in candidates) {
       var conn: HttpURLConnection? = null
       try {
+        runCatching { Log.i(LOG_TAG, "Exchanging pairing code via $mode $url") }
         conn = (URL(url).openConnection() as HttpURLConnection).apply {
           requestMethod = "POST"
           doOutput = true
@@ -239,7 +298,8 @@ object PairingClient {
             lastErr = "기기 응답 오류 (HTTP $status)"
           }
         }
-      } catch (_: Exception) {
+      } catch (exc: Exception) {
+        runCatching { Log.w(LOG_TAG, "Pairing attempt failed at $url: ${exc.javaClass.simpleName}: ${exc.message}") }
         // Try next candidate
       } finally {
         conn?.disconnect()

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -63,6 +64,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.grtportal.R
 import com.example.grtportal.data.ConnectionMode
 import com.example.grtportal.data.NetworkScanner
+import com.example.grtportal.data.PairingClient
 import com.example.grtportal.theme.CwAccent
 import com.example.grtportal.theme.CwAccentFg
 import com.example.grtportal.theme.CwBlue
@@ -154,11 +156,27 @@ fun WebViewerScreen(
     }
   }
 
-  LaunchedEffect(targetUrl, webViewRef) {
+  LaunchedEffect(targetUrl, webViewRef, mode, port, cleanTsHost, tailscaleApiKey) {
     val wv = webViewRef ?: return@LaunchedEffect
     errorText = null
     currentUrl = targetUrl
     onUrlChanged(targetUrl)
+    val needFunnelCookie = mode == ConnectionMode.TAILSCALE &&
+      port == NetworkScanner.PORT_CARROT_WEB &&
+      NetworkScanner.isFunnelDomain(cleanTsHost) &&
+      tailscaleApiKey.isNotBlank()
+    if (needFunnelCookie) {
+      val cookie = PairingClient.establishFunnelWebSession(cleanTsHost, tailscaleApiKey)
+      if (cookie != null) {
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setCookie("https://$cleanTsHost:${NetworkScanner.FUNNEL_CARROT_WEB_PORT}", cookie)
+        cm.flush()
+      } else {
+        errorText = "Carrot Web 원격 인증 세션 생성에 실패했습니다. API 키와 인터넷 연결을 확인해 주세요."
+        return@LaunchedEffect
+      }
+    }
     if (wv.url != targetUrl) {
       wv.loadUrl(targetUrl)
     }
@@ -382,6 +400,7 @@ fun WebViewerScreen(
                 val matchesTs = allowedTs.isNotEmpty() && host == allowedTs
                 if (matchesLan || matchesTs) {
                   val p = when {
+                    uri.port == NetworkScanner.FUNNEL_CARROT_WEB_PORT && matchesTs && NetworkScanner.isFunnelDomain(allowedTs) -> NetworkScanner.PORT_CARROT_WEB
                     uri.port > 0 -> uri.port
                     scheme == "https" && matchesTs && NetworkScanner.isFunnelDomain(allowedTs) -> NetworkScanner.PORT_GRT_CONFIG
                     else -> 80
@@ -490,7 +509,11 @@ fun WebViewerScreen(
             )
             if (mode == ConnectionMode.TAILSCALE && port == NetworkScanner.PORT_CARROT_WEB) {
               Text(
-                text = "포트 7000 원격 접속은 휴대폰의 Tailscale 앱이 켜져 있고 기기 IP(예: 100.x.y.z)로 연결할 때 동작합니다.",
+                text = if (NetworkScanner.isFunnelDomain(cleanTsHost)) {
+                  "Funnel 원격 접속(:8443)은 7001 API 키 인증이 필요합니다. QR로 다시 연결하거나 API 키를 확인해 주세요."
+                } else {
+                  "Tailscale IP(:7000) 접속은 휴대폰의 Tailscale 앱이 켜져 있어야 합니다. 앱 없이 접속하려면 *.ts.net 도메인을 사용하세요."
+                },
                 color = CwSubtle,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp,

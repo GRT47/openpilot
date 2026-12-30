@@ -70,6 +70,7 @@ data class ScanProgress(
 object NetworkScanner {
   const val PORT_CARROT_WEB = 7000
   const val PORT_GRT_CONFIG = 7001
+  const val FUNNEL_CARROT_WEB_PORT = 8443
 
   private const val TCP_TIMEOUT_MS = 450
   private const val TCP_CONFIRM_TIMEOUT_MS = 1000
@@ -138,8 +139,8 @@ object NetworkScanner {
     } else {
       "/$rawPath"
     }
-    return if (mode == ConnectionMode.TAILSCALE && isFunnelDomain(cleanHost) && port == PORT_GRT_CONFIG) {
-      "https://$cleanHost$path"
+    return if (mode == ConnectionMode.TAILSCALE && isFunnelDomain(cleanHost)) {
+      if (port == PORT_GRT_CONFIG) "https://$cleanHost$path" else "https://$cleanHost:$FUNNEL_CARROT_WEB_PORT$path"
     } else {
       "http://$cleanHost:$port$path"
     }
@@ -376,7 +377,12 @@ object NetworkScanner {
     val url7001Html = urlForEndpoint(ConnectionMode.TAILSCALE, host, PORT_GRT_CONFIG, "/grt_config")
 
     val d7000 = async {
-      httpStatus(url7000, connectTimeoutMs = TS_CONNECT_TIMEOUT_MS, readTimeoutMs = TS_READ_TIMEOUT_MS)
+      httpStatus(
+        url7000,
+        bearerKey = if (funnel) apiKey else "",
+        connectTimeoutMs = TS_CONNECT_TIMEOUT_MS,
+        readTimeoutMs = TS_READ_TIMEOUT_MS,
+      )
     }
     val d7001 = async {
       httpStatus(
@@ -389,10 +395,10 @@ object NetworkScanner {
     }
     val (code7000, rtt7000) = d7000.await()
     var (code7001, rtt7001) = d7001.await()
-    val ok7000 = code7000 != null && code7000 in 200..399
+    val ok7000 = code7000 != null && (code7000 in 200..399 || (funnel && code7000 == 401))
     var ok7001 = code7001 != null && (code7001 in 200..399 || code7001 == 401)
-    var authRequired = code7001 == 401
-    var authValid = code7001 != null && code7001 in 200..299
+    var authRequired = code7001 == 401 || (funnel && code7000 == 401)
+    var authValid = (code7001 != null && code7001 in 200..299) && (!funnel || (code7000 != null && code7000 in 200..299))
 
     if (!ok7001) {
       val (htmlCode, htmlRtt) = httpStatus(

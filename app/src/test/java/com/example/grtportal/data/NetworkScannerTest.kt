@@ -75,7 +75,7 @@ class NetworkScannerTest {
       NetworkScanner.urlForEndpoint(ConnectionMode.TAILSCALE, "comma-41a910b8.tailbf3c2.ts.net", 7001),
     )
     assertEquals(
-      "http://comma-41a910b8.tailbf3c2.ts.net:7000/",
+      "https://comma-41a910b8.tailbf3c2.ts.net:8443/",
       NetworkScanner.urlForEndpoint(ConnectionMode.TAILSCALE, "comma-41a910b8.tailbf3c2.ts.net", 7000),
     )
   }

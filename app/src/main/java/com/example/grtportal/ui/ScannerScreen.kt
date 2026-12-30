@@ -848,7 +848,7 @@ private fun TailscaleCard(
 
       if (isFunnel) {
         Text(
-          text = "Funnel 도메인(.ts.net)은 :7001 HTTPS 접속에 쓰입니다. :7000 접속은 Tailscale VPN을 켜고 100.x.y.z IP 사용을 권장합니다.",
+          text = "Funnel 도메인(.ts.net)은 Tailscale 앱 없이도 :7000(:8443 HTTPS) · :7001(:443 HTTPS) 모두 API 키 인증으로 접속됩니다.",
           color = CwSubtle,
           fontSize = 11.sp,
           lineHeight = 15.sp,
