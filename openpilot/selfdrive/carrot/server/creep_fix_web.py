@@ -25,6 +25,7 @@ if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
 import cellular_status
+import sms_manager
 import sound_preview
 from tailscale_manager import TailscaleManager
 import wifi_metered
@@ -967,6 +968,14 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
+    if path == "/api/sms":
+      try:
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        refresh = (qs.get("refresh") or ["1"])[0] != "0"
+        self._send_json({"ok": True, **sms_manager.get_sms_state(refresh_modem=refresh)})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
     if path.startswith("/api/sound/file/"):
       fname = urllib.parse.unquote(path[len("/api/sound/file/"):])
       wav_path = sound_preview.resolve_wav_path(fname)
@@ -1297,6 +1306,26 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       scope = str(body.get("scope") or "cycle")
       try:
         ok, msg, state = cellular_status.reset_cellular_usage(scope)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
+      return
+
+    if path == "/api/sms/send":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = sms_manager.send_sms(body)
+      self._send_json(payload, status=status)
+      return
+
+    if path == "/api/sms/delete":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        ok, msg, state = sms_manager.delete_sms(body)
       except OSError as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return

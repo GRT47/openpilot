@@ -1469,6 +1469,48 @@
     @media (max-width: 560px) {
       .cell-form-grid { grid-template-columns: 1fr; }
     }
+    .sms-list {
+      display: grid;
+      gap: 8px;
+      max-height: 300px;
+      overflow-y: auto;
+      margin-top: 10px;
+    }
+    .sms-item {
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      display: grid;
+      gap: 5px;
+    }
+    .sms-item__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .sms-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--cw-radius-full);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .sms-badge.in { background: rgba(34, 197, 94, 0.16); color: #4ade80; }
+    .sms-badge.out { background: rgba(245, 131, 79, 0.18); color: #fdba74; }
+    .sms-badge.fail { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .sms-text {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--cw-fg-default);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -2315,6 +2357,35 @@
               <div id="cell-history-wrap" style="margin-top:10px;" hidden>
                 <div class="cell-kpi__label" style="margin-bottom:4px;">최근 주기별 누적 기록</div>
                 <div class="net-meta-line" id="cell-history-list">-</div>
+              </div>
+            </div>
+          </div>
+        </details>
+        <details class="net-details" id="sms-details">
+          <summary id="sms-summary-label">문자 메시지 (수신 · 발신)</summary>
+          <div class="net-details__body">
+            <div class="setting-row">
+              <div class="cell-form-grid">
+                <label>
+                  <div class="row-desc" style="margin-bottom:4px;">받는 번호 (예: 010-1234-5678 또는 114)</div>
+                  <input type="text" id="sms-in-to" class="cell-input" maxlength="24" placeholder="010-0000-0000" autocomplete="off" />
+                </label>
+                <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:8px;">
+                  <span class="section__hint" id="sms-storage-hint">저장소: -</span>
+                  <div class="util-row">
+                    <button type="button" class="btn btn-sm" id="btn-sms-refresh">수신 확인</button>
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-sms-clear">전체 삭제</button>
+                  </div>
+                </div>
+              </div>
+              <textarea id="sms-in-text" class="cell-input" rows="3" maxlength="500" placeholder="보낼 문자 내용 입력 (한글 70자 = 1건)" style="margin-top:8px;height:auto;padding:8px 10px;resize:vertical;font-family:var(--cw-sans);"></textarea>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                <span class="row-desc" id="sms-char-hint" style="margin:0;">0 / 70자 (1건) · 데이터 전용 유심은 발신이 차단·과금될 수 있습니다.</span>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-sms-send">문자 보내기</button>
+              </div>
+              <div class="banner warn" id="sms-err-banner" hidden style="margin-top:10px;"></div>
+              <div class="sms-list" id="sms-list">
+                <p class="row-desc" style="margin:0;">문자 내역을 불러오려면 위 '수신 확인'을 누르거나 펼쳐 보세요.</p>
               </div>
             </div>
           </div>
@@ -5417,7 +5488,7 @@
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
       else if (activeTab === "sound") await loadSoundState(false);
-      else if (activeTab === "tailscale") { await loadCellular(); await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
+      else if (activeTab === "tailscale") { await loadCellular(); await loadSms(true, false); await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
       else await loadFromDevice();
       updateDirtyUi();
     });
@@ -6253,6 +6324,187 @@
       }
     });
 
+    // --- SMS (receive / send via 3GPP PDU AT) ---
+    function updateSmsCharHint() {
+      const txt = document.getElementById("sms-in-text").value || "";
+      const len = txt.length;
+      const parts = len <= 70 ? 1 : Math.ceil(len / 67);
+      document.getElementById("sms-char-hint").textContent =
+        `${len}자 (${parts}건 · 한글 UCS-2) · 데이터 전용 유심은 발신이 차단·과금될 수 있습니다.`;
+    }
+    function renderSms(data) {
+      const summary = document.getElementById("sms-summary-label");
+      const inCnt = Number(data.in_count || 0);
+      const outCnt = Number(data.out_count || 0);
+      if (summary) summary.textContent = `문자 메시지 (수신 ${inCnt} · 발신 ${outCnt})`;
+
+      const stHint = document.getElementById("sms-storage-hint");
+      const st = data.storage || {};
+      const stParts = [];
+      if (st.SM) stParts.push(`SIM ${st.SM.used}/${st.SM.total}`);
+      if (st.ME) stParts.push(`모뎀 ${st.ME.used}/${st.ME.total}`);
+      if (stHint) stHint.textContent = stParts.length ? stParts.join(" · ") : "저장소: -";
+
+      const errBan = document.getElementById("sms-err-banner");
+      if (data.error) {
+        errBan.textContent = data.error;
+        errBan.hidden = false;
+      } else {
+        errBan.hidden = true;
+      }
+
+      const listEl = document.getElementById("sms-list");
+      listEl.innerHTML = "";
+      const msgs = Array.isArray(data.messages) ? data.messages : [];
+      if (!msgs.length) {
+        const p = document.createElement("p");
+        p.className = "row-desc";
+        p.style.margin = "0";
+        p.textContent = "수신·발신된 문자가 없습니다.";
+        listEl.appendChild(p);
+        return;
+      }
+      msgs.forEach((m) => {
+        const card = document.createElement("div");
+        card.className = "sms-item";
+
+        const head = document.createElement("div");
+        head.className = "sms-item__head";
+        const left = document.createElement("div");
+        left.style.cssText = "display:flex;align-items:center;gap:6px;flex-wrap:wrap;";
+        const badge = document.createElement("span");
+        const isIn = m.direction === "in";
+        const isFail = m.status === "failed";
+        badge.className = "sms-badge " + (isFail ? "fail" : (isIn ? "in" : "out"));
+        badge.textContent = isFail ? "발신 실패" : (isIn ? "수신" : "발신");
+        const peer = document.createElement("strong");
+        peer.style.fontFamily = "var(--cw-mono)";
+        peer.textContent = m.peer || "-";
+        const ts = document.createElement("span");
+        ts.className = "section__hint";
+        ts.textContent = m.timestamp || "";
+        left.appendChild(badge);
+        left.appendChild(peer);
+        left.appendChild(ts);
+
+        const acts = document.createElement("div");
+        acts.style.cssText = "display:flex;gap:6px;";
+        if (m.peer) {
+          const replyBtn = document.createElement("button");
+          replyBtn.type = "button";
+          replyBtn.className = "btn btn-sm";
+          replyBtn.style.cssText = "height:24px;padding:0 8px;font-size:11px;";
+          replyBtn.textContent = "답장";
+          replyBtn.addEventListener("click", () => {
+            document.getElementById("sms-in-to").value = m.peer;
+            document.getElementById("sms-in-text").focus();
+          });
+          acts.appendChild(replyBtn);
+        }
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm";
+        delBtn.style.cssText = "height:24px;padding:0 8px;font-size:11px;";
+        delBtn.textContent = "삭제";
+        delBtn.addEventListener("click", async () => {
+          if (!window.confirm("이 문자를 삭제할까요?")) return;
+          try {
+            const res = await fetch("/api/sms/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: m.id, delete_from_modem: true }),
+            });
+            const out = await res.json();
+            if (!res.ok || !out.ok) throw new Error(out.notice || out.error || `HTTP ${res.status}`);
+            renderSms(out);
+            showToast(out.notice || "삭제 완료");
+          } catch (err) {
+            showToast(`삭제 실패: ${err.message}`, true);
+          }
+        });
+        acts.appendChild(delBtn);
+
+        head.appendChild(left);
+        head.appendChild(acts);
+
+        const txt = document.createElement("div");
+        txt.className = "sms-text";
+        txt.textContent = m.text || "";
+
+        card.appendChild(head);
+        card.appendChild(txt);
+        if (m.error) {
+          const errP = document.createElement("div");
+          errP.className = "row-desc";
+          errP.style.color = "var(--cw-danger-fg)";
+          errP.textContent = m.error;
+          card.appendChild(errP);
+        }
+        listEl.appendChild(card);
+      });
+    }
+    async function loadSms(refresh = true, silent = true) {
+      try {
+        const res = await fetch(`/api/sms?refresh=${refresh ? "1" : "0"}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        renderSms(data);
+      } catch (err) {
+        if (!silent) showToast(`문자 조회 실패: ${err.message}`, true);
+      }
+    }
+    document.getElementById("sms-details").addEventListener("toggle", (ev) => {
+      if (ev.target.open) loadSms(true, false);
+    });
+    document.getElementById("sms-in-text").addEventListener("input", updateSmsCharHint);
+    document.getElementById("btn-sms-refresh").addEventListener("click", () => loadSms(true, false));
+    document.getElementById("btn-sms-send").addEventListener("click", async () => {
+      const to = document.getElementById("sms-in-to").value.trim();
+      const text = document.getElementById("sms-in-text").value;
+      if (!to) { showToast("받는 번호를 입력해 주세요.", true); return; }
+      if (!text.trim()) { showToast("문자 내용을 입력해 주세요.", true); return; }
+      const parts = text.length <= 70 ? 1 : Math.ceil(text.length / 67);
+      if (!window.confirm(`${to} 번호로 문자 ${parts}건을 발신할까요?\n(데이터 전용 유심은 차단되거나 과금될 수 있습니다.)`)) return;
+      const btn = document.getElementById("btn-sms-send");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/sms/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ to, text }),
+        });
+        const out = await res.json();
+        if (Array.isArray(out.messages)) renderSms(out);
+        if (!res.ok || !out.ok) {
+          showToast(out.error || `HTTP ${res.status}`, true);
+        } else {
+          document.getElementById("sms-in-text").value = "";
+          updateSmsCharHint();
+          showToast(out.notice || "문자 발신 완료");
+        }
+      } catch (err) {
+        showToast(`발신 실패: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("btn-sms-clear").addEventListener("click", async () => {
+      if (!window.confirm("저장된 문자 내역을 모두 삭제할까요? (모뎀/SIM 저장 문자 포함)")) return;
+      try {
+        const res = await fetch("/api/sms/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clear_history: true, delete_from_modem: true }),
+        });
+        const out = await res.json();
+        if (!res.ok || !out.ok) throw new Error(out.notice || out.error || `HTTP ${res.status}`);
+        renderSms(out);
+        showToast(out.notice || "전체 삭제 완료");
+      } catch (err) {
+        showToast(`전체 삭제 실패: ${err.message}`, true);
+      }
+    });
+
     function loadAllTabs() {
       loadFromDevice();
       loadLaneBias();
@@ -6260,6 +6512,7 @@
       loadCutIn();
       loadSoundState(true);
       loadCellular(true);
+      loadSms(false, true);
       loadTailscale(true);
       loadWifiLocalOnly(true);
       loadAgentToken(true);
