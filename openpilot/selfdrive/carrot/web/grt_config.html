@@ -957,7 +957,7 @@
       <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
       <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
       <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
-      <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">Tailscale</button>
+      <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
     </nav>
 
     <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
@@ -1621,6 +1621,31 @@
               <button type="button" class="btn" id="btn-ts-copy-ssh">SSH 명령 복사</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="lb-group lb-group--auto" id="wifi-local-card">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">Wi-Fi 내부망 전용 (외부망 차단)</h2>
+            <span class="lb-group__tag lb-group__tag--auto">내부망 · LTE 분리</span>
+          </div>
+          <span class="section__hint" id="wifi-route-hint">경로 확인 중...</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <p class="row-desc">
+              스위치를 켠 Wi-Fi는 <strong>같은 내부망(예: 192.168.x.x) 통신만 허용</strong>하고,
+              외부망 기본 경로(IPv4/IPv6)와 자동 DNS를 차단합니다.
+              LTE(<code>ppp0</code>)가 연결돼 있으면 외부 인터넷·Tailscale은 자동으로 LTE로 나갑니다.
+              설정은 <code>/data/etc/netplan</code>에 저장되어 재부팅 후에도 유지됩니다.
+            </p>
+            <div class="util-row" style="margin-top:10px;">
+              <button type="button" class="btn" id="btn-wifi-refresh">Wi-Fi 목록 새로고침</button>
+              <span class="section__hint" id="wifi-ppp-hint">-</span>
+            </div>
+          </div>
+          <div id="wifi-local-list"></div>
         </div>
       </section>
     </div>
@@ -2819,7 +2844,7 @@
       const saveBtn = document.getElementById("btn-save");
       if (activeTab === "tailscale") {
         el.className = "dirty-label ok";
-        el.textContent = "Tailscale 상태 제어 · 즉시 실행";
+        el.textContent = "네트워크 설정 · 즉시 실행";
         if (saveBtn) saveBtn.hidden = true;
         return;
       }
@@ -2885,6 +2910,7 @@
       updateDirtyUi();
       if (isTailscale) {
         loadTailscale();
+        loadWifiLocalOnly(true);
       } else {
         stopTsPoll();
       }
@@ -3964,6 +3990,121 @@
         : "";
       if (ip4) copyPlainText(`ssh comma@${ip4}`, "SSH 명령");
     });
+
+    // --- Wi-Fi local-only profiles ---
+    function renderWifiLocalOnly(data) {
+      const routeHint = document.getElementById("wifi-route-hint");
+      const pppHint = document.getElementById("wifi-ppp-hint");
+      const listEl = document.getElementById("wifi-local-list");
+      const routes = Array.isArray(data.default_routes) ? data.default_routes : [];
+      const firstIf = routes.length
+        ? ((routes[0].match(/\bdev\s+(\S+)/) || [])[1] || "설정됨")
+        : "없음";
+      routeHint.textContent = `기본 외부망 경로: ${firstIf}`;
+      pppHint.textContent = data.ppp0_up
+        ? `LTE(ppp0): 연결됨 (${data.ppp0_ip || "-"})`
+        : "LTE(ppp0): 연결 안 됨";
+
+      listEl.innerHTML = "";
+      const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+      if (!profiles.length) {
+        const empty = document.createElement("div");
+        empty.className = "setting-row";
+        empty.innerHTML = '<p class="row-desc">저장된 클라이언트 Wi-Fi 프로필이 없습니다.</p>';
+        listEl.appendChild(empty);
+        return;
+      }
+
+      profiles.forEach((p) => {
+        const row = document.createElement("div");
+        row.className = "setting-row setting-row--inline";
+
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "row-title";
+        title.textContent = p.ssid;
+        const badge = document.createElement("span");
+        badge.className = "row-key";
+        badge.textContent = p.local_only ? "내부망 전용" : "외부망 허용";
+        title.appendChild(badge);
+        if (p.active) {
+          const act = document.createElement("span");
+          act.className = "row-key";
+          act.textContent = "연결됨";
+          title.appendChild(act);
+        }
+
+        const desc = document.createElement("p");
+        desc.className = "row-desc";
+        const parts = [];
+        parts.push(p.local_only ? "외부망 기본 경로·DNS 차단됨 (내부망만 허용)" : "일반 Wi-Fi (외부 인터넷 허용)");
+        if (p.active && data.wlan0_ip) parts.push(`IP: ${data.wlan0_ip}`);
+        if (p.autoconnect) parts.push("자동 연결");
+        desc.textContent = parts.join(" · ");
+
+        info.appendChild(title);
+        info.appendChild(desc);
+
+        const label = document.createElement("label");
+        label.className = "switch";
+        label.setAttribute("aria-label", `${p.ssid} 내부망 전용`);
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = !!p.local_only;
+        cb.addEventListener("change", async () => {
+          const next = cb.checked;
+          if (next && p.active) {
+            const msg = `'${p.ssid}'은(는) 현재 연결된 Wi-Fi입니다.\n같은 내부망 접속은 유지되지만 이 Wi-Fi의 외부망 경로는 차단됩니다. 계속할까요?`;
+            if (!window.confirm(msg)) {
+              cb.checked = !next;
+              return;
+            }
+          }
+          cb.disabled = true;
+          try {
+            const res = await fetch("/api/wifi_local_only", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ uuid: p.uuid, local_only: next }),
+            });
+            const out = await res.json();
+            if (out && Array.isArray(out.profiles)) renderWifiLocalOnly(out);
+            if (!res.ok || !out.ok) {
+              cb.checked = !next;
+              showToast(out.notice || out.error || `HTTP ${res.status}`, true);
+            } else {
+              showToast(out.notice || "적용 완료");
+            }
+          } catch (err) {
+            cb.checked = !next;
+            showToast(`적용 실패: ${err.message}`, true);
+          } finally {
+            cb.disabled = false;
+          }
+        });
+        const track = document.createElement("span");
+        track.className = "switch__track";
+        label.appendChild(cb);
+        label.appendChild(track);
+
+        row.appendChild(info);
+        row.appendChild(label);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function loadWifiLocalOnly(silent = false) {
+      try {
+        const res = await fetch("/api/wifi_local_only", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        renderWifiLocalOnly(data);
+      } catch (err) {
+        if (!silent) showToast(`Wi-Fi 목록 조회 실패: ${err.message}`, true);
+      }
+    }
+
+    document.getElementById("btn-wifi-refresh").addEventListener("click", () => loadWifiLocalOnly());
     document.getElementById("sw-ci-enabled").addEventListener("change", (e) => {
       ciState.config.enabled = e.target.checked;
       renderCiMeta();
@@ -4118,7 +4259,7 @@
       if (activeTab === "lane") await loadLaneBias();
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
-      else if (activeTab === "tailscale") await loadTailscale();
+      else if (activeTab === "tailscale") { await loadTailscale(); await loadWifiLocalOnly(); }
       else await loadFromDevice();
       updateDirtyUi();
     });
@@ -4131,12 +4272,13 @@
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
-    else if (window.location.hash === "#tailscale") switchTab("tailscale");
+    else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
     loadFromDevice();
     loadLaneBias();
     reloadSteerTab();
     loadCutIn();
     loadTailscale(true);
+    loadWifiLocalOnly(true);
   </script>
 </body>
 </html>

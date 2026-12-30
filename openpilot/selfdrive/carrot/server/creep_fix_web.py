@@ -20,6 +20,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 from tailscale_manager import TailscaleManager
+import wifi_local_only
 
 _TAILSCALE = TailscaleManager()
 _WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
@@ -710,6 +711,12 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     if path == "/api/tailscale":
       self._send_json({"ok": True, **_TAILSCALE.get_status()})
       return
+    if path == "/api/wifi_local_only":
+      try:
+        self._send_json({"ok": True, **wifi_local_only.get_state()})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -918,6 +925,21 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     if path == "/api/tailscale/logout":
       ok, msg = _TAILSCALE.logout()
       self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 500)
+      return
+
+    if path == "/api/wifi_local_only":
+      body = self._read_json_body()
+      if body is None:
+        return
+      if not isinstance(body.get("local_only"), bool):
+        self._send_json({"ok": False, "error": "local_only boolean required"}, status=400)
+        return
+      try:
+        ok, msg, state = wifi_local_only.set_local_only(body.get("uuid", ""), body["local_only"])
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
       return
 
     self.send_error(404, "Not Found")
