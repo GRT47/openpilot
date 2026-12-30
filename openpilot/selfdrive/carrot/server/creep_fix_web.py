@@ -25,6 +25,7 @@ if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
 import cellular_status
+import pairing_manager
 import sms_manager
 import sound_preview
 from tailscale_manager import TailscaleManager
@@ -1256,6 +1257,14 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     if self._handle_proxy_if_matched():
       return
     path = urllib.parse.urlsplit(self.path).path
+    if path == "/api/pairing/exchange":
+      body = self._read_json_body()
+      if body is None:
+        return
+      client_ip = str(self.client_address[0]) if self.client_address else "unknown"
+      status, payload = pairing_manager.exchange_pairing_code(body.get("code"), client_ip=client_ip)
+      self._send_json(payload, status=status)
+      return
     if path == "/api/exec":
       if not self._require_bearer_auth():
         return

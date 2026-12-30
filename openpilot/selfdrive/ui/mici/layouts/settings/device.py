@@ -11,6 +11,7 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavRawScrollPanel, NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigCircleButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigConfirmationDialog, BigInputDialog
+from openpilot.selfdrive.ui.mici.widgets.grt_portal_dialog import GrtPortalQrDialog
 from openpilot.selfdrive.ui.mici.widgets.pairing_dialog import PairingDialog
 from openpilot.selfdrive.ui.mici.onroad.driver_camera_dialog import DriverCameraDialog
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
@@ -286,6 +287,13 @@ class UpdateOpenpilotBigButton(BigButton):
       self._waiting_for_updater_t = None
 
 
+class GrtPortalQrButton(BigButton):
+  def __init__(self):
+    super().__init__("GRT Portal", "앱 연결 QR")
+    self.set_enabled(ui_state.is_offroad)
+    self.set_click_callback(lambda: gui_app.push_widget(GrtPortalQrDialog()))
+
+
 class DiscordButton(BigButton):
   def __init__(self):
     super().__init__("Discord 인증", "코드 입력")
@@ -358,6 +366,7 @@ class DeviceLayoutMici(NavScroller):
 
     self._scroller.add_widgets([
       DeviceInfoLayoutMici(),
+      GrtPortalQrButton(),
       DiscordButton(),
       UpdateOpenpilotBigButton(),
       PairBigButton(),
