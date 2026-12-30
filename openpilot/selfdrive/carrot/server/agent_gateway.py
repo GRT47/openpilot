@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import os
 import select
 import socket
@@ -123,8 +124,19 @@ def resolve_local_target(
   matches = [e for e in list_listening_ports(self_port=self_port, proc_tcp=proc_tcp, proc_tcp6=proc_tcp6) if e["port"] == port]
   if not matches:
     return None
+  ts_net = ipaddress.ip_network("100.64.0.0/10")
+
+  def _is_ts(ip_str: str) -> bool:
+    try:
+      return ipaddress.ip_address(ip_str) in ts_net
+    except ValueError:
+      return False
+
   for entry in matches:
     if entry["bind_ip"] in ("127.0.0.1", "0.0.0.0", "::"):
+      return (str(entry["target_ip"]), port)
+  for entry in matches:
+    if entry["family"] == "ipv4" and not _is_ts(str(entry["target_ip"])):
       return (str(entry["target_ip"]), port)
   for entry in matches:
     if entry["family"] == "ipv4":

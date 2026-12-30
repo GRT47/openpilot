@@ -28,6 +28,7 @@ import cellular_status
 import sms_manager
 import sound_preview
 from tailscale_manager import TailscaleManager
+import tailscale_web_proxy
 import trajectory_compare
 import wifi_metered
 
@@ -1582,6 +1583,7 @@ def main() -> None:
       print(f"[grt_config] WARNING: failed to auto-issue api token: {exc}", flush=True)
 
   cellular_status.start_background_sampler(30.0)
+  ts_proxy = tailscale_web_proxy.start_background_proxy(target_port=7000, self_port=args.port)
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
   print(f"[grt_config] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
   try:
@@ -1590,6 +1592,8 @@ def main() -> None:
     pass
   finally:
     server.server_close()
+    if ts_proxy is not None:
+      ts_proxy.stop()
 
 
 if __name__ == "__main__":
