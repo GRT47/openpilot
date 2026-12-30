@@ -12,9 +12,9 @@ RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 if [ -x /data/tailscale/bin/tailscaled ] && [ -f /data/tailscale/enabled ] && [ -f /data/tailscale/state/tailscaled.state ]; then
   if ! pgrep -f '/data/tailscale/bin/tailscaled' >/dev/null 2>&1; then
     if command -v flock >/dev/null 2>&1; then
-      nohup flock -n /tmp/carrot_tailscaled.lock sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
+      nohup flock -n /tmp/carrot_tailscaled.lock sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --statedir=/data/tailscale/state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
     else
-      nohup sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
+      nohup sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --statedir=/data/tailscale/state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
     fi
   fi
 fi

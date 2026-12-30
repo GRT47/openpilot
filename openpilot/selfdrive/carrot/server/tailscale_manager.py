@@ -226,6 +226,7 @@ class TailscaleManager:
     cmd = self._sudo_cmd(
       self.tailscaled_bin,
       f"--state={self.state_file}",
+      f"--statedir={self.state_dir}",
       f"--socket={self.socket_path}",
       "--port=41641",
     )
