@@ -649,7 +649,7 @@ def _detect_jetlink_model_key(
   return f"jetlink:{suffix}"[:96]
 
 
-def _detect_active_model() -> dict:
+def _detect_active_model(learned_models: dict | None = None) -> dict:
   usbgpu_raw = _read_param_file("UsbGpuActive")
   usbgpu_active = usbgpu_raw in ("1", "true", "True")
   boot_sel, _ = _read_json_file(os.path.join(_MODELS_DIR, "boot-selection.json"))
@@ -659,23 +659,83 @@ def _detect_active_model() -> dict:
   if jetlink_key:
     return {
       "key": jetlink_key,
+      "source": "live_jetlink",
       "usbgpu_active": usbgpu_active,
       "jetlink_active": True,
       "selected": sel,
       "internal": internal,
     }
   if usbgpu_active and sel:
-    key = f"egpu:{sel}"
-  elif usbgpu_active:
+    return {
+      "key": f"egpu:{sel}",
+      "source": "live_egpu",
+      "usbgpu_active": True,
+      "jetlink_active": False,
+      "selected": sel,
+      "internal": internal,
+    }
+  if usbgpu_active:
     st, _ = _read_json_file(os.path.join(_MODELS_DIR, "state.json"))
     active = st.get("active") if isinstance(st.get("active"), dict) else {}
     mid = active.get("model_id") if isinstance(active.get("model_id"), str) else "default"
-    key = f"egpu:{mid}"
-  else:
-    key = f"internal:{internal}"
+    return {
+      "key": f"egpu:{mid}",
+      "source": "live_egpu",
+      "usbgpu_active": True,
+      "jetlink_active": False,
+      "selected": sel,
+      "internal": internal,
+    }
+
+  # Offroad fallback: prefer most recently learned model matching selected model (or overall most recent)
+  best_key = None
+  best_ts = -1.0
+  sel_slug = _SLUG_RE.sub("-", sel.lower()).strip("-") if sel else ""
+  if isinstance(learned_models, dict):
+    candidates: list[tuple[float, str]] = []
+    for k, v in learned_models.items():
+      if not isinstance(k, str) or not isinstance(v, dict):
+        continue
+      try:
+        ts = float(v.get("updated_at") or 0.0)
+      except (TypeError, ValueError):
+        ts = 0.0
+      if not math.isfinite(ts):
+        ts = 0.0
+      candidates.append((ts, k))
+    if sel_slug:
+      matched = [(ts, k) for ts, k in candidates if sel_slug in k.lower()]
+      if matched:
+        matched.sort(reverse=True)
+        best_ts, best_key = matched[0]
+    if best_key is None and sel_slug:
+      # User switched boot-selection.json to a model with no learned entry yet
+      return {
+        "key": f"selected:{sel}",
+        "source": "selected",
+        "usbgpu_active": False,
+        "jetlink_active": False,
+        "selected": sel,
+        "internal": internal,
+      }
+    if best_key is None and candidates:
+      candidates.sort(reverse=True)
+      best_ts, best_key = candidates[0]
+
+  if best_key:
+    return {
+      "key": best_key,
+      "source": "last_learned",
+      "last_updated_at": best_ts if best_ts > 0 else None,
+      "usbgpu_active": False,
+      "jetlink_active": False,
+      "selected": sel,
+      "internal": internal,
+    }
   return {
-    "key": key,
-    "usbgpu_active": usbgpu_active,
+    "key": f"internal:{internal}",
+    "source": "internal",
+    "usbgpu_active": False,
     "jetlink_active": False,
     "selected": sel,
     "internal": internal,
@@ -880,7 +940,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "state_path": _LANE_BIAS_STATE_PATH,
         "updated_at": mtime,
         "state_updated_at": st_mtime,
-        "active_model": _detect_active_model(),
+        "active_model": _detect_active_model(models),
         "learned_models": models,
         "device": _device_meta(),
         "server_ts": round(time.time(), 3),

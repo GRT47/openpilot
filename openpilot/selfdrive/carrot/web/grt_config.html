@@ -1369,6 +1369,60 @@
       min-width: 54px;
       text-align: right;
     }
+    .meta-cell--clickable {
+      cursor: pointer;
+      text-align: left;
+      font: inherit;
+      width: 100%;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+    .meta-cell--clickable:hover, .meta-cell--clickable[aria-expanded="true"] {
+      border-color: var(--cw-accent-border, rgba(245, 131, 79, 0.55));
+      background: rgba(245, 131, 79, 0.08);
+    }
+    .lb-model-summary {
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      display: grid;
+      gap: 8px;
+    }
+    .lb-model-summary[hidden] { display: none !important; }
+    .lb-model-summary__head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+    }
+    .lb-model-summary__table {
+      display: grid;
+      gap: 6px;
+    }
+    .lb-model-summary__row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) auto auto auto;
+      gap: 8px 12px;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: var(--cw-radius-sm, 8px);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-card, rgba(255,255,255,0.02));
+      font-size: 12px;
+    }
+    .lb-model-summary__row.is-active {
+      border-color: rgba(245, 131, 79, 0.48);
+      background: rgba(245, 131, 79, 0.07);
+    }
+    @media (max-width: 680px) {
+      .lb-model-summary__row { grid-template-columns: 1fr auto; }
+      .lb-model-summary__hide-sm { grid-column: 1 / -1; color: var(--cw-fg-muted); }
+    }
     .cell-kpis {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1819,10 +1873,11 @@
     <div id="panel-lane" class="tab-panel" hidden style="display:grid; gap:22px;">
       <section class="section">
         <div class="meta-grid">
-          <div class="meta-cell">
-            <div class="meta-cell__label">현재 주행 모델</div>
+          <button type="button" class="meta-cell meta-cell--clickable" id="lb-active-model-btn" aria-expanded="false" aria-controls="lb-model-summary-panel" title="클릭하여 모델별 학습·적용값 목록 보기">
+            <div class="meta-cell__label">현재 주행 모델 <span id="lb-active-model-caret" style="margin-left:4px;">▾</span></div>
             <div class="meta-cell__value" id="lb-active-model">-</div>
-          </div>
+            <div class="cell-kpi__sub" id="lb-active-model-src" style="margin-top:2px;">클릭해 모델별 학습 목록 보기</div>
+          </button>
           <div class="meta-cell">
             <div class="meta-cell__label">현재 적용 보정값</div>
             <div class="meta-cell__value" id="lb-active-val">-</div>
@@ -1835,6 +1890,13 @@
             <div class="meta-cell__label">차선 기준 모드 속도</div>
             <div class="meta-cell__value" id="lb-laneline-spd">-</div>
           </div>
+        </div>
+        <div class="lb-model-summary" id="lb-model-summary-panel" hidden>
+          <div class="lb-model-summary__head">
+            <span>모델별 차선 보정 학습 · 적용 현황</span>
+            <button type="button" class="btn btn-sm" id="btn-lb-scroll-models">하단 수동 편집 이동</button>
+          </div>
+          <div class="lb-model-summary__table" id="lb-model-summary-list"></div>
         </div>
         <div class="banner warn" id="lb-path-warn" hidden>
           <strong>주의:</strong> 지금 기기에 전역 좌우 보정(<code id="lb-warn-val">PathOffset</code>)이 설정되어 있습니다.
@@ -4208,18 +4270,114 @@
       });
     }
 
+    function fmtModelTs(ts) {
+      const n = Number(ts || 0);
+      if (!Number.isFinite(n) || n <= 0) return "-";
+      const d = new Date(n * 1000);
+      const pad = (x) => String(x).padStart(2, "0");
+      return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function getLbAppliedText(key) {
+      const ov = lbState.config.model_overrides[key];
+      const entry = lbState.learned[key];
+      if (!lbState.config.enabled) return "꺼짐 (0.0 cm)";
+      if (ov !== undefined) return `${ov > 0 ? "+" : ""}${ov}.0 cm (수동)`;
+      if (entry) {
+        const cm = Number(entry.bias) * 100;
+        return `${cm >= 0 ? "+" : ""}${cm.toFixed(1)} cm (자동)`;
+      }
+      return "0.0 cm (대기)";
+    }
+
+    function renderLbModelSummary() {
+      const listEl = document.getElementById("lb-model-summary-list");
+      if (!listEl) return;
+      listEl.innerHTML = "";
+      const activeKey = lbState.activeModel.key || "";
+      const keys = new Set([
+        activeKey,
+        ...Object.keys(lbState.learned || {}),
+        ...Object.keys(lbState.config.model_overrides || {}),
+      ]);
+      const sorted = [...keys].filter(Boolean).sort((a, b) => {
+        if (a === activeKey) return -1;
+        if (b === activeKey) return 1;
+        const ta = Number(lbState.learned[a]?.updated_at || 0);
+        const tb = Number(lbState.learned[b]?.updated_at || 0);
+        if (tb !== ta) return tb - ta;
+        return a.localeCompare(b);
+      });
+      if (!sorted.length) {
+        const empty = document.createElement("div");
+        empty.className = "row-desc";
+        empty.textContent = "아직 저장된 모델 학습 기록이 없습니다.";
+        listEl.appendChild(empty);
+        return;
+      }
+      const src = lbState.activeModel.source || "";
+      const activeBadge = src === "live_jetlink" || src === "live_egpu" ? "실시간"
+        : (src === "last_learned" ? "최근 주행" : (src === "selected" ? "선택됨" : "현재"));
+      sorted.forEach((key) => {
+        const entry = lbState.learned[key];
+        const ov = lbState.config.model_overrides[key];
+        const row = document.createElement("div");
+        row.className = "lb-model-summary__row" + (key === activeKey ? " is-active" : "");
+
+        const nameCol = document.createElement("div");
+        nameCol.className = "model-name";
+        nameCol.style.fontSize = "12px";
+        nameCol.style.wordBreak = "break-all";
+        nameCol.textContent = key;
+        if (key === activeKey) {
+          const tag = document.createElement("span");
+          tag.className = "model-tag";
+          tag.textContent = activeBadge;
+          nameCol.appendChild(tag);
+        }
+
+        const appliedCol = document.createElement("div");
+        appliedCol.style.fontFamily = "var(--cw-mono)";
+        appliedCol.style.fontWeight = "800";
+        appliedCol.style.color = "var(--cw-fg-default)";
+        appliedCol.textContent = getLbAppliedText(key);
+
+        const learnCol = document.createElement("div");
+        learnCol.className = "lb-model-summary__hide-sm";
+        learnCol.style.fontFamily = "var(--cw-mono)";
+        learnCol.style.color = "var(--cw-fg-muted)";
+        const autoStr = entry
+          ? `자동 ${(Number(entry.bias) * 100 >= 0 ? "+" : "")}${(Number(entry.bias) * 100).toFixed(1)}cm (${entry.samples || 0}회)`
+          : "자동 학습 없음";
+        const ovStr = ov !== undefined ? ` · 수동 ${ov > 0 ? "+" : ""}${ov}cm` : "";
+        learnCol.textContent = autoStr + ovStr;
+
+        const tsCol = document.createElement("div");
+        tsCol.style.fontFamily = "var(--cw-mono)";
+        tsCol.style.fontSize = "11px";
+        tsCol.style.color = "var(--cw-fg-subtle)";
+        tsCol.textContent = entry ? fmtModelTs(entry.updated_at) : "-";
+
+        row.append(nameCol, appliedCol, learnCol, tsCol);
+        listEl.appendChild(row);
+      });
+    }
+
     function renderLbMeta() {
       const key = lbState.activeModel.key || "-";
       document.getElementById("lb-active-model").textContent = key;
-      const ov = lbState.config.model_overrides[key];
-      const entry = lbState.learned[key];
-      let valText = "꺼짐 (0.0 cm)";
-      if (lbState.config.enabled) {
-        if (ov !== undefined) valText = `${ov > 0 ? "+" : ""}${ov}.0 cm (수동)`;
-        else if (entry) valText = `${(Number(entry.bias) * 100 >= 0 ? "+" : "")}${(Number(entry.bias) * 100).toFixed(1)} cm (자동)`;
-        else valText = "0.0 cm (학습 대기)";
+      const srcEl = document.getElementById("lb-active-model-src");
+      if (srcEl) {
+        const srcMap = {
+          live_jetlink: "실시간 주행 (Jetlink) · 클릭해 목록 보기",
+          live_egpu: "실시간 주행 (eGPU) · 클릭해 목록 보기",
+          last_learned: "최근 주행 (오프로드) · 클릭해 목록 보기",
+          selected: "선택 모델 (주행 전) · 클릭해 목록 보기",
+          internal: "내장 모델 · 클릭해 목록 보기",
+        };
+        srcEl.textContent = srcMap[lbState.activeModel.source] || "클릭해 모델별 학습 목록 보기";
       }
-      document.getElementById("lb-active-val").textContent = valText;
+      document.getElementById("lb-active-val").textContent = getLbAppliedText(key);
       const po = lbState.device?.PathOffset ?? "-";
       document.getElementById("lb-path-offset").textContent = po === "-" ? "-" : `${po} cm`;
       document.getElementById("lb-laneline-spd").textContent = lbState.device?.UseLaneLineSpeed ?? "-";
@@ -4228,7 +4386,23 @@
       const showWarn = po !== "-" && Number.isFinite(poNum) && poNum !== 0;
       warnEl.hidden = !showWarn;
       if (showWarn) document.getElementById("lb-warn-val").textContent = `PathOffset = ${po}`;
+      renderLbModelSummary();
     }
+
+    document.getElementById("lb-active-model-btn").addEventListener("click", () => {
+      const btn = document.getElementById("lb-active-model-btn");
+      const panel = document.getElementById("lb-model-summary-panel");
+      const caret = document.getElementById("lb-active-model-caret");
+      const willOpen = panel.hidden;
+      panel.hidden = !willOpen;
+      btn.setAttribute("aria-expanded", String(willOpen));
+      if (caret) caret.textContent = willOpen ? "▴" : "▾";
+      if (willOpen) renderLbModelSummary();
+    });
+    document.getElementById("btn-lb-scroll-models").addEventListener("click", () => {
+      const el = document.getElementById("lb-models-list");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
 
     function renderLbJson() {
       document.getElementById("lb-json-preview").textContent = JSON.stringify(lbState.config, null, 2);
