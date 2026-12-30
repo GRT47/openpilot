@@ -937,9 +937,11 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": "gsm_metered boolean required"}, status=400)
             return
           ok, msg, state = wifi_metered.set_gsm_metered(body["gsm_metered"])
+        elif "mode" in body:
+          ok, msg, state = wifi_metered.set_wifi_mode(body.get("uuid", ""), body.get("mode", ""))
         else:
           if not isinstance(body.get("metered"), bool):
-            self._send_json({"ok": False, "error": "metered boolean required"}, status=400)
+            self._send_json({"ok": False, "error": "mode or metered boolean required"}, status=400)
             return
           ok, msg, state = wifi_metered.set_wifi_metered(body.get("uuid", ""), body["metered"])
       except Exception as exc:

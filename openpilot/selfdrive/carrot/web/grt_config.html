@@ -909,6 +909,44 @@
       font-family: var(--cw-mono);
       font-size: 11.5px;
     }
+    .wifi-mode-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+    }
+    .wifi-mode-group {
+      display: inline-grid;
+      grid-template-columns: repeat(3, auto);
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+    }
+    .wifi-mode-btn {
+      height: 32px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-sans);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .wifi-mode-btn:hover:not(:disabled) { color: var(--cw-fg-default); }
+    .wifi-mode-btn.active[data-mode="normal"] { background: rgba(255, 255, 255, 0.14); color: var(--cw-fg-default); }
+    .wifi-mode-btn.active[data-mode="metered"] { background: var(--cw-accent-soft); color: var(--cw-accent-fg); }
+    .wifi-mode-btn.active[data-mode="local_only"] { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+    .wifi-mode-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    @media (max-width: 600px) {
+      .wifi-mode-row { grid-template-columns: 1fr; }
+      .wifi-mode-group { width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .wifi-mode-btn { padding: 0 6px; }
+    }
     .banner.warn {
       border-color: var(--cw-warn-border);
       background: var(--cw-warn-bg);
@@ -1685,12 +1723,14 @@
         <div class="settings-list">
           <div class="setting-row">
             <p class="row-desc">
-              <strong>일반 인터넷·SSH·Tailscale은 그대로 허용</strong>하면서,
-              openpilot의 <strong>대용량 주행 로그 업로드·자동 업데이트·파일 전송만 차단</strong>합니다.
-              Wi-Fi 설정은 <code>/data/etc/netplan</code>에 저장되어 재부팅 후에도 유지됩니다.
+              Wi-Fi별로 3단계 모드를 선택할 수 있습니다. (<code>/data/etc/netplan</code> 저장 · 재부팅 유지)<br />
+              <strong>일반</strong>: 무제한 ·
+              <strong>과금 방지</strong>: 인터넷/SSH/Tailscale 유지 + 대용량 업로드·업데이트만 차단 ·
+              <strong>외부망 차단</strong>: 같은 내부망만 허용 + 기본 경로·DNS 차단 (과금 방지 포함, LTE로 자동 우회)
             </p>
             <div class="util-row" style="margin-top:10px;">
               <button type="button" class="btn" id="btn-wifi-refresh">상태 새로고침</button>
+              <span class="section__hint" id="wifi-route-hint">경로: -</span>
               <span class="section__hint" id="wifi-ppp-hint">-</span>
             </div>
           </div>
@@ -4064,14 +4104,26 @@
       if (ip4) copyPlainText(`ssh comma@${ip4}`, "SSH 명령");
     });
 
-    // --- Wi-Fi & LTE metered (data-overage prevention) ---
+    // --- Wi-Fi & LTE metered (3-mode: normal / metered / local_only) ---
+    const WIFI_MODE_META = {
+      normal: { label: "일반", desc: "기본값 (무제한 Wi-Fi · 모든 통신 허용)" },
+      metered: { label: "과금 방지", desc: "인터넷·SSH·Tailscale 유지, 대용량 업로드·자동 업데이트만 차단" },
+      local_only: { label: "외부망 차단", desc: "내부망만 허용, 기본 외부 경로·DNS 차단 + 과금 방지 켜짐" },
+    };
+
     function renderWifiMetered(data) {
       const meteredHint = document.getElementById("wifi-metered-hint");
+      const routeHint = document.getElementById("wifi-route-hint");
       const pppHint = document.getElementById("wifi-ppp-hint");
       const gsmSw = document.getElementById("sw-gsm-metered");
       const listEl = document.getElementById("wifi-metered-list");
 
       meteredHint.textContent = `현재 기기 판정: ${data.network_metered ? "과금 방지 중" : "무제한(일반)"}`;
+      const routes = Array.isArray(data.default_routes) ? data.default_routes : [];
+      const firstIf = routes.length
+        ? ((routes[0].match(/\bdev\s+(\S+)/) || [])[1] || "설정됨")
+        : "없음";
+      if (routeHint) routeHint.textContent = `기본 외부망 경로: ${firstIf}`;
       pppHint.textContent = data.ppp0_up
         ? `LTE(ppp0): 연결됨 (${data.ppp0_ip || "-"})`
         : "LTE(ppp0): 연결 안 됨";
@@ -4088,8 +4140,10 @@
       }
 
       profiles.forEach((p) => {
+        const mode = p.mode || (p.local_only ? "local_only" : (p.metered ? "metered" : "normal"));
+        const meta = WIFI_MODE_META[mode] || WIFI_MODE_META.normal;
         const row = document.createElement("div");
-        row.className = "setting-row setting-row--inline";
+        row.className = "setting-row wifi-mode-row";
 
         const info = document.createElement("div");
         const title = document.createElement("div");
@@ -4097,7 +4151,7 @@
         title.textContent = p.ssid;
         const badge = document.createElement("span");
         badge.className = "row-key";
-        badge.textContent = p.metered ? "과금 방지" : "일반";
+        badge.textContent = meta.label;
         title.appendChild(badge);
         if (p.active) {
           const act = document.createElement("span");
@@ -4108,8 +4162,7 @@
 
         const desc = document.createElement("p");
         desc.className = "row-desc";
-        const parts = [];
-        parts.push(p.metered ? "대용량 업로드·자동 업데이트 차단 (인터넷·SSH·Tailscale 유지)" : "기본값 (무제한 Wi-Fi)");
+        const parts = [meta.desc];
         if (p.active && data.wlan0_ip) parts.push(`IP: ${data.wlan0_ip}`);
         if (p.autoconnect) parts.push("자동 연결");
         desc.textContent = parts.join(" · ");
@@ -4117,43 +4170,51 @@
         info.appendChild(title);
         info.appendChild(desc);
 
-        const label = document.createElement("label");
-        label.className = "switch";
-        label.setAttribute("aria-label", `${p.ssid} 과금 방지`);
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = !!p.metered;
-        cb.addEventListener("change", async () => {
-          const next = cb.checked;
-          cb.disabled = true;
-          try {
-            const res = await fetch("/api/wifi_metered", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ uuid: p.uuid, metered: next }),
-            });
-            const out = await res.json();
-            if (out && Array.isArray(out.profiles)) renderWifiMetered(out);
-            if (!res.ok || !out.ok) {
-              cb.checked = !next;
-              showToast(out.notice || out.error || `HTTP ${res.status}`, true);
-            } else {
-              showToast(out.notice || "적용 완료");
+        const group = document.createElement("div");
+        group.className = "wifi-mode-group";
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", `${p.ssid} 네트워크 모드`);
+
+        const buttons = [];
+        ["normal", "metered", "local_only"].forEach((m) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "wifi-mode-btn" + (mode === m ? " active" : "");
+          btn.dataset.mode = m;
+          btn.textContent = WIFI_MODE_META[m].label;
+          btn.setAttribute("aria-pressed", String(mode === m));
+          btn.addEventListener("click", async () => {
+            if (mode === m) return;
+            if (m === "local_only" && p.active) {
+              const warn = `'${p.ssid}'은(는) 현재 연결된 Wi-Fi입니다.\n같은 내부망 접속은 유지되지만 이 Wi-Fi의 외부망 기본 경로·DNS가 차단됩니다. 계속할까요?`;
+              if (!window.confirm(warn)) return;
             }
-          } catch (err) {
-            cb.checked = !next;
-            showToast(`적용 실패: ${err.message}`, true);
-          } finally {
-            cb.disabled = false;
-          }
+            buttons.forEach((b) => { b.disabled = true; });
+            try {
+              const res = await fetch("/api/wifi_metered", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ uuid: p.uuid, mode: m }),
+              });
+              const out = await res.json();
+              if (out && Array.isArray(out.profiles)) renderWifiMetered(out);
+              if (!res.ok || !out.ok) {
+                showToast(out.notice || out.error || `HTTP ${res.status}`, true);
+              } else {
+                showToast(out.notice || "적용 완료");
+              }
+            } catch (err) {
+              showToast(`적용 실패: ${err.message}`, true);
+            } finally {
+              buttons.forEach((b) => { b.disabled = false; });
+            }
+          });
+          buttons.push(btn);
+          group.appendChild(btn);
         });
-        const track = document.createElement("span");
-        track.className = "switch__track";
-        label.appendChild(cb);
-        label.appendChild(track);
 
         row.appendChild(info);
-        row.appendChild(label);
+        row.appendChild(group);
         listEl.appendChild(row);
       });
     }
