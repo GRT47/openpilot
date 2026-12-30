@@ -32,6 +32,8 @@ _PAIRING_LOCK_PATH = _PAIRING_PATH + ".lock"
 _KEY_FILE_PATH = os.environ.get("CARROT_API_TOKEN_PATH", os.path.join(_STATE_DIR, "agent_api_token"))
 _DEFAULT_TTL_S = 300
 _MIN_KEY_LEN = 24
+_CODE_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_CODE_LEN = 8
 _TS_BIN = "/data/tailscale/bin/tailscale"
 _TS_SOCK = "/data/tailscale/tailscaled.sock"
 _TS_CGNAT = ipaddress.ip_network("100.64.0.0/10")
@@ -45,6 +47,35 @@ _GLOBAL_FAILS: list[float] = []
 
 def _hash_code(code: str) -> str:
   return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def _normalize_pairing_code(raw: object) -> str:
+  if not isinstance(raw, str):
+    return ""
+  return raw.strip().replace("-", "").replace(" ", "").upper()
+
+
+def _ipv4_to_hex8(ip_str: str) -> str:
+  try:
+    addr = ipaddress.ip_address((ip_str or "").strip())
+    if isinstance(addr, ipaddress.IPv4Address):
+      return f"{int(addr):08X}"
+  except ValueError:
+    pass
+  return "00000000"
+
+
+def encode_compact_qr(lan_ip: str, ts_ip: str, code: str) -> str:
+  """Encode v1 compact 25-char pure QR Alphanumeric payload (fits QR Version 1 EC=L)."""
+  norm_code = _normalize_pairing_code(code)
+  return f"1{_ipv4_to_hex8(lan_ip)}{_ipv4_to_hex8(ts_ip)}{norm_code}"
+
+
+def format_display_code(code: str) -> str:
+  norm = _normalize_pairing_code(code)
+  if len(norm) == 8:
+    return f"{norm[:4]}-{norm[4:]}"
+  return norm
 
 
 def _write_json_atomic(path: str, data: dict) -> None:
@@ -249,7 +280,7 @@ def create_pairing_session(
   _ensure_device_api_key(key_path)
 
   ts_now = time.time() if now is None else now
-  code = secrets.token_urlsafe(24)
+  code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LEN))
   session_id = secrets.token_hex(8)
   lan_ip = lan_override if lan_override is not None else detect_lan_ipv4(params_memory)
   ts_ip, ts_dns = ts_override if ts_override is not None else detect_tailscale_endpoints()
@@ -268,17 +299,10 @@ def create_pairing_session(
   with _FileLock(lock_path):
     _write_json_atomic(path, record)
 
-  qr_obj: dict[str, object] = {"v": 1, "p": code}
-  if lan_ip:
-    qr_obj["lan"] = lan_ip
-  if ts_ip:
-    qr_obj["ts"] = ts_ip
-  if ts_dns:
-    qr_obj["dns"] = ts_dns
-
-  qr_text = json.dumps(qr_obj, separators=(",", ":"), ensure_ascii=True)
+  qr_text = encode_compact_qr(lan_ip, ts_ip, code)
   return {
     "qr_text": qr_text,
+    "display_code": format_display_code(code),
     "session_id": session_id,
     "expires_at": record["expires_at"],
     "lan_ip": lan_ip,
@@ -353,8 +377,8 @@ def exchange_pairing_code(
   if not _check_rate_limit(client_ip, ts_now):
     return 429, {"ok": False, "error": "too many failed pairing attempts"}
 
-  code = raw_code.strip() if isinstance(raw_code, str) else ""
-  if len(code) < 16 or len(code) > 128:
+  code = _normalize_pairing_code(raw_code)
+  if len(code) < _CODE_LEN or len(code) > 128 or not all(ch.isalnum() or ch in "_-" for ch in code):
     _record_failure(client_ip, ts_now)
     return 401, {"ok": False, "error": "invalid pairing code"}
 

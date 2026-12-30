@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import threading
 import time
+import numpy as np
 import pyray as rl
+import qrcode
 
+from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.server import pairing_manager
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.nav_widget import NavWidget
@@ -16,19 +18,74 @@ from openpilot.system.ui.widgets.nav_widget import NavWidget
 _STATUS_POLL_INTERVAL_S = 0.5
 _PAIRED_CLOSE_DELAY_S = 2.0
 _PAIRING_TTL_S = 300
+# Slightly dimmed white reduces OLED blooming at close camera focus distance
+_QR_BG_COLOR = (230, 230, 230)
+
+
+class _CompactQrTexture:
+  """High-legibility QR texture (EC_L, border=2, OLED-friendly contrast, point filtering)."""
+
+  def __init__(self):
+    self._texture: rl.Texture | None = None
+
+  @property
+  def available(self) -> bool:
+    return self._texture is not None and self._texture.id != 0
+
+  def set_data(self, data: str | None) -> None:
+    self.destroy()
+    text = str(data or "").strip()
+    if not text:
+      return
+    try:
+      qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=10,
+        border=2,
+      )
+      qr.add_data(text)
+      qr.make(fit=True)
+      pil_image = qr.make_image(fill_color="black", back_color=_QR_BG_COLOR).convert("RGBA")
+      pixels = np.ascontiguousarray(np.asarray(pil_image, dtype=np.uint8))
+
+      image = rl.Image()
+      image.data = rl.ffi.cast("void *", pixels.ctypes.data)
+      image.width = pil_image.width
+      image.height = pil_image.height
+      image.mipmaps = 1
+      image.format = rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+
+      self._texture = rl.load_texture_from_image(image)
+      rl.set_texture_filter(self._texture, rl.TextureFilter.TEXTURE_FILTER_POINT)
+    except Exception:
+      cloudlog.exception("GRT Portal compact QR code generation failed")
+      self._texture = None
+
+  def render(self, rect: rl.Rectangle) -> bool:
+    if not self.available:
+      return False
+    source = rl.Rectangle(0, 0, self._texture.width, self._texture.height)
+    rl.draw_texture_pro(self._texture, source, rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+    return True
+
+  def destroy(self) -> None:
+    if self.available and rl.is_window_ready():
+      rl.unload_texture(self._texture)
+    self._texture = None
 
 
 class GrtPortalQrDialog(NavWidget):
-  """Shows a single-use 5-minute pairing QR code strictly on the comma device screen."""
+  """Shows a compact v1 QR (25x25 incl. border, ~9.4px/dot on mici) + 8-char backup code."""
 
   def __init__(self):
     super().__init__()
-    self._qr = QRCodeTexture()
+    self._qr = _CompactQrTexture()
     self._lock = threading.Lock()
     self._pending_session: dict[str, object] | None = None
     self._pending_error: str | None = None
     self._generating = False
     self._session_id: str | None = None
+    self._display_code = ""
     self._lan_ip = ""
     self._ts_ip = ""
     self._paired = False
@@ -55,6 +112,7 @@ class GrtPortalQrDialog(NavWidget):
     self._paired = False
     self._expired = False
     self._session_id = None
+    self._display_code = ""
     self._remaining = _PAIRING_TTL_S
     with self._lock:
       self._pending_session = None
@@ -95,6 +153,7 @@ class GrtPortalQrDialog(NavWidget):
 
     if pending is not None:
       self._session_id = str(pending.get("session_id") or "")
+      self._display_code = str(pending.get("display_code") or "")
       self._lan_ip = str(pending.get("lan_ip") or "")
       self._ts_ip = str(pending.get("ts_ip") or "")
       self._qr.set_data(str(pending.get("qr_text") or ""))
@@ -130,11 +189,12 @@ class GrtPortalQrDialog(NavWidget):
     content_x = rect.x + (rect.width - 536.0 * scale) / 2.0
     content_y = rect.y + (rect.height - 240.0 * scale) / 2.0
 
+    # Fill almost the entire 240px height for maximum camera legibility
     qr_rect = rl.Rectangle(
-      content_x + 8.0 * scale,
-      content_y + 8.0 * scale,
-      224.0 * scale,
-      224.0 * scale,
+      content_x + 2.0 * scale,
+      content_y + 2.0 * scale,
+      236.0 * scale,
+      236.0 * scale,
     )
 
     if self._paired:
@@ -147,13 +207,13 @@ class GrtPortalQrDialog(NavWidget):
       rl.draw_rectangle_rounded(qr_rect, 0.06, 10, rl.Color(32, 32, 32, 255))
       gui_label(qr_rect, "생성 중...", int(24 * scale), rl.Color(180, 180, 180, 255))
 
-    text_x = content_x + 250.0 * scale
-    text_width = 278.0 * scale
+    text_x = content_x + 252.0 * scale
+    text_width = 276.0 * scale
 
     gui_label(
-      rl.Rectangle(text_x, content_y + 18.0 * scale, text_width, 40.0 * scale),
+      rl.Rectangle(text_x, content_y + 10.0 * scale, text_width, 34.0 * scale),
       "GRT Portal",
-      int(32 * scale),
+      int(28 * scale),
       rl.WHITE,
       alignment=TextAlignment.LEFT,
       font_weight=FontWeight.BOLD,
@@ -169,36 +229,49 @@ class GrtPortalQrDialog(NavWidget):
       status_msg = "1회용 QR 생성 중..."
       status_color = rl.Color(190, 190, 190, 255)
     else:
-      status_msg = "앱에서 QR 스캔 (1회용)"
+      status_msg = "QR 스캔 또는 코드 입력"
       status_color = rl.Color(56, 189, 248, 255)
 
     gui_label(
-      rl.Rectangle(text_x, content_y + 62.0 * scale, text_width, 28.0 * scale),
+      rl.Rectangle(text_x, content_y + 44.0 * scale, text_width, 24.0 * scale),
       status_msg,
-      int(20 * scale),
+      int(18 * scale),
       status_color,
       alignment=TextAlignment.LEFT,
       alignment_vertical=TextAlignmentVertical.TOP,
     )
 
+    # Large backup 8-char manual pairing code
+    if self._display_code and not self._paired and not self._expired:
+      code_box = rl.Rectangle(text_x, content_y + 74.0 * scale, text_width, 46.0 * scale)
+      rl.draw_rectangle_rounded(code_box, 0.16, 8, rl.Color(24, 28, 34, 255))
+      rl.draw_rectangle_rounded_lines_ex(code_box, 0.16, 8, 2, rl.Color(56, 189, 248, 120))
+      gui_label(
+        code_box,
+        self._display_code,
+        int(30 * scale),
+        rl.Color(247, 245, 243, 255),
+        font_weight=FontWeight.BOLD,
+      )
+
     lan_line = f"LAN  {self._lan_ip or '-'}"
     ts_line = f"TS   {self._ts_ip or '미연결'}"
     gui_label(
-      rl.Rectangle(text_x, content_y + 106.0 * scale, text_width, 26.0 * scale),
+      rl.Rectangle(text_x, content_y + 130.0 * scale, text_width, 24.0 * scale),
       lan_line,
-      int(19 * scale),
+      int(18 * scale),
       rl.Color(210, 210, 210, 255),
       alignment=TextAlignment.LEFT,
     )
     gui_label(
-      rl.Rectangle(text_x, content_y + 136.0 * scale, text_width, 26.0 * scale),
+      rl.Rectangle(text_x, content_y + 156.0 * scale, text_width, 24.0 * scale),
       ts_line,
-      int(19 * scale),
+      int(18 * scale),
       rl.Color(147, 214, 252, 255) if self._ts_ip else rl.Color(140, 140, 140, 255),
       alignment=TextAlignment.LEFT,
     )
 
-    footer_rect = rl.Rectangle(text_x, content_y + 190.0 * scale, text_width, 28.0 * scale)
+    footer_rect = rl.Rectangle(text_x, content_y + 198.0 * scale, text_width, 28.0 * scale)
     gui_label(
       footer_rect,
       "밀어서 닫기",
