@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import math
 import os
@@ -63,6 +64,21 @@ _API_TOKEN_PATH = os.environ.get(
 )
 _AUTO_ISSUE_API_TOKEN = os.environ.get("CARROT_API_AUTO_ISSUE", "1").strip().lower() not in ("0", "false", "no", "off")
 _MIN_API_TOKEN_LEN = 24
+# Direct home/hotspot LAN only. Intentionally excludes 127.0.0.0/8 & ::1 (Tailscale Funnel
+# proxies through 127.0.0.1), 10.0.0.0/8 (LTE ppp0 uses carrier NAT 10.x), and 100.64.0.0/10.
+_LAN_BYPASS_NETS = (
+  ipaddress.ip_network("192.168.0.0/16"),
+  ipaddress.ip_network("172.16.0.0/12"),
+  ipaddress.ip_network("fe80::/10"),
+)
+_PROXY_HEADERS = (
+  "Tailscale-Funnel-Request",
+  "X-Forwarded-For",
+  "Forwarded",
+  "X-Real-Ip",
+  "X-Forwarded-Host",
+  "X-Forwarded-Proto",
+)
 _API_TOKEN_LOCK = threading.Lock()
 _TOKEN_CACHE: dict[str, object] = {"mtime": None, "size": None, "token": ""}
 
@@ -704,7 +720,30 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(body)
 
+  def _is_direct_lan_request(self) -> bool:
+    for hdr in _PROXY_HEADERS:
+      if self.headers.get(hdr):
+        return False
+    host_hdr = (self.headers.get("Host") or "").strip().lower()
+    host_only = host_hdr[1:].split("]", 1)[0] if host_hdr.startswith("[") else host_hdr.split(":", 1)[0]
+    if host_only.endswith(".ts.net"):
+      return False
+    origin_hdr = (self.headers.get("Origin") or "").strip()
+    if origin_hdr:
+      if urllib.parse.urlsplit(origin_hdr).netloc.lower() != host_hdr:
+        return False
+    raw_ip = self.client_address[0] if self.client_address else ""
+    try:
+      ip = ipaddress.ip_address(raw_ip)
+    except ValueError:
+      return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+      ip = ip.ipv4_mapped
+    return any(ip in net for net in _LAN_BYPASS_NETS)
+
   def _require_bearer_auth(self) -> bool:
+    if self._is_direct_lan_request():
+      return True
     expected = _load_api_token()
     if not expected:
       self._send_json({"ok": False, "error": "api token not configured"}, status=503)

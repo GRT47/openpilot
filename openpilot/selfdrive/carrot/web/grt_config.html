@@ -2025,7 +2025,7 @@
     <form class="auth-card" id="auth-form">
       <h2 class="auth-title" id="auth-modal-title">API 키 인증</h2>
       <p class="auth-desc">
-        GRT Config API는 <code>Authorization: Bearer</code> 인증이 필요합니다. 서버 기동 시 키가 없으면 기기에 자동 발급되며, 아래 명령으로 확인해 입력해 주세요. (브라우저 <code>localStorage</code> 저장)
+        외부 주소(Tailscale Funnel) 접속은 <code>Authorization: Bearer</code> 키가 필요합니다. 집 Wi-Fi(<code>http://192.168.1.124:7001</code>)에서는 키 입력 없이 바로 열리며, <strong>네트워크</strong> 탭이나 아래 명령으로 키를 확인할 수 있습니다.
       </p>
       <p class="auth-cmd">ssh comma@192.168.1.124 'cat /data/carrot/state/agent_api_token'</p>
       <input
@@ -2106,7 +2106,7 @@
       }
       const res = await _origFetch(input, nextInit);
       if (res.status === 401) {
-        openAuthModal("API 키가 없거나 올바르지 않습니다.");
+        openAuthModal(key ? "API 키가 올바르지 않습니다." : "외부 접속은 Bearer API 키가 필요합니다.");
       } else if (res.status === 503) {
         openAuthModal("기기에 API 키 파일이 설정되지 않았습니다.");
       }
@@ -4978,11 +4978,7 @@
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
-    if (getSavedApiKey()) {
-      loadAllTabs();
-    } else {
-      openAuthModal("", true);
-    }
+    loadAllTabs();
   </script>
 </body>
 </html>
