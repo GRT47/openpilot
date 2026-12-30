@@ -31,12 +31,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,38 +61,72 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.grtportal.R
+import com.example.grtportal.data.ConnectionMode
 import com.example.grtportal.data.NetworkScanner
 import com.example.grtportal.theme.CwAccent
 import com.example.grtportal.theme.CwAccentFg
+import com.example.grtportal.theme.CwBlue
+import com.example.grtportal.theme.CwBlueSoft
 import com.example.grtportal.theme.CwBorderDefault
 import com.example.grtportal.theme.CwBorderSubtle
 import com.example.grtportal.theme.CwCanvas
 import com.example.grtportal.theme.CwFg
 import com.example.grtportal.theme.CwGreen
+import com.example.grtportal.theme.CwGreenSoft
 import com.example.grtportal.theme.CwInset
 import com.example.grtportal.theme.CwMuted
 import com.example.grtportal.theme.CwOnAccent
 import com.example.grtportal.theme.CwRaised
 import com.example.grtportal.theme.CwSubtle
 import com.example.grtportal.theme.CwSurface
+import org.json.JSONObject
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebViewerScreen(
-  ip: String,
+  mode: ConnectionMode,
+  displayHost: String,
+  targetUrl: String,
+  lanIp: String?,
+  tailscaleHost: String,
+  tailscaleApiKey: String,
+  canSwitchToOtherMode: Boolean,
   port: Int,
   hasPort7000: Boolean,
   hasPort7001: Boolean,
+  autoSwitchEnabled: Boolean,
+  switchNotice: String?,
+  onUrlChanged: (String) -> Unit,
   onSelectPort: (Int) -> Unit,
+  onSwitchMode: (ConnectionMode, String?) -> Unit,
+  onDismissNotice: () -> Unit,
   onBackToScanner: () -> Unit,
 ) {
   val context = LocalContext.current
-  val targetUrl = remember(ip, port) { NetworkScanner.urlFor(ip, port) }
 
   var currentUrl by remember(targetUrl) { mutableStateOf(targetUrl) }
   var progress by remember { mutableIntStateOf(0) }
   var errorText by remember(targetUrl) { mutableStateOf<String?>(null) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  val reloadedForKey = remember { mutableStateOf("") }
+
+  val cleanTsHost = remember(tailscaleHost) { NetworkScanner.normalizeTailscaleHost(tailscaleHost) }
+  val otherMode = if (mode == ConnectionMode.LAN) ConnectionMode.TAILSCALE else ConnectionMode.LAN
+
+  fun shouldInjectApiKey(url: String?): Boolean {
+    if (mode != ConnectionMode.TAILSCALE || port != NetworkScanner.PORT_GRT_CONFIG) return false
+    if (tailscaleApiKey.isBlank() || cleanTsHost.isEmpty() || url.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    if (host != cleanTsHost) return false
+    val uriPort = uri.port
+    return uriPort == -1 || uriPort == NetworkScanner.PORT_GRT_CONFIG
+  }
+
+  fun injectKeyScript(key: String): String {
+    val quoted = JSONObject.quote(key.trim())
+    return "(function(){try{var k='grt_api_key',v=$quoted,prev=localStorage.getItem(k)||'';if(prev!==v){localStorage.setItem(k,v);return 'CHANGED';}return 'SAME';}catch(e){return 'ERR';}})();"
+  }
 
   fun openExternal(url: String) {
     try {
@@ -122,10 +158,28 @@ fun WebViewerScreen(
     val wv = webViewRef ?: return@LaunchedEffect
     errorText = null
     currentUrl = targetUrl
+    onUrlChanged(targetUrl)
     if (wv.url != targetUrl) {
       wv.loadUrl(targetUrl)
     }
   }
+
+  // Keep dynamic state visible to WebViewClient callbacks created once in factory
+  val latestMode = remember { mutableStateOf(mode) }
+  val latestLanIp = remember { mutableStateOf(lanIp) }
+  val latestTsHost = remember { mutableStateOf(cleanTsHost) }
+  val latestApiKey = remember { mutableStateOf(tailscaleApiKey) }
+  val latestPort = remember { mutableStateOf(port) }
+  val latestOnSelectPort = remember { mutableStateOf(onSelectPort) }
+  val latestOnUrlChanged = remember { mutableStateOf(onUrlChanged) }
+
+  latestMode.value = mode
+  latestLanIp.value = lanIp
+  latestTsHost.value = cleanTsHost
+  latestApiKey.value = tailscaleApiKey
+  latestPort.value = port
+  latestOnSelectPort.value = onSelectPort
+  latestOnUrlChanged.value = onUrlChanged
 
   Column(
     modifier = Modifier
@@ -133,11 +187,11 @@ fun WebViewerScreen(
       .background(CwCanvas)
       .systemBarsPadding(),
   ) {
-    // Compact dark navigation bar with 7000 / 7001 instant switch
+    // Compact dark navigation bar with mode pill + 7000 / 7001 instant switch
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(50.dp)
+        .height(52.dp)
         .background(CwSurface)
         .padding(horizontal = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -153,19 +207,32 @@ fun WebViewerScreen(
         modifier = Modifier.weight(1f),
         verticalArrangement = Arrangement.Center,
       ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          ModeBadgePill(
+            mode = mode,
+            clickable = canSwitchToOtherMode,
+            onClick = { onSwitchMode(otherMode, currentUrl) },
+          )
+          Text(
+            text = displayHost,
+            color = CwFg,
+            fontSize = 11.5.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
         Text(
-          text = ip,
-          color = CwFg,
-          fontSize = 12.5.sp,
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = if (port == NetworkScanner.PORT_GRT_CONFIG) "grt_config" else "Carrot Web",
+          text = buildString {
+            append(if (port == NetworkScanner.PORT_GRT_CONFIG) "grt_config" else "Carrot Web")
+            if (autoSwitchEnabled && canSwitchToOtherMode) append(" · 자동 전환")
+          },
           color = CwSubtle,
-          fontSize = 10.5.sp,
+          fontSize = 10.sp,
           maxLines = 1,
         )
       }
@@ -209,13 +276,42 @@ fun WebViewerScreen(
       )
     }
 
+    if (switchNotice != null) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(if (mode == ConnectionMode.LAN) CwGreenSoft else CwBlueSoft)
+          .border(1.dp, if (mode == ConnectionMode.LAN) CwGreen.copy(alpha = 0.35f) else CwBlue.copy(alpha = 0.35f))
+          .clickable { onDismissNotice() }
+          .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = switchNotice,
+          color = if (mode == ConnectionMode.LAN) CwGreen else CwBlue,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+        Text(
+          text = "닫기",
+          color = CwSubtle,
+          fontSize = 10.5.sp,
+          modifier = Modifier.padding(start = 8.dp),
+        )
+      }
+    }
+
     if (progress in 1..99) {
       LinearProgressIndicator(
         progress = { progress / 100f },
         modifier = Modifier
           .fillMaxWidth()
           .height(2.5.dp),
-        color = CwAccent,
+        color = if (mode == ConnectionMode.TAILSCALE) CwBlue else CwAccent,
         trackColor = CwBorderSubtle,
       )
     } else {
@@ -279,11 +375,19 @@ fun WebViewerScreen(
                   openExternal(uri.toString())
                   return true
                 }
-                val host = uri.host ?: return false
-                if (host == ip) {
-                  val p = if (uri.port > 0) uri.port else 80
+                val host = uri.host?.lowercase() ?: return false
+                val allowedLan = latestLanIp.value?.lowercase()
+                val allowedTs = latestTsHost.value
+                val matchesLan = !allowedLan.isNullOrBlank() && host == allowedLan
+                val matchesTs = allowedTs.isNotEmpty() && host == allowedTs
+                if (matchesLan || matchesTs) {
+                  val p = when {
+                    uri.port > 0 -> uri.port
+                    scheme == "https" && matchesTs && NetworkScanner.isFunnelDomain(allowedTs) -> NetworkScanner.PORT_GRT_CONFIG
+                    else -> 80
+                  }
                   if (p == NetworkScanner.PORT_CARROT_WEB || p == NetworkScanner.PORT_GRT_CONFIG) {
-                    if (p != port) onSelectPort(p)
+                    if (p != latestPort.value) latestOnSelectPort.value(p)
                   }
                   return false
                 }
@@ -292,12 +396,47 @@ fun WebViewerScreen(
               }
 
               override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                if (!url.isNullOrBlank()) currentUrl = url
+                if (!url.isNullOrBlank()) {
+                  currentUrl = url
+                  latestOnUrlChanged.value(url)
+                }
                 errorText = null
+                if (view != null && latestMode.value == ConnectionMode.TAILSCALE &&
+                  latestPort.value == NetworkScanner.PORT_GRT_CONFIG &&
+                  latestApiKey.value.isNotBlank() &&
+                  !url.isNullOrBlank()
+                ) {
+                  val uri = runCatching { Uri.parse(url) }.getOrNull()
+                  val host = uri?.host?.lowercase() ?: ""
+                  if (host == latestTsHost.value && (uri?.port == -1 || uri?.port == NetworkScanner.PORT_GRT_CONFIG)) {
+                    view.evaluateJavascript(injectKeyScript(latestApiKey.value), null)
+                  }
+                }
               }
 
               override fun onPageFinished(view: WebView?, url: String?) {
-                if (!url.isNullOrBlank()) currentUrl = url
+                if (!url.isNullOrBlank()) {
+                  currentUrl = url
+                  latestOnUrlChanged.value(url)
+                }
+                if (view != null && latestMode.value == ConnectionMode.TAILSCALE &&
+                  latestPort.value == NetworkScanner.PORT_GRT_CONFIG &&
+                  latestApiKey.value.isNotBlank() &&
+                  !url.isNullOrBlank()
+                ) {
+                  val uri = runCatching { Uri.parse(url) }.getOrNull()
+                  val host = uri?.host?.lowercase() ?: ""
+                  val portOk = uri?.port == -1 || uri?.port == NetworkScanner.PORT_GRT_CONFIG
+                  if (host == latestTsHost.value && portOk) {
+                    val keyToken = "${uri.scheme}://$host:${uri.port}|${latestApiKey.value.hashCode()}"
+                    view.evaluateJavascript(injectKeyScript(latestApiKey.value)) { res ->
+                      if (res?.contains("CHANGED") == true && reloadedForKey.value != keyToken) {
+                        reloadedForKey.value = keyToken
+                        view.reload()
+                      }
+                    }
+                  }
+                }
               }
 
               override fun onReceivedError(
@@ -349,6 +488,14 @@ fun WebViewerScreen(
               fontFamily = FontFamily.Monospace,
               lineHeight = 18.sp,
             )
+            if (mode == ConnectionMode.TAILSCALE && port == NetworkScanner.PORT_CARROT_WEB) {
+              Text(
+                text = "포트 7000 원격 접속은 휴대폰의 Tailscale 앱이 켜져 있고 기기 IP(예: 100.x.y.z)로 연결할 때 동작합니다.",
+                color = CwSubtle,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+              )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(
                 onClick = {
@@ -360,6 +507,21 @@ fun WebViewerScreen(
               ) {
                 Text("다시 시도", fontWeight = FontWeight.Bold)
               }
+              if (canSwitchToOtherMode) {
+                OutlinedButton(
+                  onClick = { onSwitchMode(otherMode, currentUrl) },
+                  border = BorderStroke(1.dp, if (otherMode == ConnectionMode.TAILSCALE) CwBlue.copy(alpha = 0.6f) else CwGreen.copy(alpha = 0.6f)),
+                  colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (otherMode == ConnectionMode.TAILSCALE) CwBlueSoft else CwGreenSoft,
+                    contentColor = if (otherMode == ConnectionMode.TAILSCALE) CwBlue else CwGreen,
+                  ),
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Text(if (otherMode == ConnectionMode.TAILSCALE) "Tailscale 전환" else "내부망 전환", fontWeight = FontWeight.SemiBold)
+                }
+              }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
                 onClick = { openExternal(targetUrl) },
                 border = BorderStroke(1.dp, CwBorderDefault),
@@ -368,18 +530,53 @@ fun WebViewerScreen(
               ) {
                 Text("외부 브라우저")
               }
-            }
-            OutlinedButton(
-              onClick = onBackToScanner,
-              border = BorderStroke(1.dp, CwBorderSubtle),
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = CwAccentFg),
-              shape = RoundedCornerShape(10.dp),
-            ) {
-              Text("기기 목록으로 돌아가기")
+              OutlinedButton(
+                onClick = onBackToScanner,
+                border = BorderStroke(1.dp, CwBorderSubtle),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CwAccentFg),
+                shape = RoundedCornerShape(10.dp),
+              ) {
+                Text("기기 목록")
+              }
             }
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun ModeBadgePill(
+  mode: ConnectionMode,
+  clickable: Boolean,
+  onClick: () -> Unit,
+) {
+  val isTs = mode == ConnectionMode.TAILSCALE
+  Surface(
+    shape = RoundedCornerShape(999.dp),
+    color = if (isTs) CwBlueSoft else CwGreenSoft,
+    border = BorderStroke(1.dp, (if (isTs) CwBlue else CwGreen).copy(alpha = 0.45f)),
+    modifier = if (clickable) Modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = onClick) else Modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .size(5.dp)
+          .clip(CircleShape)
+          .background(if (isTs) CwBlue else CwGreen),
+      )
+      Text(
+        text = if (isTs) "TS" else "LAN",
+        color = if (isTs) CwBlue else CwGreen,
+        fontSize = 9.5.sp,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+      )
     }
   }
 }
@@ -392,7 +589,7 @@ private fun TopIconButton(
 ) {
   Box(
     modifier = Modifier
-      .size(36.dp)
+      .size(34.dp)
       .clip(RoundedCornerShape(9.dp))
       .clickable(onClick = onClick),
     contentAlignment = Alignment.Center,
@@ -401,7 +598,7 @@ private fun TopIconButton(
       painter = painterResource(iconRes),
       contentDescription = contentDescription,
       tint = CwFg,
-      modifier = Modifier.size(19.dp),
+      modifier = Modifier.size(18.dp),
     )
   }
 }

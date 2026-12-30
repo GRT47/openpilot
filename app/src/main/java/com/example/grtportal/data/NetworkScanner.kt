@@ -12,9 +12,38 @@ import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.URI
 import java.net.URL
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+
+enum class ConnectionMode {
+  LAN,
+  TAILSCALE,
+}
+
+enum class SwitchAction {
+  NONE,
+  SWITCH_TO_LAN,
+  SWITCH_TO_TAILSCALE,
+}
+
+data class AutoSwitchState(
+  val lanSuccessStreak: Int = 0,
+  val lanFailStreak: Int = 0,
+)
+
+data class TailscaleStatus(
+  val host: String,
+  val isFunnelDomain: Boolean,
+  val hasPort7000: Boolean,
+  val hasPort7001: Boolean,
+  val rttMs: Long,
+  val authRequired: Boolean = false,
+  val authValid: Boolean = false,
+) {
+  val hasAnyPort: Boolean get() = hasPort7000 || hasPort7001
+}
 
 data class DiscoveredDevice(
   val ip: String,
@@ -46,13 +75,143 @@ object NetworkScanner {
   private const val TCP_CONFIRM_TIMEOUT_MS = 1000
   private const val HTTP_CONNECT_TIMEOUT_MS = 1000
   private const val HTTP_READ_TIMEOUT_MS = 1500
+  private const val TS_CONNECT_TIMEOUT_MS = 2200
+  private const val TS_READ_TIMEOUT_MS = 2800
   private const val MAX_CONCURRENCY = 32
+  private val HOSTNAME_RE = Regex("^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 
-  fun urlFor(ip: String, port: Int): String =
+  fun urlFor(ip: String, port: Int): String = urlForEndpoint(ConnectionMode.LAN, ip, port, null)
+
+  fun defaultPathForPort(port: Int): String =
     when (port) {
-      PORT_GRT_CONFIG -> "http://$ip:$PORT_GRT_CONFIG/grt_config"
-      else -> "http://$ip:$PORT_CARROT_WEB/"
+      PORT_GRT_CONFIG -> "/grt_config"
+      else -> "/"
     }
+
+  fun normalizeTailscaleHost(raw: String): String {
+    val trimmed = raw.trim()
+      .removePrefix("http://")
+      .removePrefix("https://")
+      .substringBefore("/")
+      .substringBefore("?")
+      .substringBefore("#")
+      .substringBefore(":")
+      .trim()
+      .lowercase()
+    if (trimmed.isEmpty()) return ""
+    if (isValidIpv4(trimmed)) return trimmed
+    if (trimmed.contains("..") || !trimmed.contains(".") || !HOSTNAME_RE.matches(trimmed)) return ""
+    return trimmed
+  }
+
+  fun isValidTailscaleHost(raw: String): Boolean = normalizeTailscaleHost(raw).isNotEmpty()
+
+  fun isTailscaleIp(host: String): Boolean {
+    if (!isValidIpv4(host)) return false
+    val parts = host.trim().split(".")
+    val first = parts[0].toIntOrNull() ?: return false
+    val second = parts[1].toIntOrNull() ?: return false
+    return first == 100 && second in 64..127
+  }
+
+  fun isFunnelDomain(host: String): Boolean {
+    val clean = normalizeTailscaleHost(host)
+    return clean.isNotEmpty() && !isValidIpv4(clean) && clean.endsWith(".ts.net")
+  }
+
+  fun urlForEndpoint(
+    mode: ConnectionMode,
+    host: String,
+    port: Int,
+    pathAndQuery: String? = null,
+  ): String {
+    val cleanHost = if (mode == ConnectionMode.TAILSCALE) {
+      normalizeTailscaleHost(host).ifEmpty { host.trim() }
+    } else {
+      host.trim()
+    }
+    val rawPath = pathAndQuery?.trim().orEmpty()
+    val path = if (rawPath.isEmpty()) {
+      defaultPathForPort(port)
+    } else if (rawPath.startsWith("/")) {
+      rawPath
+    } else {
+      "/$rawPath"
+    }
+    return if (mode == ConnectionMode.TAILSCALE && isFunnelDomain(cleanHost) && port == PORT_GRT_CONFIG) {
+      "https://$cleanHost$path"
+    } else {
+      "http://$cleanHost:$port$path"
+    }
+  }
+
+  fun preservePathOnSwitch(
+    currentUrl: String?,
+    targetMode: ConnectionMode,
+    targetHost: String,
+    targetPort: Int,
+  ): String {
+    val extracted = if (!currentUrl.isNullOrBlank()) {
+      runCatching {
+        val uri = URI(currentUrl)
+        val p = uri.rawPath.orEmpty()
+        val q = uri.rawQuery
+        val f = uri.rawFragment
+        val sb = StringBuilder()
+        if (p.isNotEmpty()) sb.append(p) else sb.append(defaultPathForPort(targetPort))
+        if (!q.isNullOrEmpty()) sb.append('?').append(q)
+        if (!f.isNullOrEmpty()) sb.append('#').append(f)
+        sb.toString()
+      }.getOrNull()
+    } else {
+      null
+    }
+    return urlForEndpoint(targetMode, targetHost, targetPort, extracted)
+  }
+
+  fun evaluateAutoSwitch(
+    currentMode: ConnectionMode,
+    autoSwitchEnabled: Boolean,
+    lanConfigured: Boolean,
+    tailscaleConfigured: Boolean,
+    wifiConnected: Boolean,
+    lanReachable: Boolean,
+    tailscaleReachable: Boolean,
+    state: AutoSwitchState,
+    threshold: Int = 2,
+    immediateOnWifiEvent: Boolean = false,
+  ): Pair<SwitchAction, AutoSwitchState> {
+    if (!autoSwitchEnabled) return SwitchAction.NONE to AutoSwitchState()
+    val safeThreshold = threshold.coerceAtLeast(1)
+    return when (currentMode) {
+      ConnectionMode.TAILSCALE -> {
+        if (lanConfigured && lanReachable) {
+          val nextOk = state.lanSuccessStreak + 1
+          if (nextOk >= safeThreshold || (immediateOnWifiEvent && wifiConnected)) {
+            SwitchAction.SWITCH_TO_LAN to AutoSwitchState()
+          } else {
+            SwitchAction.NONE to AutoSwitchState(lanSuccessStreak = nextOk, lanFailStreak = 0)
+          }
+        } else {
+          SwitchAction.NONE to AutoSwitchState()
+        }
+      }
+      ConnectionMode.LAN -> {
+        if (!lanReachable) {
+          val nextFail = state.lanFailStreak + 1
+          val shouldSwitch = (nextFail >= safeThreshold || (immediateOnWifiEvent && !wifiConnected)) &&
+            tailscaleConfigured && tailscaleReachable
+          if (shouldSwitch) {
+            SwitchAction.SWITCH_TO_TAILSCALE to AutoSwitchState()
+          } else {
+            SwitchAction.NONE to AutoSwitchState(lanSuccessStreak = 0, lanFailStreak = nextFail)
+          }
+        } else {
+          SwitchAction.NONE to AutoSwitchState()
+        }
+      }
+    }
+  }
 
   fun isValidIpv4(ip: String): Boolean {
     val parts = ip.trim().split(".")
@@ -62,6 +221,38 @@ object NetworkScanner {
       val n = part.toIntOrNull() ?: return@all false
       n in 0..255
     }
+  }
+
+  fun ipInCidr(ip: String, networkIp: String, prefixLength: Int): Boolean {
+    if (!isValidIpv4(ip) || !isValidIpv4(networkIp) || prefixLength !in 0..32) return false
+    fun toInt(addr: String): Long {
+      val parts = addr.trim().split(".").map { it.toLong() }
+      return (parts[0] shl 24) or (parts[1] shl 16) or (parts[2] shl 8) or parts[3]
+    }
+    val mask = if (prefixLength == 0) 0L else (0xFFFFFFFFL shl (32 - prefixLength)) and 0xFFFFFFFFL
+    return (toInt(ip) and mask) == (toInt(networkIp) and mask)
+  }
+
+  fun isHostOnLocalInterfaceSubnet(targetIp: String): Boolean {
+    if (!isValidIpv4(targetIp)) return false
+    val interfaces = runCatching {
+      Collections.list(NetworkInterface.getNetworkInterfaces())
+    }.getOrDefault(emptyList())
+    for (iface in interfaces) {
+      val up = runCatching { iface.isUp && !iface.isLoopback }.getOrDefault(false)
+      if (!up || isLikelyCellular(iface.name ?: "")) continue
+      val ifAddrs = runCatching { iface.interfaceAddresses }.getOrDefault(emptyList())
+      for (ia in ifAddrs) {
+        val addr = ia.address
+        if (addr !is Inet4Address || addr.isLoopbackAddress) continue
+        val localIp = addr.hostAddress ?: continue
+        val prefix = ia.networkPrefixLength.toInt()
+        if (addr.isSiteLocalAddress && ipInCidr(targetIp, localIp, prefix)) {
+          return true
+        }
+      }
+    }
+    return false
   }
 
   fun parseSubnetPrefix(ip: String): String? {
@@ -122,31 +313,139 @@ object NetworkScanner {
     }
   }
 
-  private fun verifyHttp(url: String, requireBodyCheck: Boolean = false): Boolean {
+  private fun httpStatus(
+    url: String,
+    bearerKey: String = "",
+    connectTimeoutMs: Int = HTTP_CONNECT_TIMEOUT_MS,
+    readTimeoutMs: Int = HTTP_READ_TIMEOUT_MS,
+    requireBodyCheck: Boolean = false,
+  ): Pair<Int?, Long> {
     var conn: HttpURLConnection? = null
+    val startNs = System.nanoTime()
     return try {
       conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         instanceFollowRedirects = false
-        connectTimeout = HTTP_CONNECT_TIMEOUT_MS
-        readTimeout = HTTP_READ_TIMEOUT_MS
+        connectTimeout = connectTimeoutMs
+        readTimeout = readTimeoutMs
         setRequestProperty("Accept", "application/json, text/html, */*")
         setRequestProperty("Connection", "close")
+        if (bearerKey.isNotBlank()) {
+          setRequestProperty("Authorization", "Bearer ${bearerKey.trim()}")
+        }
       }
       val code = conn.responseCode
-      if (code !in 200..399 && code != 401) return false
-      if (!requireBodyCheck) return true
-      val body = conn.inputStream.bufferedReader().use { reader ->
-        val buf = CharArray(512)
-        val n = reader.read(buf)
-        if (n > 0) String(buf, 0, n) else ""
+      val rtt = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+      if (requireBodyCheck && code in 200..299) {
+        val body = conn.inputStream.bufferedReader().use { reader ->
+          val buf = CharArray(512)
+          val n = reader.read(buf)
+          if (n > 0) String(buf, 0, n) else ""
+        }
+        val valid = body.contains("\"ok\"") || body.contains("grt_config", ignoreCase = true) || body.contains("<!doctype", ignoreCase = true)
+        (if (valid) code else null) to rtt
+      } else {
+        code to rtt
       }
-      body.contains("\"ok\"") || body.contains("grt_config", ignoreCase = true) || body.contains("<!doctype", ignoreCase = true)
     } catch (_: Exception) {
-      false
+      null to 0L
     } finally {
       conn?.disconnect()
     }
+  }
+
+  private fun verifyHttp(url: String, requireBodyCheck: Boolean = false): Boolean {
+    val (code, _) = httpStatus(url, requireBodyCheck = requireBodyCheck)
+    return code != null && (code in 200..399 || code == 401)
+  }
+
+  suspend fun probeTailscale(rawHost: String, apiKey: String = ""): TailscaleStatus = withContext(Dispatchers.IO) {
+    val host = normalizeTailscaleHost(rawHost)
+    if (host.isEmpty()) {
+      return@withContext TailscaleStatus(
+        host = "",
+        isFunnelDomain = false,
+        hasPort7000 = false,
+        hasPort7001 = false,
+        rttMs = 0L,
+      )
+    }
+    val funnel = isFunnelDomain(host)
+    val url7000 = urlForEndpoint(ConnectionMode.TAILSCALE, host, PORT_CARROT_WEB, "/")
+    val url7001Api = urlForEndpoint(ConnectionMode.TAILSCALE, host, PORT_GRT_CONFIG, "/api/creep_fix")
+    val url7001Html = urlForEndpoint(ConnectionMode.TAILSCALE, host, PORT_GRT_CONFIG, "/grt_config")
+
+    val d7000 = async {
+      httpStatus(url7000, connectTimeoutMs = TS_CONNECT_TIMEOUT_MS, readTimeoutMs = TS_READ_TIMEOUT_MS)
+    }
+    val d7001 = async {
+      httpStatus(
+        url7001Api,
+        bearerKey = apiKey,
+        connectTimeoutMs = TS_CONNECT_TIMEOUT_MS,
+        readTimeoutMs = TS_READ_TIMEOUT_MS,
+        requireBodyCheck = true,
+      )
+    }
+    val (code7000, rtt7000) = d7000.await()
+    var (code7001, rtt7001) = d7001.await()
+    val ok7000 = code7000 != null && code7000 in 200..399
+    var ok7001 = code7001 != null && (code7001 in 200..399 || code7001 == 401)
+    var authRequired = code7001 == 401
+    var authValid = code7001 != null && code7001 in 200..299
+
+    if (!ok7001) {
+      val (htmlCode, htmlRtt) = httpStatus(
+        url7001Html,
+        connectTimeoutMs = TS_CONNECT_TIMEOUT_MS,
+        readTimeoutMs = TS_READ_TIMEOUT_MS,
+      )
+      if (htmlCode != null && (htmlCode in 200..399 || htmlCode == 401)) {
+        ok7001 = true
+        rtt7001 = htmlRtt
+        authRequired = htmlCode == 401
+      }
+    }
+
+    val bestRtt = listOfNotNull(if (ok7000) rtt7000 else null, if (ok7001) rtt7001 else null).minOrNull() ?: 0L
+    TailscaleStatus(
+      host = host,
+      isFunnelDomain = funnel,
+      hasPort7000 = ok7000,
+      hasPort7001 = ok7001,
+      rttMs = bestRtt,
+      authRequired = authRequired,
+      authValid = authValid,
+    )
+  }
+
+  suspend fun quickReachable(
+    mode: ConnectionMode,
+    host: String,
+    port: Int,
+    apiKey: String = "",
+    timeoutMs: Int = 1100,
+  ): Boolean = withContext(Dispatchers.IO) {
+    val cleanHost = if (mode == ConnectionMode.TAILSCALE) normalizeTailscaleHost(host) else host.trim()
+    if (cleanHost.isEmpty()) return@withContext false
+
+    suspend fun checkPort(p: Int): Boolean {
+      val path = if (p == PORT_GRT_CONFIG) "/api/creep_fix" else "/"
+      val url = urlForEndpoint(mode, cleanHost, p, path)
+      val key = if (mode == ConnectionMode.TAILSCALE && p == PORT_GRT_CONFIG) apiKey else ""
+      val (code, _) = httpStatus(
+        url = url,
+        bearerKey = key,
+        connectTimeoutMs = timeoutMs,
+        readTimeoutMs = timeoutMs + 300,
+        requireBodyCheck = false,
+      )
+      return code != null && (code in 200..399 || code == 401)
+    }
+
+    if (checkPort(port)) return@withContext true
+    val other = if (port == PORT_CARROT_WEB) PORT_GRT_CONFIG else PORT_CARROT_WEB
+    checkPort(other)
   }
 
   suspend fun probeSingleIp(ip: String, isManual: Boolean = false): DiscoveredDevice = withContext(Dispatchers.IO) {
@@ -242,7 +541,7 @@ object NetworkScanner {
     val total = orderedTargets.size
 
     if (orderedTargets.isEmpty()) {
-      emit(scanning = false, scanned = 0, total = 0, error = "Wi-Fi 또는 핫스팟 연결을 찾지 못했습니다. 아래에 IP를 직접 입력해 보세요.")
+      emit(scanning = false, scanned = 0, total = 0, error = "Wi-Fi 또는 핫스팟 연결을 찾지 못했습니다. Tailscale 또는 아래 IP 직접 입력을 사용해 보세요.")
       return@withContext
     }
 
@@ -303,6 +602,6 @@ object NetworkScanner {
       }.awaitAll()
     }
 
-    emit(scanning = false, scanned = total, total = total)
+    emit(scanning = false, scanned = done.get(), total = total)
   }
 }
