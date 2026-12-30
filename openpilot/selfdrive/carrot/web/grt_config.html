@@ -1255,6 +1255,40 @@
     }
     .ts-agent-summary[data-tone="done"] { color: #4ade80; }
     .ts-agent-summary[data-tone="active"] { color: #fbbf24; }
+    .net-details {
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .net-details > summary {
+      padding: 12px 16px;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--cw-fg-subtle);
+      user-select: none;
+    }
+    .net-details > summary::-webkit-details-marker { display: none; }
+    .net-details > summary::after {
+      content: "열기 ▾";
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--cw-fg-muted);
+    }
+    .net-details[open] > summary::after { content: "접기 ▴"; }
+    .net-details > summary:hover { color: var(--cw-fg-default); }
+    .net-details__body {
+      border-top: 1px solid var(--cw-border-subtle);
+      background: rgba(0, 0, 0, 0.12);
+    }
+    .net-meta-line {
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+      word-break: break-all;
+    }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -1892,41 +1926,22 @@
       </section>
     </div>
 
-    <div id="panel-tailscale" class="tab-panel" hidden style="display:grid; gap:22px;">
-      <section class="section">
-        <div class="meta-grid">
-          <div class="meta-cell">
-            <div class="meta-cell__label">연결 상태</div>
-            <div class="meta-cell__value" id="ts-state">-</div>
-          </div>
-          <div class="meta-cell">
-            <div class="meta-cell__label">Tailscale IP</div>
-            <div class="meta-cell__value" id="ts-ip">-</div>
-          </div>
-          <div class="meta-cell">
-            <div class="meta-cell__label">호스트명</div>
-            <div class="meta-cell__value" id="ts-hostname-val">-</div>
-          </div>
-          <div class="meta-cell">
-            <div class="meta-cell__label">버전</div>
-            <div class="meta-cell__value" id="ts-version">-</div>
-          </div>
+    <div id="panel-tailscale" class="tab-panel" hidden style="display:grid; gap:18px;">
+      <div class="banner" id="ts-message-banner" hidden></div>
+      <div class="banner warn" id="ts-error-banner" hidden></div>
+      <div class="banner" id="ts-auth-banner" hidden>
+        <strong>브라우저 인증 대기 중:</strong> 아래 버튼을 눌러 Tailscale에서 이 기기를 승인하면 자동으로 연결됩니다.
+        <div class="util-row" style="margin-top:10px;">
+          <a class="btn btn-primary btn-sm" id="ts-auth-link" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Tailscale 로그인 열기 ↗</a>
+          <button type="button" class="btn btn-sm" id="btn-ts-copy-auth">링크 복사</button>
         </div>
-        <div class="banner" id="ts-message-banner" hidden></div>
-        <div class="banner warn" id="ts-error-banner" hidden></div>
-        <div class="banner" id="ts-auth-banner" hidden>
-          <strong>브라우저 인증 대기 중:</strong> 아래 버튼을 눌러 Tailscale에서 이 기기를 승인하면 자동으로 연결됩니다.<br />
-          <div class="util-row" style="margin-top:10px;">
-            <a class="btn btn-primary" id="ts-auth-link" href="#" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">Tailscale 로그인 열기 ↗</a>
-            <button type="button" class="btn" id="btn-ts-copy-auth">링크 복사</button>
-          </div>
-        </div>
-      </section>
+      </div>
 
+      <!-- 1. Tailscale 연결 -->
       <section class="lb-group lb-group--auto" id="ts-install-card">
         <div class="lb-group__head">
           <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">1. Tailscale 설치</h2>
+            <h2 class="lb-group__title">Tailscale 설치</h2>
             <span class="lb-group__tag lb-group__tag--auto">/data/tailscale</span>
           </div>
           <span class="section__hint">OS 업데이트 후에도 유지됨</span>
@@ -1934,12 +1949,11 @@
         <div class="settings-list">
           <div class="setting-row">
             <p class="row-desc">
-              기기 루트(<code>/</code>) 공간이 부족하므로 공식 ARM64 바이너리를 <strong><code>/data/tailscale/bin</code></strong>에 SHA-256 무결성 검증 후 설치합니다.
-              로그인 상태도 <code>/data/tailscale/state</code>에 영구 저장됩니다.
+              공식 ARM64 바이너리를 <code>/data/tailscale/bin</code>에 검증 후 설치합니다. (로그인 상태 영구 저장)
             </p>
-            <div class="util-row" style="margin-top:12px;">
-              <button type="button" class="btn btn-primary" id="btn-ts-install">Tailscale 설치</button>
-              <button type="button" class="btn" id="btn-ts-refresh-top">상태 새로고침</button>
+            <div class="util-row" style="margin-top:10px;">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ts-install">Tailscale 설치</button>
+              <button type="button" class="btn btn-sm" id="btn-ts-refresh-top">상태 새로고침</button>
             </div>
             <div class="ts-progress-wrap" id="ts-install-progress-wrap" hidden>
               <div class="ts-progress-head">
@@ -1958,13 +1972,13 @@
       <section class="lb-group lb-group--single" id="ts-control-card" data-tone="offline" hidden>
         <div class="lb-group__head">
           <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">Tailscale 연결 관리</h2>
+            <h2 class="lb-group__title">Tailscale 연결</h2>
             <span class="ts-status-pill" id="ts-status-pill" data-tone="offline">
               <span class="ts-status-dot"></span>
               <span id="ts-status-pill-text">확인 중...</span>
             </span>
           </div>
-          <span class="section__hint" id="ts-auto-hint">재부팅 자동 시작: -</span>
+          <span class="section__hint" id="ts-auto-hint">-</span>
         </div>
         <div class="ts-conn-hero" id="ts-conn-hero" data-tone="offline">
           <div class="ts-conn-hero__main">
@@ -1978,65 +1992,59 @@
         </div>
         <div class="settings-list">
           <div class="setting-row">
-            <label class="row-title" for="ts-input-hostname">기기 이름 (호스트명, 선택)</label>
-            <p class="row-desc">Tailscale 관리 화면에 표시될 이름입니다. 영문·숫자·하이픈(<code>-</code>)만 사용하세요.</p>
-            <input type="text" id="ts-input-hostname" maxlength="63" placeholder="예: grt-niro-ev" style="margin-top:8px;width:100%;max-width:340px;height:40px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13.5px;" />
-          </div>
-          <div class="setting-row">
-            <label class="row-title" for="ts-input-authkey">Auth Key (선택 · 비우면 브라우저 로그인)</label>
-            <p class="row-desc">
-              비워두고 <strong>연결 / 로그인 링크 받기</strong>를 누르면 브라우저 승인 링크가 표시됩니다. (권장)<br />
-              Auth Key를 입력한 경우에도 디스크·로그·화면에 저장되지 않고 1회 연결에만 사용됩니다.
-            </p>
-            <input type="password" id="ts-input-authkey" autocomplete="off" spellcheck="false" placeholder="tskey-auth-... (선택)" style="margin-top:8px;width:100%;max-width:420px;height:40px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13.5px;" />
-          </div>
-          <div class="setting-row setting-row--inline">
-            <div>
-              <div class="row-title">Tailscale SSH 허용<span class="row-key">--ssh</span></div>
-              <p class="row-desc">Tailscale ACL을 통해 별도 키 없이 SSH 접속을 허용합니다.</p>
-            </div>
-            <label class="switch" aria-label="Tailscale SSH 허용">
-              <input type="checkbox" id="sw-ts-ssh" />
-              <span class="switch__track"></span>
-            </label>
-          </div>
-          <div class="setting-row setting-row--inline">
-            <div>
-              <div class="row-title">Subnet 경로 수락<span class="row-key">--accept-routes</span></div>
-              <p class="row-desc">다른 Tailscale 기기가 광고하는 내부 네트워크 경로를 받아옵니다.</p>
-            </div>
-            <label class="switch" aria-label="Subnet 경로 수락">
-              <input type="checkbox" id="sw-ts-routes" />
-              <span class="switch__track"></span>
-            </label>
-          </div>
-          <div class="setting-row">
             <div class="util-row">
-              <button type="button" class="btn btn-primary" id="btn-ts-up">연결 / 로그인 링크 받기</button>
-              <button type="button" class="btn" id="btn-ts-down">연결 끊기</button>
-              <button type="button" class="btn btn-danger" id="btn-ts-logout">로그아웃</button>
-              <button type="button" class="btn" id="btn-ts-refresh">상태 새로고침</button>
+              <button type="button" class="btn btn-sm" id="btn-ts-copy-ip" hidden>IP 복사</button>
+              <button type="button" class="btn btn-sm" id="btn-ts-copy-ssh" hidden>SSH 복사</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ts-connect-quick" hidden>연결 / 로그인</button>
+              <button type="button" class="btn btn-sm" id="btn-ts-down">연결 끊기</button>
+              <button type="button" class="btn btn-sm" id="btn-ts-refresh">새로고침</button>
             </div>
           </div>
+          <details class="net-details" id="ts-adv-details">
+            <summary>연결 옵션 · 호스트명 · Auth Key · 로그아웃</summary>
+            <div class="net-details__body">
+              <div class="setting-row">
+                <label class="row-title" for="ts-input-hostname">기기 이름 (호스트명, 선택)</label>
+                <p class="row-desc">영문·숫자·하이픈(<code>-</code>)만 사용하세요.</p>
+                <input type="text" id="ts-input-hostname" maxlength="63" placeholder="예: grt-niro-ev" style="margin-top:8px;width:100%;max-width:340px;height:38px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13px;" />
+              </div>
+              <div class="setting-row">
+                <label class="row-title" for="ts-input-authkey">Auth Key (선택 · 비우면 브라우저 로그인)</label>
+                <p class="row-desc">디스크·로그에 저장되지 않고 1회 연결에만 사용됩니다.</p>
+                <input type="password" id="ts-input-authkey" autocomplete="off" spellcheck="false" placeholder="tskey-auth-... (선택)" style="margin-top:8px;width:100%;max-width:420px;height:38px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13px;" />
+              </div>
+              <div class="setting-row setting-row--inline">
+                <div>
+                  <div class="row-title">Tailscale SSH 허용<span class="row-key">--ssh</span></div>
+                  <p class="row-desc">Tailscale ACL로 키 없이 SSH 접속을 허용합니다.</p>
+                </div>
+                <label class="switch" aria-label="Tailscale SSH 허용">
+                  <input type="checkbox" id="sw-ts-ssh" />
+                  <span class="switch__track"></span>
+                </label>
+              </div>
+              <div class="setting-row setting-row--inline">
+                <div>
+                  <div class="row-title">Subnet 경로 수락<span class="row-key">--accept-routes</span></div>
+                  <p class="row-desc">다른 기기가 광고하는 내부망 경로를 받아옵니다.</p>
+                </div>
+                <label class="switch" aria-label="Subnet 경로 수락">
+                  <input type="checkbox" id="sw-ts-routes" />
+                  <span class="switch__track"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="util-row">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-ts-up">연결 / 로그인 링크 받기</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-ts-logout">로그아웃</button>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
-      <section class="section" id="ts-access-card" hidden>
-        <div class="section__header">
-          <h2 class="section__title">원격 접속 주소</h2>
-          <span class="section__hint" id="ts-dns-val">-</span>
-        </div>
-        <div class="settings-list">
-          <div class="setting-row">
-            <p class="row-desc" id="ts-access-summary">-</p>
-            <div class="util-row" style="margin-top:10px;">
-              <button type="button" class="btn" id="btn-ts-copy-ip">IP 복사</button>
-              <button type="button" class="btn" id="btn-ts-copy-ssh">SSH 명령 복사</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
+      <!-- 2. 에이전트 연결 (단계별 안내 + 프롬프트 + API 키 통합) -->
       <section class="lb-group lb-group--single" id="ts-agent-card">
         <div class="lb-group__head">
           <div class="lb-group__titlewrap">
@@ -2054,9 +2062,9 @@
                   <span class="ts-step__title">Tailscale 설치 및 로그인</span>
                   <span class="ts-step__badge" id="ts-step-1-badge">확인 중</span>
                 </div>
-                <p class="row-desc" id="ts-step-1-desc">먼저 위에서 Tailscale을 설치하고 기기를 로그인·연결하세요.</p>
+                <p class="row-desc" id="ts-step-1-desc">위 카드에서 설치·로그인을 완료하세요.</p>
                 <div class="ts-step__actions">
-                  <button type="button" class="btn btn-sm" id="btn-agent-goto-ts">연결 관리로 이동</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-goto-ts" hidden>위 설정 열기</button>
                 </div>
               </div>
             </div>
@@ -2068,14 +2076,13 @@
                   <span class="ts-step__title">외부 HTTPS 주소(Funnel) 열기</span>
                   <span class="ts-step__badge" id="ts-step-2-badge">대기 중</span>
                 </div>
-                <p class="row-desc" id="ts-step-2-desc">에이전트가 외부에서 접근할 수 있도록 7001 포트를 HTTPS Funnel로 엽니다. (Bearer 키로 보호됨)</p>
+                <p class="row-desc" id="ts-step-2-desc">7001 포트를 HTTPS Funnel로 엽니다. (Bearer 키로 보호됨)</p>
                 <div class="ts-step__url" id="ts-step-2-url" hidden></div>
                 <div class="ts-step__actions">
                   <button type="button" class="btn btn-primary btn-sm" id="btn-agent-funnel-on">Funnel 켜기 (7001)</button>
-                  <button type="button" class="btn btn-sm" id="btn-agent-funnel-off" hidden>Funnel 끄기</button>
                   <button type="button" class="btn btn-sm" id="btn-agent-copy-url" hidden>주소 복사</button>
-                  <a class="btn btn-primary btn-sm" id="btn-agent-funnel-approve" href="#" target="_blank" rel="noopener noreferrer" hidden>Funnel 승인 열기</a>
-                  <button type="button" class="btn btn-sm" id="btn-agent-funnel-refresh">상태 확인</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-funnel-off" hidden>Funnel 끄기</button>
+                  <a class="btn btn-primary btn-sm" id="btn-agent-funnel-approve" href="#" target="_blank" rel="noopener noreferrer" hidden style="text-decoration:none;">Funnel 승인 열기</a>
                 </div>
               </div>
             </div>
@@ -2084,13 +2091,24 @@
               <div class="ts-step__num" id="ts-step-3-num">3</div>
               <div class="ts-step__body">
                 <div class="ts-step__head">
-                  <span class="ts-step__title">에이전트에 연결 프롬프트 보내기</span>
+                  <span class="ts-step__title">연결 프롬프트 보내기</span>
                   <span class="ts-step__badge" id="ts-step-3-badge">대기 중</span>
                 </div>
-                <p class="row-desc">아래 <strong>연결 프롬프트 복사</strong>를 눌러 다른 에이전트에 붙여넣으세요. 주소·인증 방식·401/200 검증 절차·API 목록이 자동으로 들어갑니다. (기본: 키 미포함)</p>
+                <p class="row-desc">다른 에이전트에 붙여넣으면 주소·인증·검증 절차·API 목록을 자동으로 파악합니다. (기본: 키 미포함)</p>
                 <div class="ts-step__actions">
-                  <button type="button" class="btn btn-primary btn-sm" id="btn-agent-copy-prompt">연결 프롬프트 복사</button>
-                  <button type="button" class="btn btn-sm" id="btn-agent-preview-prompt">프롬프트 보기 · 키 포함 설정</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-agent-copy-prompt">프롬프트 복사</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-preview-prompt">미리보기 · 키 포함</button>
+                </div>
+                <div class="api-reveal-box" id="agent-prompt-box" hidden>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--cw-fg-subtle);cursor:pointer;">
+                      <input type="checkbox" id="sw-prompt-include-key" />
+                      <span>실제 API 키 포함 <strong style="color:var(--cw-danger-fg);">(주의)</strong></span>
+                    </label>
+                    <button type="button" class="btn btn-sm" id="btn-prompt-hide">숨기기</button>
+                  </div>
+                  <div id="agent-prompt-note" class="row-desc">권장 모드: API 키는 제외되어 있습니다.</div>
+                  <textarea id="agent-prompt-ta" class="agent-prompt-ta" readonly spellcheck="false"></textarea>
                 </div>
               </div>
             </div>
@@ -2099,38 +2117,79 @@
               <div class="ts-step__num" id="ts-step-4-num">4</div>
               <div class="ts-step__body">
                 <div class="ts-step__head">
-                  <span class="ts-step__title">API 키 전달 (보안 카드) 및 연결 완료</span>
+                  <span class="ts-step__title">API 키 전달 (보안 카드)</span>
                   <span class="ts-step__badge" id="ts-step-4-badge">확인 중</span>
                 </div>
-                <p class="row-desc" id="ts-step-4-desc">다른 에이전트가 보안 카드를 띄우면 아래 <strong>API 키 복사</strong>를 눌러 붙여넣으세요. 에이전트가 401 차단 → 200 연결 확인 후 상태를 알려줍니다.</p>
+                <p class="row-desc" id="ts-step-4-desc">보안 카드가 뜨면 키를 복사해 붙여넣으세요.</p>
                 <div class="ts-step__actions">
-                  <button type="button" class="btn btn-sm" id="btn-agent-copy-key">API 키 복사</button>
-                  <button type="button" class="btn btn-sm" id="btn-agent-goto-token">키 보기 · 교체로 이동</button>
+                  <button type="button" class="btn btn-sm" id="btn-token-copy">API 키 복사</button>
+                  <button type="button" class="btn btn-sm" id="btn-token-reveal">키 보기</button>
+                </div>
+                <div class="api-reveal-box" id="api-token-reveal-box" hidden>
+                  <div id="api-token-reveal-note" class="row-desc">보안 카드에만 붙여넣고 사용 후 숨기세요.</div>
+                  <code id="api-token-reveal-val" style="font-family:var(--cw-mono);font-size:12.5px;color:var(--cw-fg-default);word-break:break-all;user-select:all;"></code>
+                  <div class="util-row">
+                    <button type="button" class="btn btn-sm" id="btn-token-copy-revealed">복사</button>
+                    <button type="button" class="btn btn-sm" id="btn-token-hide">숨기기</button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+
+          <details class="net-details" id="api-token-details">
+            <summary>API 키 상세 · 새 키 발급(교체)</summary>
+            <div class="net-details__body">
+              <div class="setting-row">
+                <p class="row-desc">
+                  기동 시 키가 없으면 자동 발급되며(<code>0600</code>), 집 Wi-Fi에서는 키 없이 바로 열립니다.
+                  유출 의심 시 즉시 교체하면 기존 키는 바로 무효화됩니다.
+                </p>
+                <div class="kv-grid" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 16px;">
+                  <div>
+                    <div class="row-desc">상태</div>
+                    <div id="api-token-hint" class="net-meta-line">확인 중...</div>
+                  </div>
+                  <div>
+                    <div class="row-desc">미리보기</div>
+                    <div id="api-token-preview" class="net-meta-line" style="font-weight:700;color:var(--cw-fg-default);">-</div>
+                  </div>
+                  <div>
+                    <div class="row-desc">마지막 발급</div>
+                    <div id="api-token-updated" class="net-meta-line">-</div>
+                  </div>
+                  <div>
+                    <div class="row-desc">경로</div>
+                    <div id="api-token-path" class="net-meta-line">/data/carrot/state/agent_api_token</div>
+                  </div>
+                </div>
+                <div class="util-row" style="margin-top:12px;">
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-token-rotate">새 API 키 발급 (교체)</button>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </section>
 
+      <!-- 3. 데이터 과금 방지 -->
       <section class="lb-group lb-group--auto" id="wifi-metered-card">
         <div class="lb-group__head">
           <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">데이터 과금 방지 (종량제 설정)</h2>
+            <h2 class="lb-group__title">데이터 과금 방지</h2>
             <span class="lb-group__tag lb-group__tag--auto">Metered</span>
           </div>
           <span class="section__hint" id="wifi-metered-hint">상태 확인 중...</span>
         </div>
         <div class="settings-list">
           <div class="setting-row">
-            <p class="row-desc">
-              Wi-Fi별로 3단계 모드를 선택할 수 있습니다. (<code>/data/etc/netplan</code> 저장 · 재부팅 유지)<br />
-              <strong>일반</strong>: 무제한 ·
-              <strong>과금 방지</strong>: 인터넷/SSH/Tailscale 유지 + 대용량 업로드·업데이트만 차단 ·
-              <strong>외부망 차단</strong>: 같은 내부망만 허용 + 기본 경로·DNS 차단 (과금 방지 포함, LTE로 자동 우회)
-            </p>
-            <div class="util-row" style="margin-top:10px;">
-              <button type="button" class="btn" id="btn-wifi-refresh">상태 새로고침</button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <p class="row-desc" style="margin:0;">
+                <strong>과금 방지</strong>는 대용량 업로드·업데이트만 차단, <strong>외부망 차단</strong>은 내부망만 허용하고 LTE로 우회합니다.
+              </p>
+              <button type="button" class="btn btn-sm" id="btn-wifi-refresh">새로고침</button>
+            </div>
+            <div class="util-row" style="margin-top:8px;gap:12px;">
               <span class="section__hint" id="wifi-route-hint">경로: -</span>
               <span class="section__hint" id="wifi-ppp-hint">-</span>
             </div>
@@ -2138,7 +2197,7 @@
           <div class="setting-row setting-row--inline">
             <div>
               <div class="row-title">LTE(SIM) 과금 방지<span class="row-key">GsmMetered</span></div>
-              <p class="row-desc">모바일 데이터(<code>ppp0</code>) 사용 시 대용량 업로드·자동 업데이트를 막습니다. (기본 켜짐)</p>
+              <p class="row-desc">모바일 데이터(<code>ppp0</code>)의 대용량 업로드·자동 업데이트를 막습니다.</p>
             </div>
             <label class="switch" aria-label="LTE(SIM) 과금 방지">
               <input type="checkbox" id="sw-gsm-metered" />
@@ -2146,71 +2205,6 @@
             </label>
           </div>
           <div id="wifi-metered-list"></div>
-        </div>
-      </section>
-
-      <section class="lb-group lb-group--single" id="api-token-card">
-        <div class="lb-group__head">
-          <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">Bearer API 키 관리</h2>
-            <span class="lb-group__tag">자동 발급</span>
-          </div>
-          <span class="section__hint" id="api-token-hint">확인 중...</span>
-        </div>
-        <div class="settings-list">
-          <div class="setting-row">
-            <p class="row-desc">
-              서버 시작 시 API 키 파일이 없거나 24자 미만이면 자동으로 생성합니다. (권한 <code>0600</code>)<br />
-              외부 에이전트에는 아래 <strong>키 복사</strong>로 전달하고, 유출이 의심되면 즉시 <strong>새 키 발급(교체)</strong>을 누르세요. (기존 키는 즉시 무효화됩니다.)
-            </p>
-            <div class="kv-grid" style="margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 16px;">
-              <div>
-                <div class="row-desc">마스킹 미리보기</div>
-                <div id="api-token-preview" style="font-family:var(--cw-mono);font-size:13px;font-weight:700;color:var(--cw-fg-default);">-</div>
-              </div>
-              <div>
-                <div class="row-desc">마지막 발급 시각</div>
-                <div id="api-token-updated" style="font-family:var(--cw-mono);font-size:13px;color:var(--cw-fg-default);">-</div>
-              </div>
-              <div>
-                <div class="row-desc">저장 경로</div>
-                <div id="api-token-path" style="font-family:var(--cw-mono);font-size:12px;color:var(--cw-fg-subtle);word-break:break-all;">/data/carrot/state/agent_api_token</div>
-              </div>
-            </div>
-            <div class="util-row" style="margin-top:12px;">
-              <button type="button" class="btn" id="btn-token-reveal">현재 키 보기</button>
-              <button type="button" class="btn" id="btn-token-copy">키 복사</button>
-              <button type="button" class="btn btn-danger" id="btn-token-rotate">새 API 키 발급 (교체)</button>
-            </div>
-            <div class="api-reveal-box" id="api-token-reveal-box" hidden>
-              <div id="api-token-reveal-note" class="row-desc">보안 주의: 외부에 노출되지 않도록 보안 카드에만 붙여넣으세요.</div>
-              <code id="api-token-reveal-val" style="font-family:var(--cw-mono);font-size:12.5px;color:var(--cw-fg-default);word-break:break-all;user-select:all;"></code>
-              <div class="util-row">
-                <button type="button" class="btn btn-sm" id="btn-token-copy-revealed">복사</button>
-                <button type="button" class="btn btn-sm" id="btn-token-hide">숨기기</button>
-              </div>
-            </div>
-          </div>
-          <div class="setting-row">
-            <div class="row-title">에이전트 연결 프롬프트 생성</div>
-            <p class="row-desc">
-              다른 에이전트에 그대로 붙여넣으면 접속 주소·인증 방식·연결 검증·API 목록을 파악해 자동으로 연결합니다.<br />
-              기본값은 <strong>키 미포함</strong>(권장: 키는 보안 카드로 별도 전달)이며, 필요 시 실제 키를 포함해 복사할 수 있습니다.
-            </p>
-            <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--cw-fg-subtle);cursor:pointer;">
-              <input type="checkbox" id="sw-prompt-include-key" />
-              <span>프롬프트에 실제 API 키 포함 <strong style="color:var(--cw-danger-fg);">(보안 주의)</strong></span>
-            </label>
-            <div class="util-row" style="margin-top:10px;">
-              <button type="button" class="btn btn-primary" id="btn-prompt-build">프롬프트 생성 / 보기</button>
-              <button type="button" class="btn" id="btn-prompt-copy">프롬프트 복사</button>
-              <button type="button" class="btn" id="btn-prompt-hide" hidden>숨기기</button>
-            </div>
-            <div class="api-reveal-box" id="agent-prompt-box" hidden>
-              <div id="agent-prompt-note" class="row-desc">권장 모드: API 키는 제외되어 있습니다. 다른 에이전트의 보안 카드로 키를 별도 전달하세요.</div>
-              <textarea id="agent-prompt-ta" class="agent-prompt-ta" readonly spellcheck="false"></textarea>
-            </div>
-          </div>
         </div>
       </section>
     </div>
@@ -4517,13 +4511,10 @@
       const isPending = busy || !!data.auth_url || ["NeedsLogin", "NeedsMachineAuth", "Starting", "NoState"].includes(stateKey);
       const tone = isConnected ? "connected" : (isPending ? "pending" : "offline");
 
-      const stateEl = document.getElementById("ts-state");
-      stateEl.textContent = stateLabel;
-      stateEl.dataset.tone = tone;
-      document.getElementById("ts-ip").textContent = ip4 || "-";
-      document.getElementById("ts-hostname-val").textContent = data.hostname || "-";
-      document.getElementById("ts-version").textContent = data.version || "-";
-      document.getElementById("ts-auto-hint").textContent = `재부팅 자동 시작: ${data.auto_start ? "켜짐" : "꺼짐"}`;
+      const metaParts = [];
+      if (data.version) metaParts.push(`v${data.version}`);
+      metaParts.push(`자동 시작 ${data.auto_start ? "켜짐" : "꺼짐"}`);
+      document.getElementById("ts-auto-hint").textContent = metaParts.join(" · ");
 
       const ctrlCard = document.getElementById("ts-control-card");
       ctrlCard.dataset.tone = tone;
@@ -4617,22 +4608,23 @@
         authBanner.hidden = true;
       }
 
-      const accessCard = document.getElementById("ts-access-card");
-      if (stateKey === "Running" && ip4) {
-        document.getElementById("ts-dns-val").textContent = data.dns_name || data.tailnet || "-";
-        document.getElementById("ts-access-summary").textContent =
-          `Carrot Web: http://${ip4}:7000  |  GRT Config: http://${ip4}:7001  |  SSH: ssh comma@${ip4}`;
-        accessCard.hidden = false;
-      } else {
-        accessCard.hidden = true;
-      }
+      const copyIpBtn = document.getElementById("btn-ts-copy-ip");
+      const copySshBtn = document.getElementById("btn-ts-copy-ssh");
+      const quickConnectBtn = document.getElementById("btn-ts-connect-quick");
+      const showAccess = stateKey === "Running" && !!ip4;
+      if (copyIpBtn) copyIpBtn.hidden = !showAccess;
+      if (copySshBtn) copySshBtn.hidden = !showAccess;
+      if (quickConnectBtn) quickConnectBtn.hidden = isConnected;
 
-      ["btn-ts-install", "btn-ts-up", "btn-ts-down", "btn-ts-logout"].forEach((id) => {
+      ["btn-ts-install", "btn-ts-up", "btn-ts-down", "btn-ts-logout", "btn-ts-connect-quick"].forEach((id) => {
         const b = document.getElementById(id);
         if (b) b.disabled = busy;
       });
       const downBtn = document.getElementById("btn-ts-down");
-      if (downBtn) downBtn.disabled = busy || stateKey !== "Running";
+      if (downBtn) {
+        downBtn.hidden = stateKey !== "Running";
+        downBtn.disabled = busy || stateKey !== "Running";
+      }
 
       const needPoll = busy || !!data.auth_url || stateKey === "Starting" || stateKey === "NoState";
       if (needPoll) scheduleTsPoll(busy && data.action === "install" ? 500 : 2000);
@@ -5080,15 +5072,18 @@
       const tokenReady = !!(agentTokenMeta && agentTokenMeta.configured);
 
       // Step 1: Tailscale installed & Running
+      const gotoTsBtn = document.getElementById("btn-agent-goto-ts");
       if (connected) {
         setStepState(1, "done", "완료");
         document.getElementById("ts-step-1-desc").textContent =
-          `연결됨 · ${ts.dns_name || ts.hostname || "Tailscale"}${ts.tailnet ? ` (${ts.tailnet})` : ""}`;
+          `${ts.dns_name || ts.hostname || "Tailscale"} 연결됨`;
+        if (gotoTsBtn) gotoTsBtn.hidden = true;
       } else {
         setStepState(1, "active", installed ? "로그인 필요" : "설치 필요");
         document.getElementById("ts-step-1-desc").textContent = installed
-          ? "위 'Tailscale 연결 관리'에서 '연결 / 로그인 링크 받기'를 눌러 로그인하세요."
-          : "먼저 위 'Tailscale 설치' 버튼을 눌러 기기에 설치하세요.";
+          ? "위 '연결 / 로그인'을 눌러 기기를 연결하세요."
+          : "위에서 Tailscale을 먼저 설치하세요.";
+        if (gotoTsBtn) gotoTsBtn.hidden = false;
       }
 
       // Step 2: Funnel enabled on 7001
@@ -5338,26 +5333,12 @@
         generateAgentPrompt(true).catch((err) => showToast(`프롬프트 갱신 실패: ${err.message}`, true));
       }
     });
-    document.getElementById("btn-prompt-build").addEventListener("click", async () => {
-      try {
-        const { resolved } = await generateAgentPrompt(true);
-        if (!resolved) showToast("Tailscale 주소를 아직 가져오지 못해 기본 형식으로 표시했습니다.", true);
-      } catch (err) {
-        showToast(`프롬프트 생성 실패: ${err.message}`, true);
-      }
-    });
-    document.getElementById("btn-prompt-copy").addEventListener("click", async () => {
-      try {
-        const { text, includeKey, resolved } = await generateAgentPrompt(true);
-        copyPlainText(text, includeKey ? "에이전트 연결 프롬프트(키 포함)" : "에이전트 연결 프롬프트");
-        if (!resolved) showToast("Tailscale 주소를 확인한 뒤 <기기명> 부분을 바꿔 주세요.", true);
-      } catch (err) {
-        showToast(`프롬프트 복사 실패: ${err.message}`, true);
-      }
-    });
     document.getElementById("btn-prompt-hide").addEventListener("click", hideAgentPrompt);
 
     // Step-by-step agent connection card actions
+    document.getElementById("btn-ts-connect-quick").addEventListener("click", () => {
+      document.getElementById("btn-ts-up").click();
+    });
     document.getElementById("btn-agent-goto-ts").addEventListener("click", () => {
       const target = (tsState && tsState.installed)
         ? document.getElementById("ts-control-card")
@@ -5400,7 +5381,6 @@
       if (resolved) copyPlainText(url, "Funnel 주소");
       else showToast("Funnel 주소를 아직 확인하지 못했습니다.", true);
     });
-    document.getElementById("btn-agent-funnel-refresh").addEventListener("click", () => loadTailscale());
     document.getElementById("btn-agent-copy-prompt").addEventListener("click", async () => {
       try {
         const { text, includeKey, resolved } = await generateAgentPrompt(true);
@@ -5411,20 +5391,16 @@
       }
     });
     document.getElementById("btn-agent-preview-prompt").addEventListener("click", async () => {
+      const box = document.getElementById("agent-prompt-box");
+      if (box && !box.hidden) {
+        hideAgentPrompt();
+        return;
+      }
       try {
         await generateAgentPrompt(true);
-        const box = document.getElementById("agent-prompt-box");
-        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
       } catch (err) {
         showToast(`프롬프트 표시 실패: ${err.message}`, true);
       }
-    });
-    document.getElementById("btn-agent-copy-key").addEventListener("click", () => {
-      document.getElementById("btn-token-copy").click();
-    });
-    document.getElementById("btn-agent-goto-token").addEventListener("click", () => {
-      const card = document.getElementById("api-token-card");
-      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
     });
 
     function loadAllTabs() {
