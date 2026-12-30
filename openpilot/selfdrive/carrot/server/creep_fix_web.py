@@ -1110,6 +1110,18 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 500)
       return
 
+    if path == "/api/tailscale/funnel":
+      body = self._read_json_body()
+      if body is None:
+        return
+      if not isinstance(body.get("enabled"), bool):
+        self._send_json({"ok": False, "error": "enabled boolean required"}, status=400)
+        return
+      ok, msg = _TAILSCALE.set_funnel(body["enabled"])
+      status = 200 if ok else 400
+      self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=status)
+      return
+
     if path == "/api/wifi_metered":
       body = self._read_json_body()
       if body is None:

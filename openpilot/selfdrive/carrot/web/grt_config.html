@@ -877,6 +877,7 @@
     .tab-panel[hidden],
     .lb-group[hidden],
     .section[hidden],
+    .btn[hidden],
     .ts-progress-wrap[hidden] { display: none !important; }
     .ts-progress-wrap {
       margin-top: 14px;
@@ -1158,6 +1159,102 @@
       resize: vertical;
       box-sizing: border-box;
     }
+    .ts-steps {
+      display: grid;
+    }
+    .ts-step {
+      padding: 14px 16px;
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .ts-step + .ts-step {
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .ts-step__num {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 800;
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-subtle);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .ts-step[data-state="done"] .ts-step__num {
+      border-color: rgba(74, 222, 128, 0.55);
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .ts-step[data-state="active"] .ts-step__num {
+      border-color: rgba(245, 131, 79, 0.65);
+      background: rgba(245, 131, 79, 0.18);
+      color: #fdba74;
+    }
+    .ts-step__body {
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+    .ts-step__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ts-step__title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+    }
+    .ts-step__badge {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: var(--cw-radius-full);
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+    }
+    .ts-step[data-state="done"] .ts-step__badge {
+      border-color: rgba(74, 222, 128, 0.45);
+      background: rgba(34, 197, 94, 0.14);
+      color: #4ade80;
+    }
+    .ts-step[data-state="active"] .ts-step__badge {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.14);
+      color: #fcd34d;
+    }
+    .ts-step__url {
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      color: var(--cw-fg-default);
+      word-break: break-all;
+      background: var(--cw-bg-inset);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: var(--cw-radius-md);
+      padding: 6px 10px;
+    }
+    .ts-step__url[hidden] { display: none !important; }
+    .ts-step__actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+    .ts-agent-summary[data-tone="done"] { color: #4ade80; }
+    .ts-agent-summary[data-tone="active"] { color: #fbbf24; }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -1935,6 +2032,82 @@
             <div class="util-row" style="margin-top:10px;">
               <button type="button" class="btn" id="btn-ts-copy-ip">IP 복사</button>
               <button type="button" class="btn" id="btn-ts-copy-ssh">SSH 명령 복사</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="lb-group lb-group--single" id="ts-agent-card">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">에이전트 연결</h2>
+            <span class="lb-group__tag">단계별 안내</span>
+          </div>
+          <span class="section__hint ts-agent-summary" id="ts-agent-summary">상태 확인 중...</span>
+        </div>
+        <div class="settings-list">
+          <div class="ts-steps">
+            <div class="ts-step" id="ts-step-1" data-state="waiting">
+              <div class="ts-step__num" id="ts-step-1-num">1</div>
+              <div class="ts-step__body">
+                <div class="ts-step__head">
+                  <span class="ts-step__title">Tailscale 설치 및 로그인</span>
+                  <span class="ts-step__badge" id="ts-step-1-badge">확인 중</span>
+                </div>
+                <p class="row-desc" id="ts-step-1-desc">먼저 위에서 Tailscale을 설치하고 기기를 로그인·연결하세요.</p>
+                <div class="ts-step__actions">
+                  <button type="button" class="btn btn-sm" id="btn-agent-goto-ts">연결 관리로 이동</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ts-step" id="ts-step-2" data-state="waiting">
+              <div class="ts-step__num" id="ts-step-2-num">2</div>
+              <div class="ts-step__body">
+                <div class="ts-step__head">
+                  <span class="ts-step__title">외부 HTTPS 주소(Funnel) 열기</span>
+                  <span class="ts-step__badge" id="ts-step-2-badge">대기 중</span>
+                </div>
+                <p class="row-desc" id="ts-step-2-desc">에이전트가 외부에서 접근할 수 있도록 7001 포트를 HTTPS Funnel로 엽니다. (Bearer 키로 보호됨)</p>
+                <div class="ts-step__url" id="ts-step-2-url" hidden></div>
+                <div class="ts-step__actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-agent-funnel-on">Funnel 켜기 (7001)</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-funnel-off" hidden>Funnel 끄기</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-copy-url" hidden>주소 복사</button>
+                  <a class="btn btn-primary btn-sm" id="btn-agent-funnel-approve" href="#" target="_blank" rel="noopener noreferrer" hidden>Funnel 승인 열기</a>
+                  <button type="button" class="btn btn-sm" id="btn-agent-funnel-refresh">상태 확인</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ts-step" id="ts-step-3" data-state="waiting">
+              <div class="ts-step__num" id="ts-step-3-num">3</div>
+              <div class="ts-step__body">
+                <div class="ts-step__head">
+                  <span class="ts-step__title">에이전트에 연결 프롬프트 보내기</span>
+                  <span class="ts-step__badge" id="ts-step-3-badge">대기 중</span>
+                </div>
+                <p class="row-desc">아래 <strong>연결 프롬프트 복사</strong>를 눌러 다른 에이전트에 붙여넣으세요. 주소·인증 방식·401/200 검증 절차·API 목록이 자동으로 들어갑니다. (기본: 키 미포함)</p>
+                <div class="ts-step__actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-agent-copy-prompt">연결 프롬프트 복사</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-preview-prompt">프롬프트 보기 · 키 포함 설정</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ts-step" id="ts-step-4" data-state="waiting">
+              <div class="ts-step__num" id="ts-step-4-num">4</div>
+              <div class="ts-step__body">
+                <div class="ts-step__head">
+                  <span class="ts-step__title">API 키 전달 (보안 카드) 및 연결 완료</span>
+                  <span class="ts-step__badge" id="ts-step-4-badge">확인 중</span>
+                </div>
+                <p class="row-desc" id="ts-step-4-desc">다른 에이전트가 보안 카드를 띄우면 아래 <strong>API 키 복사</strong>를 눌러 붙여넣으세요. 에이전트가 401 차단 → 200 연결 확인 후 상태를 알려줍니다.</p>
+                <div class="ts-step__actions">
+                  <button type="button" class="btn btn-sm" id="btn-agent-copy-key">API 키 복사</button>
+                  <button type="button" class="btn btn-sm" id="btn-agent-goto-token">키 보기 · 교체로 이동</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -4464,6 +4637,8 @@
       const needPoll = busy || !!data.auth_url || stateKey === "Starting" || stateKey === "NoState";
       if (needPoll) scheduleTsPoll(busy && data.action === "install" ? 500 : 2000);
       else stopTsPoll();
+
+      renderAgentConnectGuide();
     }
 
     async function loadTailscale(silent = false) {
@@ -4859,6 +5034,7 @@
     window.addEventListener("pagehide", flushAllPendingKeepalive);
 
     // --- Bearer API token management ---
+    let agentTokenMeta = null;
     function formatTokenTs(ts) {
       if (!ts) return "-";
       try {
@@ -4868,6 +5044,7 @@
       }
     }
     function renderAgentTokenMeta(data) {
+      agentTokenMeta = data;
       const hint = document.getElementById("api-token-hint");
       const preview = document.getElementById("api-token-preview");
       const updated = document.getElementById("api-token-updated");
@@ -4879,6 +5056,119 @@
       if (preview) preview.textContent = data.preview || "-";
       if (updated) updated.textContent = formatTokenTs(data.updated_at);
       if (pathEl && data.path) pathEl.textContent = data.path;
+      renderAgentConnectGuide();
+    }
+    function setStepState(num, state, badgeText) {
+      const el = document.getElementById(`ts-step-${num}`);
+      const numEl = document.getElementById(`ts-step-${num}-num`);
+      const badgeEl = document.getElementById(`ts-step-${num}-badge`);
+      if (el) el.dataset.state = state;
+      if (numEl) numEl.textContent = state === "done" ? "✓" : String(num);
+      if (badgeEl) badgeEl.textContent = badgeText;
+    }
+    function renderAgentConnectGuide() {
+      const card = document.getElementById("ts-agent-card");
+      if (!card) return;
+      const ts = tsState || {};
+      const installed = !!ts.installed;
+      const connected = installed && ts.backend_state === "Running";
+      const funnelOn = connected && !!ts.funnel_enabled;
+      const funnelUrl = funnelOn
+        ? (ts.funnel_url || (ts.dns_name ? `https://${String(ts.dns_name).replace(/\.+$/, "")}` : ""))
+        : "";
+      const approvalUrl = (!funnelOn && ts.funnel_approval_url) ? ts.funnel_approval_url : "";
+      const tokenReady = !!(agentTokenMeta && agentTokenMeta.configured);
+
+      // Step 1: Tailscale installed & Running
+      if (connected) {
+        setStepState(1, "done", "완료");
+        document.getElementById("ts-step-1-desc").textContent =
+          `연결됨 · ${ts.dns_name || ts.hostname || "Tailscale"}${ts.tailnet ? ` (${ts.tailnet})` : ""}`;
+      } else {
+        setStepState(1, "active", installed ? "로그인 필요" : "설치 필요");
+        document.getElementById("ts-step-1-desc").textContent = installed
+          ? "위 'Tailscale 연결 관리'에서 '연결 / 로그인 링크 받기'를 눌러 로그인하세요."
+          : "먼저 위 'Tailscale 설치' 버튼을 눌러 기기에 설치하세요.";
+      }
+
+      // Step 2: Funnel enabled on 7001
+      const urlEl = document.getElementById("ts-step-2-url");
+      const btnOn = document.getElementById("btn-agent-funnel-on");
+      const btnOff = document.getElementById("btn-agent-funnel-off");
+      const btnCopyUrl = document.getElementById("btn-agent-copy-url");
+      const btnApprove = document.getElementById("btn-agent-funnel-approve");
+      if (funnelOn) {
+        setStepState(2, "done", "열림");
+        document.getElementById("ts-step-2-desc").textContent =
+          "외부 HTTPS 주소가 열려 있으며 모든 API 요청은 Bearer 키로 보호됩니다.";
+        if (urlEl) {
+          urlEl.textContent = `${funnelUrl}  →  http://127.0.0.1:7001`;
+          urlEl.hidden = false;
+        }
+        if (btnOn) btnOn.hidden = true;
+        if (btnOff) btnOff.hidden = false;
+        if (btnCopyUrl) btnCopyUrl.hidden = !funnelUrl;
+        if (btnApprove) btnApprove.hidden = true;
+      } else if (approvalUrl) {
+        setStepState(2, "active", "승인 필요");
+        document.getElementById("ts-step-2-desc").textContent =
+          "아래 'Funnel 승인 열기'를 눌러 Tailscale 관리 화면에서 HTTPS·Funnel을 허용한 뒤 '상태 확인'을 누르세요.";
+        if (urlEl) urlEl.hidden = true;
+        if (btnOn) { btnOn.hidden = false; btnOn.disabled = !connected; }
+        if (btnOff) btnOff.hidden = true;
+        if (btnCopyUrl) btnCopyUrl.hidden = true;
+        if (btnApprove) { btnApprove.href = approvalUrl; btnApprove.hidden = false; }
+      } else if (connected) {
+        setStepState(2, "active", "꺼짐");
+        document.getElementById("ts-step-2-desc").textContent =
+          "아래 'Funnel 켜기 (7001)' 버튼을 누르면 외부 HTTPS 주소가 바로 열립니다.";
+        if (urlEl) urlEl.hidden = true;
+        if (btnOn) { btnOn.hidden = false; btnOn.disabled = false; }
+        if (btnOff) btnOff.hidden = true;
+        if (btnCopyUrl) btnCopyUrl.hidden = true;
+        if (btnApprove) btnApprove.hidden = true;
+      } else {
+        setStepState(2, "waiting", "대기 중");
+        document.getElementById("ts-step-2-desc").textContent =
+          "1단계(Tailscale 연결)가 완료되면 Funnel을 켤 수 있습니다.";
+        if (urlEl) urlEl.hidden = true;
+        if (btnOn) { btnOn.hidden = false; btnOn.disabled = true; }
+        if (btnOff) btnOff.hidden = true;
+        if (btnCopyUrl) btnCopyUrl.hidden = true;
+        if (btnApprove) btnApprove.hidden = true;
+      }
+
+      // Step 3: Prompt ready
+      if (connected && funnelOn) {
+        setStepState(3, "active", "전달 준비 완료");
+      } else {
+        setStepState(3, "waiting", "대기 중");
+      }
+      const btnPrompt = document.getElementById("btn-agent-copy-prompt");
+      if (btnPrompt) btnPrompt.disabled = false;
+
+      // Step 4: Token status
+      if (tokenReady) {
+        setStepState(4, (connected && funnelOn) ? "done" : "waiting", `키 준비됨 (${agentTokenMeta.length}자)`);
+        document.getElementById("ts-step-4-desc").textContent =
+          "다른 에이전트가 보안 카드를 띄우면 아래 'API 키 복사'를 눌러 붙여넣으세요. (401 차단 확인 → 200 연결 확인 후 자동 연동)";
+      } else {
+        setStepState(4, "active", agentTokenMeta ? "미설정" : "확인 중");
+        document.getElementById("ts-step-4-desc").textContent =
+          "API 키 상태를 확인하는 중이거나 기기에 키 파일이 없습니다. 서버 재시작 시 자동 발급됩니다.";
+      }
+
+      const doneSteps = (connected ? 1 : 0) + (funnelOn ? 1 : 0) + (tokenReady ? 1 : 0);
+      const summary = document.getElementById("ts-agent-summary");
+      if (summary) {
+        if (connected && funnelOn && tokenReady) {
+          summary.textContent = "연결 준비 완료 · 프롬프트와 키 전달 가능";
+          summary.dataset.tone = "done";
+        } else {
+          summary.textContent = `사전 준비 ${doneSteps} / 3 완료`;
+          summary.dataset.tone = "active";
+        }
+      }
     }
     function showRevealedToken(token, noteText) {
       const box = document.getElementById("api-token-reveal-box");
@@ -5066,6 +5356,76 @@
       }
     });
     document.getElementById("btn-prompt-hide").addEventListener("click", hideAgentPrompt);
+
+    // Step-by-step agent connection card actions
+    document.getElementById("btn-agent-goto-ts").addEventListener("click", () => {
+      const target = (tsState && tsState.installed)
+        ? document.getElementById("ts-control-card")
+        : document.getElementById("ts-install-card");
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    async function setFunnelEnabled(enabled) {
+      const onBtn = document.getElementById("btn-agent-funnel-on");
+      const offBtn = document.getElementById("btn-agent-funnel-off");
+      if (onBtn) onBtn.disabled = true;
+      if (offBtn) offBtn.disabled = true;
+      try {
+        const res = await fetch("/api/tailscale/funnel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        });
+        const out = await res.json();
+        if (out && typeof out === "object" && "installed" in out) renderTailscale(out);
+        if (!res.ok || !out.ok) {
+          showToast(out.notice || out.error || `HTTP ${res.status}`, true);
+        } else {
+          showToast(out.notice || (enabled ? "Funnel 켜짐" : "Funnel 꺼짐"));
+        }
+      } catch (err) {
+        showToast(`Funnel 설정 실패: ${err.message}`, true);
+      } finally {
+        if (onBtn) onBtn.disabled = false;
+        if (offBtn) offBtn.disabled = false;
+        renderAgentConnectGuide();
+      }
+    }
+    document.getElementById("btn-agent-funnel-on").addEventListener("click", () => setFunnelEnabled(true));
+    document.getElementById("btn-agent-funnel-off").addEventListener("click", () => {
+      if (!window.confirm("Tailscale Funnel을 끌까요?\n끄면 외부 에이전트가 HTTPS 주소로 접속할 수 없습니다.")) return;
+      setFunnelEnabled(false);
+    });
+    document.getElementById("btn-agent-copy-url").addEventListener("click", () => {
+      const { url, resolved } = resolveFunnelBaseUrl();
+      if (resolved) copyPlainText(url, "Funnel 주소");
+      else showToast("Funnel 주소를 아직 확인하지 못했습니다.", true);
+    });
+    document.getElementById("btn-agent-funnel-refresh").addEventListener("click", () => loadTailscale());
+    document.getElementById("btn-agent-copy-prompt").addEventListener("click", async () => {
+      try {
+        const { text, includeKey, resolved } = await generateAgentPrompt(true);
+        copyPlainText(text, includeKey ? "에이전트 연결 프롬프트(키 포함)" : "에이전트 연결 프롬프트");
+        if (!resolved) showToast("Tailscale 주소를 확인한 뒤 <기기명> 부분을 바꿔 주세요.", true);
+      } catch (err) {
+        showToast(`프롬프트 복사 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-agent-preview-prompt").addEventListener("click", async () => {
+      try {
+        await generateAgentPrompt(true);
+        const box = document.getElementById("agent-prompt-box");
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (err) {
+        showToast(`프롬프트 표시 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("btn-agent-copy-key").addEventListener("click", () => {
+      document.getElementById("btn-token-copy").click();
+    });
+    document.getElementById("btn-agent-goto-token").addEventListener("click", () => {
+      const card = document.getElementById("api-token-card");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
 
     function loadAllTabs() {
       loadFromDevice();

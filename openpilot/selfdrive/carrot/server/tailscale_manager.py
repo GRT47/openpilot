@@ -23,6 +23,7 @@ _TARBALL_RE = re.compile(r"^tailscale_[0-9]+\.[0-9]+\.[0-9]+_(arm64|amd64|arm)\.
 _HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")
 _AUTH_KEY_RE = re.compile(r"^[A-Za-z0-9._-]{12,256}$")
 _AUTH_URL_RE = re.compile(r"https://login\.tailscale\.com/a/[A-Za-z0-9]+")
+_FUNNEL_APPROVAL_RE = re.compile(r"https://login\.tailscale\.com/[A-Za-z0-9/?=&._-]+")
 _SHA256_RE = re.compile(r"([0-9a-fA-F]{64})")
 
 
@@ -118,6 +119,7 @@ class TailscaleManager:
     self._message = ""
     self._error = ""
     self._auth_url = ""
+    self._funnel_approval_url = ""
     self._progress = 0
     self._progress_detail = ""
     self._version_cache = ""
@@ -475,6 +477,93 @@ class TailscaleManager:
     self._set_state(auth_url="", message="Tailscale에서 로그아웃했습니다.", error="")
     return True, "로그아웃했습니다."
 
+  def _read_funnel_status(self) -> dict:
+    info = {
+      "funnel_enabled": False,
+      "funnel_url": "",
+      "funnel_proxy": "",
+    }
+    if not self._is_installed() or not os.path.exists(self.socket_path):
+      return info
+    try:
+      res = self._run_cli("funnel", "status", "--json", timeout=4.0)
+      raw = (res.stdout or "").strip()
+      data = json.loads(raw) if raw.startswith("{") else None
+    except Exception:
+      return info
+    if not isinstance(data, dict):
+      return info
+    allow = data.get("AllowFunnel")
+    web = data.get("Web")
+    if not isinstance(allow, dict):
+      return info
+    for hostport, allowed in allow.items():
+      if not allowed or not isinstance(hostport, str):
+        continue
+      proxy = ""
+      if isinstance(web, dict):
+        w_entry = web.get(hostport)
+        if isinstance(w_entry, dict):
+          handlers = w_entry.get("Handlers")
+          if isinstance(handlers, dict):
+            root_h = handlers.get("/")
+            if isinstance(root_h, dict):
+              proxy = str(root_h.get("Proxy") or "")
+      host_clean = hostport[:-4] if hostport.endswith(":443") else hostport
+      info["funnel_url"] = f"https://{host_clean}"
+      info["funnel_proxy"] = proxy
+      info["funnel_enabled"] = proxy.rstrip("/") in (
+        "http://127.0.0.1:7001",
+        "http://localhost:7001",
+      ) or not proxy
+      if info["funnel_enabled"]:
+        break
+    return info
+
+  def set_funnel(self, enabled: bool) -> tuple[bool, str]:
+    if not self._is_installed():
+      return False, "Tailscale이 설치되어 있지 않습니다."
+    if not self._daemon_alive():
+      return False, "Tailscale이 실행 중이지 않습니다. 먼저 Tailscale을 연결해 주세요."
+    if enabled:
+      backend = self._read_backend_status()
+      if backend["backend_state"] != "Running":
+        return False, "먼저 Tailscale 로그인 및 연결을 완료해 주세요."
+      try:
+        res = self._run_cli("funnel", "--bg", "7001", timeout=15.0)
+      except subprocess.TimeoutExpired:
+        return False, "Funnel 설정 요청 시간이 초과되었습니다. 상태를 새로고침해 확인해 주세요."
+      combined = f"{res.stdout or ''}\n{res.stderr or ''}"
+      f_status = self._read_funnel_status()
+      if f_status["funnel_enabled"]:
+        with self._lock:
+          self._funnel_approval_url = ""
+        self._set_state(message="Tailscale Funnel이 켜졌습니다. (7001 포트)", error="")
+        return True, "Tailscale Funnel을 켰습니다. (7001 포트)"
+      m_url = _FUNNEL_APPROVAL_RE.search(combined)
+      if m_url:
+        approval_url = m_url.group(0).rstrip(".,);")
+        with self._lock:
+          self._funnel_approval_url = approval_url
+        self._set_state(message="Tailscale 관리 콘솔에서 Funnel 승인이 필요합니다.", error="")
+        return False, "Tailscale 관리 콘솔에서 Funnel 승인이 필요합니다. 승인 링크를 열어 주세요."
+      msg = combined.strip()[:220] or f"exit={res.returncode}"
+      self._set_state(error=f"Funnel 켜기 실패: {msg}")
+      return False, f"Funnel 켜기 실패: {msg}"
+
+    try:
+      res = self._run_cli("funnel", "--https=443", "off", timeout=10.0)
+    except subprocess.TimeoutExpired:
+      return False, "Funnel 해제 요청 시간이 초과되었습니다."
+    if res.returncode != 0:
+      msg = (res.stderr or res.stdout or f"exit={res.returncode}").strip()[:200]
+      self._set_state(error=f"Funnel 끄기 실패: {msg}")
+      return False, f"Funnel 끄기 실패: {msg}"
+    with self._lock:
+      self._funnel_approval_url = ""
+    self._set_state(message="Tailscale Funnel을 껐습니다.", error="")
+    return True, "Tailscale Funnel을 껐습니다."
+
   def _read_backend_status(self) -> dict:
     info = {
       "running": False,
@@ -536,12 +625,23 @@ class TailscaleManager:
         if self._auth_url:
           self._auth_url = ""
 
+    funnel = self._read_funnel_status() if backend["backend_state"] == "Running" else {
+      "funnel_enabled": False,
+      "funnel_url": "",
+      "funnel_proxy": "",
+    }
+    if funnel["funnel_enabled"]:
+      with self._lock:
+        if self._funnel_approval_url:
+          self._funnel_approval_url = ""
+
     with self._lock:
       busy = self._busy
       action = self._action
       message = self._message
       error = self._error
       cached_auth_url = self._auth_url
+      funnel_approval_url = self._funnel_approval_url
       progress = self._progress
       progress_detail = self._progress_detail
 
@@ -560,6 +660,10 @@ class TailscaleManager:
       "dns_name": backend["dns_name"],
       "hostname": backend["hostname"],
       "tailnet": backend["tailnet"],
+      "funnel_enabled": funnel["funnel_enabled"],
+      "funnel_url": funnel["funnel_url"],
+      "funnel_proxy": funnel["funnel_proxy"],
+      "funnel_approval_url": funnel_approval_url,
       "busy": busy,
       "action": action,
       "message": message,
