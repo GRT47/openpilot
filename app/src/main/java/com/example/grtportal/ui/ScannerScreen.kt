@@ -104,6 +104,7 @@ fun ScannerScreen(
   onProbeTailscale: () -> Unit,
   onOpenTailscale: (port: Int) -> Unit,
   onScanQr: () -> Unit,
+  onSubmitPairingCode: (String) -> Unit,
 ) {
   var manualIp by rememberSaveable { mutableStateOf(savedIps.firstOrNull() ?: "") }
 
@@ -298,6 +299,7 @@ fun ScannerScreen(
           onProbe = onProbeTailscale,
           onOpenPort = onOpenTailscale,
           onScanQr = onScanQr,
+          onSubmitPairingCode = onSubmitPairingCode,
         )
       }
 
@@ -502,8 +504,10 @@ private fun TailscaleCard(
   onProbe: () -> Unit,
   onOpenPort: (Int) -> Unit,
   onScanQr: () -> Unit,
+  onSubmitPairingCode: (String) -> Unit,
 ) {
   var showApiKey by rememberSaveable { mutableStateOf(false) }
+  var manualCode by rememberSaveable { mutableStateOf("") }
   val cleanHost = NetworkScanner.normalizeTailscaleHost(host)
   val isFunnel = NetworkScanner.isFunnelDomain(cleanHost)
   val hasAnyPort = status?.hasAnyPort == true
@@ -596,6 +600,69 @@ private fun TailscaleCard(
         Text("기기 인증 교환 중…", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
       } else {
         Text("콤마 화면 QR 스캔으로 자동 연결", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    // Compact backup 8-char code entry when camera focus/glare prevents scanning
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .height(38.dp)
+          .clip(RoundedCornerShape(10.dp))
+          .background(CwInset)
+          .border(1.dp, CwBorderSubtle, RoundedCornerShape(10.dp))
+          .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        if (manualCode.isEmpty()) {
+          Text(
+            text = "QR 인식이 안 될 때: 8자리 코드 (예: AB12-CD34)",
+            color = CwSubtle,
+            fontSize = 11.5.sp,
+          )
+        }
+        BasicTextField(
+          value = manualCode,
+          onValueChange = { manualCode = it.uppercase().take(12) },
+          singleLine = true,
+          textStyle = TextStyle(
+            color = CwFg,
+            fontSize = 13.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+          ),
+          cursorBrush = SolidColor(CwBlue),
+          keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+          ),
+          keyboardActions = KeyboardActions(
+            onDone = {
+              if (!pairingBusy && manualCode.isNotBlank()) onSubmitPairingCode(manualCode)
+            },
+          ),
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+      OutlinedButton(
+        onClick = { onSubmitPairingCode(manualCode) },
+        enabled = !pairingBusy && manualCode.isNotBlank(),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, CwBlue.copy(alpha = 0.45f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+          containerColor = CwRaised,
+          contentColor = CwBlue,
+          disabledContentColor = CwSubtle,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = Modifier.height(38.dp),
+      ) {
+        Text("코드 연결", fontSize = 12.sp, fontWeight = FontWeight.Bold)
       }
     }
 

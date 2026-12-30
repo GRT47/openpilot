@@ -26,6 +26,8 @@ sealed interface PairingResult {
 }
 
 object PairingClient {
+  private val COMPACT_QR_RE = Regex("^1([0-9A-F]{8})([0-9A-F]{8})([0-9A-Z]{8})$")
+  private val MANUAL_CODE_RE = Regex("^[0-9A-Z]{8}$")
   private val JSON_STR_TEMPLATE = { key: String ->
     Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
   }
@@ -85,13 +87,63 @@ object PairingClient {
   internal fun extractJsonInt(json: String, key: String): Int? =
     JSON_INT_TEMPLATE(key).find(json)?.groupValues?.get(1)?.toIntOrNull()
 
+  internal fun hex8ToIpv4(hex: String): String {
+    if (hex.length != 8 || hex == "00000000") return ""
+    val parts = (0 until 8 step 2).map { idx ->
+      hex.substring(idx, idx + 2).toIntOrNull(16) ?: return ""
+    }
+    return parts.joinToString(".")
+  }
+
+  fun normalizeManualCode(raw: String): String {
+    val clean = raw.trim().replace("-", "").replace(" ", "").uppercase()
+    return if (MANUAL_CODE_RE.matches(clean)) clean else ""
+  }
+
+  fun buildManualCodePayload(
+    rawCode: String,
+    lanCandidates: List<String>,
+    tailscaleHost: String,
+  ): PairingPayload? {
+    val code = normalizeManualCode(rawCode)
+    if (code.isEmpty()) return null
+    val lanIp = lanCandidates.firstOrNull { NetworkScanner.isValidIpv4(it) }.orEmpty()
+    val normTs = NetworkScanner.normalizeTailscaleHost(tailscaleHost)
+    val tsIp = normTs.takeIf { NetworkScanner.isValidIpv4(it) }.orEmpty()
+    val tsDns = normTs.takeIf { NetworkScanner.isFunnelDomain(it) }.orEmpty()
+    if (lanIp.isEmpty() && tsIp.isEmpty() && tsDns.isEmpty()) return null
+    return PairingPayload(
+      version = 1,
+      code = code,
+      lanIp = lanIp,
+      tsIp = tsIp,
+      tsDns = tsDns,
+    )
+  }
+
   fun parsePairingPayload(raw: String): PairingPayload? {
     val text = raw.trim()
+    // New compact v1 pure Alphanumeric QR (25 chars, QR Version 1 EC=L)
+    val compactMatch = COMPACT_QR_RE.matchEntire(text.uppercase())
+    if (compactMatch != null) {
+      val lanIp = hex8ToIpv4(compactMatch.groupValues[1])
+      val tsIp = hex8ToIpv4(compactMatch.groupValues[2])
+      val code = compactMatch.groupValues[3]
+      if (lanIp.isEmpty() && tsIp.isEmpty()) return null
+      return PairingPayload(
+        version = 1,
+        code = code,
+        lanIp = lanIp,
+        tsIp = tsIp,
+        tsDns = "",
+      )
+    }
+    // Legacy JSON v1 payload compatibility
     if (!text.startsWith("{") || !text.endsWith("}")) return null
     val version = extractJsonInt(text, "v") ?: return null
     if (version != 1) return null
-    val code = extractJsonString(text, "p")?.trim().orEmpty()
-    if (code.length < 16 || code.length > 128) return null
+    val code = extractJsonString(text, "p")?.trim()?.replace("-", "")?.replace(" ", "").orEmpty()
+    if (code.length < 8 || code.length > 128) return null
     val lanRaw = extractJsonString(text, "lan")?.trim().orEmpty()
     val lanIp = if (NetworkScanner.isValidIpv4(lanRaw)) lanRaw else ""
     val tsIpRaw = extractJsonString(text, "ts")?.trim().orEmpty()

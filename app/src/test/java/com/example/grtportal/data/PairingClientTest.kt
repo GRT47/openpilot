@@ -7,6 +7,43 @@ import org.junit.Test
 
 class PairingClientTest {
   @Test
+  fun parsesValidCompactPairingPayload() {
+    val compact = "1C0A8017C64457B26D9ZEXX8N"
+    val p = PairingClient.parsePairingPayload(compact)
+    assertNotNull(p)
+    assertEquals(1, p!!.version)
+    assertEquals("D9ZEXX8N", p.code)
+    assertEquals("192.168.1.124", p.lanIp)
+    assertEquals("100.69.123.38", p.tsIp)
+    assertEquals("", p.tsDns)
+
+    val tsOnly = PairingClient.parsePairingPayload("10000000064457B26ab12cd34")
+    assertNotNull(tsOnly)
+    assertEquals("", tsOnly!!.lanIp)
+    assertEquals("100.69.123.38", tsOnly.tsIp)
+    assertEquals("AB12CD34", tsOnly.code)
+
+    assertNull(PairingClient.parsePairingPayload("10000000000000000AB12CD34"))
+    assertNull(PairingClient.parsePairingPayload("1C0A8017C64457B26AB12"))
+  }
+
+  @Test
+  fun buildsManualPairingPayload() {
+    assertEquals("AB12CD34", PairingClient.normalizeManualCode(" ab12-cd34 "))
+    assertEquals("", PairingClient.normalizeManualCode("AB12"))
+    val p = PairingClient.buildManualCodePayload(
+      rawCode = "ab12-cd34",
+      lanCandidates = listOf("192.168.1.124"),
+      tailscaleHost = "100.69.123.38",
+    )
+    assertNotNull(p)
+    assertEquals("AB12CD34", p!!.code)
+    assertEquals("192.168.1.124", p.lanIp)
+    assertEquals("100.69.123.38", p.tsIp)
+    assertNull(PairingClient.buildManualCodePayload("AB12-CD34", emptyList(), ""))
+  }
+
+  @Test
   fun parsesValidPairingPayload() {
     val raw = """{"v":1,"p":"AbCdEfGhIjKlMnOpQrStUvWx1234","lan":"192.168.1.124","ts":"100.69.123.38","dns":"comma-41a910b8.tailbf3c2.ts.net"}"""
     val p = PairingClient.parsePairingPayload(raw)

@@ -244,17 +244,10 @@ class MainActivity : ComponentActivity() {
           )
         }
 
-        val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-          val contents = result.contents ?: return@rememberLauncherForActivityResult
-          val parsed = PairingClient.parsePairingPayload(contents)
-          if (parsed == null) {
-            pairingIsError = true
-            pairingMessage = "GRT Portal 페어링 QR 코드가 아닙니다. 콤마 설정 → GRT Portal의 QR을 스캔해 주세요."
-            return@rememberLauncherForActivityResult
-          }
+        fun performPairingExchange(parsed: com.example.grtportal.data.PairingPayload) {
           pairingBusy = true
           pairingIsError = false
-          pairingMessage = "1회용 QR 코드 검증 및 API 키 교환 중…"
+          pairingMessage = "1회용 코드 검증 및 인증 연결 중…"
           scope.launch {
             when (val ex = PairingClient.exchangePairingCode(parsed, wifiConnected = wifiConnected)) {
               is PairingResult.Success -> {
@@ -283,10 +276,10 @@ class MainActivity : ComponentActivity() {
                 }
                 if (ex.usedMode == ConnectionMode.LAN && ex.lanIp.isNotBlank()) {
                   openLan(ex.lanIp, NetworkScanner.PORT_GRT_CONFIG)
-                  switchNotice = "QR 인증 완료 · 내부망(${ex.lanIp}) 연결됨"
+                  switchNotice = "인증 완료 · 내부망(${ex.lanIp}) 연결됨"
                 } else if (chosenTs.isNotBlank()) {
                   openTailscale(NetworkScanner.PORT_GRT_CONFIG)
-                  switchNotice = "QR 인증 완료 · Tailscale($chosenTs) 연결됨"
+                  switchNotice = "인증 완료 · Tailscale($chosenTs) 연결됨"
                 }
               }
               is PairingResult.Error -> {
@@ -296,6 +289,36 @@ class MainActivity : ComponentActivity() {
               }
             }
           }
+        }
+
+        val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+          val contents = result.contents ?: return@rememberLauncherForActivityResult
+          val parsed = PairingClient.parsePairingPayload(contents)
+          if (parsed == null) {
+            pairingIsError = true
+            pairingMessage = "GRT Portal 페어링 QR 코드가 아닙니다. 콤마 설정 → GRT Portal의 QR을 스캔해 주세요."
+            return@rememberLauncherForActivityResult
+          }
+          performPairingExchange(parsed)
+        }
+
+        fun submitManualPairingCode(rawCode: String) {
+          val lanCandidates = (scanState.devices.filter { it.hasPort7001 }.map { it.ip } + savedIps).distinct()
+          val parsed = PairingClient.buildManualCodePayload(
+            rawCode = rawCode,
+            lanCandidates = lanCandidates,
+            tailscaleHost = tailscaleHostInput,
+          )
+          if (parsed == null) {
+            pairingIsError = true
+            pairingMessage = if (PairingClient.normalizeManualCode(rawCode).isEmpty()) {
+              "8자리 영문/숫자 코드를 입력해 주세요 (예: AB12-CD34)"
+            } else {
+              "연결할 기기 IP 또는 Tailscale 주소를 먼저 확인해 주세요."
+            }
+            return
+          }
+          performPairingExchange(parsed)
         }
 
         fun launchQrScan() {
@@ -509,6 +532,7 @@ class MainActivity : ComponentActivity() {
               onProbeTailscale = { probeTailscale(tailscaleHostInput) },
               onOpenTailscale = { targetPort -> openTailscale(targetPort) },
               onScanQr = { launchQrScan() },
+              onSubmitPairingCode = { code -> submitManualPairingCode(code) },
             )
           }
         }
