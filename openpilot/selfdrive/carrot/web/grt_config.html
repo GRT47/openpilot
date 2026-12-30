@@ -846,7 +846,7 @@
 
     .top-tabs {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 4px;
       padding: 4px;
       background: var(--cw-bg-surface);
@@ -1289,6 +1289,86 @@
       color: var(--cw-fg-subtle);
       word-break: break-all;
     }
+    .snd-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding: 12px 16px;
+    }
+    @media (max-width: 640px) {
+      .snd-grid { grid-template-columns: 1fr; }
+    }
+    .snd-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      min-width: 0;
+    }
+    .snd-item.active {
+      border-color: rgba(245, 131, 79, 0.65);
+      background: rgba(245, 131, 79, 0.1);
+    }
+    .snd-item__info {
+      min-width: 0;
+      display: grid;
+      gap: 2px;
+    }
+    .snd-item__title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .snd-item__meta {
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .snd-seg {
+      display: inline-grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 3px;
+      padding: 3px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+    }
+    .snd-seg-btn {
+      height: 30px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-sans);
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .snd-seg-btn.active {
+      background: var(--cw-accent-soft);
+      color: var(--cw-accent-fg);
+    }
+    .snd-val-badge {
+      font-family: var(--cw-mono);
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--cw-fg-default);
+      min-width: 54px;
+      text-align: right;
+    }
     .auth-modal {
       position: fixed;
       inset: 0;
@@ -1381,6 +1461,7 @@
       <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
       <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
       <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
+      <button type="button" class="top-tab" id="tab-btn-sound" role="tab" aria-selected="false">사운드</button>
       <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
     </nav>
 
@@ -1923,6 +2004,87 @@
             </div>
           </div>
         </div>
+      </section>
+    </div>
+
+    <div id="panel-sound" class="tab-panel" hidden style="display:grid; gap:18px;">
+      <div class="banner warn" id="snd-onroad-warn" hidden>
+        <strong>주행 중 안내:</strong> 실제 경고음 간섭 방지를 위해 기기 스피커 미리듣기는 비활성화되어 있습니다. <strong>브라우저</strong> 출력으로 미리 들어보세요.
+      </div>
+
+      <section class="lb-group lb-group--single">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">볼륨 조정 · 미리듣기</h2>
+            <span class="lb-group__tag" id="snd-dir-tag">sounds</span>
+          </div>
+          <span class="section__hint" id="snd-status-hint">불러오는 중...</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="row-title" style="margin:0;">출력</span>
+                <div class="snd-seg" role="group" aria-label="미리듣기 출력 선택">
+                  <button type="button" class="snd-seg-btn active" id="snd-out-device" data-out="device">기기 스피커</button>
+                  <button type="button" class="snd-seg-btn" id="snd-out-browser" data-out="browser">브라우저</button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="row-desc" style="margin:0;">주행 소음 기준</span>
+                <div class="snd-seg" role="group" aria-label="주행 소음 시뮬레이션">
+                  <button type="button" class="snd-seg-btn" id="snd-amb-30" data-amb="0.3">조용함 30%</button>
+                  <button type="button" class="snd-seg-btn" id="snd-amb-60" data-amb="0.6">도심 60%</button>
+                  <button type="button" class="snd-seg-btn active" id="snd-amb-100" data-amb="1">최대 100%</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--cw-fg-default);cursor:pointer;">
+                <input type="checkbox" id="sw-snd-autoplay" checked />
+                <span>볼륨 조절 시 자동으로 미리듣기</span>
+              </label>
+              <div class="util-row">
+                <button type="button" class="btn btn-sm" id="btn-snd-test">선택음 재생</button>
+                <button type="button" class="btn btn-sm" id="btn-snd-stop">정지</button>
+              </div>
+            </div>
+            <p class="row-desc" id="snd-preview-info" style="margin-top:8px;">아래 목록에서 원하는 소리를 누르거나 볼륨 슬라이더를 움직여 바로 들어보세요.</p>
+          </div>
+
+          <div class="setting-row">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="row-title">전체 경고 · 음성 볼륨<span class="row-key">SoundVolumeAdjust</span></div>
+                <p class="row-desc">음성 안내·경고음·카운트다운 전체에 즉시 반영됩니다. (0~200%)</p>
+              </div>
+              <span class="snd-val-badge" id="snd-vol-val">100%</span>
+            </div>
+            <input type="range" id="snd-vol-range" min="0" max="200" step="5" value="100" style="width:100%;margin-top:10px;" />
+          </div>
+
+          <div class="setting-row">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div>
+                <div class="row-title">크루즈 연결 · 해제 · 후진 볼륨<span class="row-key">SoundVolumeAdjustEngage</span></div>
+                <p class="row-desc"><code>engage</code>·<code>disengage</code>·<code>reverse_gear</code> 전용 (전체 볼륨과 곱해지며 다음 주행부터 반영 · 미리듣기는 즉시 반영)</p>
+              </div>
+              <span class="snd-val-badge" id="snd-eng-val">100%</span>
+            </div>
+            <input type="range" id="snd-eng-range" min="0" max="200" step="5" value="100" style="width:100%;margin-top:10px;" />
+          </div>
+        </div>
+      </section>
+
+      <section class="lb-group lb-group--auto">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">효과음 목록 (미리듣기)</h2>
+            <span class="lb-group__tag lb-group__tag--auto" id="snd-count-tag">0개</span>
+          </div>
+          <span class="section__hint">클릭한 소리가 볼륨 슬라이더 자동 재생 대상으로 선택됨</span>
+        </div>
+        <div class="settings-list" id="snd-list-container"></div>
       </section>
     </div>
 
@@ -2510,7 +2672,7 @@
       if (tab === "lane") return ["lane"];
       if (tab === "steer") return ["steer", "steer_delta", "turn_limit"];
       if (tab === "cutin") return ["cutin"];
-      if (tab === "tailscale") return [];
+      if (tab === "tailscale" || tab === "sound") return [];
       return ["creep"];
     }
 
@@ -3498,6 +3660,12 @@
         if (saveBtn) saveBtn.hidden = true;
         return;
       }
+      if (activeTab === "sound") {
+        el.className = "dirty-label ok";
+        el.textContent = "사운드 설정 · 즉시 저장";
+        if (saveBtn) saveBtn.hidden = true;
+        return;
+      }
       const names = channelNamesForTab(activeTab);
       const states = names.map((n) => autoSaveState[n]);
       const errEntry = states.find((s) => s.error);
@@ -3535,29 +3703,36 @@
     };
 
     function switchTab(tab) {
-      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "tailscale") ? tab : "creep";
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "tailscale") ? tab : "creep";
       const isLane = activeTab === "lane";
       const isSteer = activeTab === "steer";
       const isCutin = activeTab === "cutin";
+      const isSound = activeTab === "sound";
       const isTailscale = activeTab === "tailscale";
       const isCreep = activeTab === "creep";
       document.getElementById("panel-creep").hidden = !isCreep;
       document.getElementById("panel-lane").hidden = !isLane;
       document.getElementById("panel-steer").hidden = !isSteer;
       document.getElementById("panel-cutin").hidden = !isCutin;
+      document.getElementById("panel-sound").hidden = !isSound;
       document.getElementById("panel-tailscale").hidden = !isTailscale;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
       document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
       document.getElementById("tab-btn-cutin").classList.toggle("active", isCutin);
+      document.getElementById("tab-btn-sound").classList.toggle("active", isSound);
       document.getElementById("tab-btn-tailscale").classList.toggle("active", isTailscale);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
       document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
       document.getElementById("tab-btn-cutin").setAttribute("aria-selected", String(isCutin));
+      document.getElementById("tab-btn-sound").setAttribute("aria-selected", String(isSound));
       document.getElementById("tab-btn-tailscale").setAttribute("aria-selected", String(isTailscale));
       try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
+      if (isSound) {
+        loadSoundState(true);
+      }
       if (isTailscale) {
         loadTailscale();
         loadWifiLocalOnly(true);
@@ -4447,6 +4622,7 @@
     document.getElementById("tab-btn-lane").addEventListener("click", () => switchTab("lane"));
     document.getElementById("tab-btn-steer").addEventListener("click", () => switchTab("steer"));
     document.getElementById("tab-btn-cutin").addEventListener("click", () => switchTab("cutin"));
+    document.getElementById("tab-btn-sound").addEventListener("click", () => switchTab("sound"));
     document.getElementById("tab-btn-tailscale").addEventListener("click", () => switchTab("tailscale"));
 
     // --- Tailscale tab ---
@@ -5015,6 +5191,7 @@
       if (activeTab === "lane") await loadLaneBias();
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
+      else if (activeTab === "sound") await loadSoundState(false);
       else if (activeTab === "tailscale") { await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
       else await loadFromDevice();
       updateDirtyUi();
@@ -5411,11 +5588,270 @@
       }
     });
 
+    // --- Sound volume & preview ---
+    const SND_GROUP_LABELS = {
+      engage: "크루즈 · 해제 · 후진 (전체 × 크루즈 볼륨 적용)",
+      alert: "주요 경고 · 프롬프트 (전체 볼륨 적용)",
+      voice: "주행 음성 안내 (전체 볼륨 적용)",
+      countdown: "카운트다운 숫자 1~10 (전체 볼륨 적용)",
+    };
+    const sndState = {
+      volume: 100,
+      engage_volume: 100,
+      ambient: 1.0,
+      output: "device",
+      is_offroad: true,
+      selectedFile: "audio_engage.wav",
+      files: [],
+      saveTimer: null,
+      previewTimer: null,
+      audioCtx: null,
+      bufCache: new Map(),
+      activeSource: null,
+    };
+
+    function sndIsEngageFile(name) {
+      const item = sndState.files.find((f) => f.name === name);
+      return !!(item && item.uses_engage_volume);
+    }
+    function sndHighlightSelected() {
+      document.querySelectorAll(".snd-item").forEach((el) => {
+        el.classList.toggle("active", el.dataset.file === sndState.selectedFile);
+      });
+    }
+    function renderSoundState(data) {
+      if (typeof data.volume === "number") sndState.volume = data.volume;
+      if (typeof data.engage_volume === "number") sndState.engage_volume = data.engage_volume;
+      sndState.is_offroad = data.is_offroad !== false;
+      sndState.files = Array.isArray(data.files) ? data.files : [];
+      if (!sndState.files.some((f) => f.name === sndState.selectedFile) && sndState.files.length) {
+        sndState.selectedFile = sndState.files[0].name;
+      }
+
+      document.getElementById("snd-dir-tag").textContent = data.sound_dir || "sounds";
+      document.getElementById("snd-count-tag").textContent = `${sndState.files.length}개`;
+      document.getElementById("snd-status-hint").textContent =
+        `${data.language || "-"} · ${sndState.is_offroad ? "오프로드 (기기 재생 가능)" : "주행 중 (브라우저 재생 권장)"}`;
+      document.getElementById("snd-onroad-warn").hidden = sndState.is_offroad;
+
+      document.getElementById("snd-vol-range").value = String(sndState.volume);
+      document.getElementById("snd-vol-val").textContent = `${sndState.volume}%`;
+      document.getElementById("snd-eng-range").value = String(sndState.engage_volume);
+      document.getElementById("snd-eng-val").textContent = `${sndState.engage_volume}%`;
+
+      const container = document.getElementById("snd-list-container");
+      container.innerHTML = "";
+      ["engage", "alert", "voice", "countdown"].forEach((grp) => {
+        const list = sndState.files.filter((f) => f.group === grp);
+        if (!list.length) return;
+        const head = document.createElement("div");
+        head.className = "setting-row";
+        head.style.padding = "10px 16px 6px";
+        head.innerHTML = `<div class="row-desc" style="font-weight:700;color:var(--cw-fg-default);">${SND_GROUP_LABELS[grp] || grp}</div>`;
+        container.appendChild(head);
+
+        const grid = document.createElement("div");
+        grid.className = "snd-grid";
+        list.forEach((f) => {
+          const item = document.createElement("div");
+          item.className = "snd-item" + (f.name === sndState.selectedFile ? " active" : "");
+          item.dataset.file = f.name;
+
+          const info = document.createElement("div");
+          info.className = "snd-item__info";
+          const title = document.createElement("div");
+          title.className = "snd-item__title";
+          title.textContent = f.label || f.name;
+          const meta = document.createElement("div");
+          meta.className = "snd-item__meta";
+          const rms = typeof f.rms_db === "number" ? `${f.rms_db.toFixed(1)}dB` : "-";
+          meta.textContent = `${f.name} · ${Number(f.duration_s || 0).toFixed(2)}s · ${rms}`;
+          info.appendChild(title);
+          info.appendChild(meta);
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-sm";
+          btn.textContent = "▶ 재생";
+          btn.addEventListener("click", () => {
+            sndState.selectedFile = f.name;
+            sndHighlightSelected();
+            playSoundPreview(f.name);
+          });
+
+          item.addEventListener("click", (ev) => {
+            if (ev.target === btn) return;
+            sndState.selectedFile = f.name;
+            sndHighlightSelected();
+          });
+
+          item.appendChild(info);
+          item.appendChild(btn);
+          grid.appendChild(item);
+        });
+        container.appendChild(grid);
+      });
+    }
+    async function loadSoundState(silent = false) {
+      try {
+        const res = await fetch("/api/sound", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        sndState.bufCache.clear();
+        renderSoundState(data);
+      } catch (err) {
+        if (!silent) showToast(`사운드 상태 조회 실패: ${err.message}`, true);
+      }
+    }
+    async function saveSoundVolumes() {
+      try {
+        const res = await fetch("/api/sound", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            volume: sndState.volume,
+            engage_volume: sndState.engage_volume,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        document.getElementById("snd-status-hint").textContent =
+          `${data.language || "-"} · 저장됨 (${sndState.volume}% / ${sndState.engage_volume}%)`;
+      } catch (err) {
+        showToast(`볼륨 저장 실패: ${err.message}`, true);
+      }
+    }
+    function stopBrowserSound() {
+      if (sndState.activeSource) {
+        try { sndState.activeSource.stop(); } catch (_err) {}
+        sndState.activeSource = null;
+      }
+    }
+    async function stopAllSoundPreview() {
+      stopBrowserSound();
+      try {
+        await fetch("/api/sound/stop", { method: "POST" });
+      } catch (_err) {}
+      document.getElementById("snd-preview-info").textContent = "재생을 중지했습니다.";
+    }
+    async function playSoundInBrowser(filename, gain) {
+      stopBrowserSound();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) throw new Error("이 브라우저는 Web Audio를 지원하지 않습니다.");
+      if (!sndState.audioCtx) sndState.audioCtx = new AudioCtx();
+      if (sndState.audioCtx.state === "suspended") await sndState.audioCtx.resume();
+      let buf = sndState.bufCache.get(filename);
+      if (!buf) {
+        const res = await fetch(`/api/sound/file/${encodeURIComponent(filename)}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const arr = await res.arrayBuffer();
+        buf = await sndState.audioCtx.decodeAudioData(arr);
+        sndState.bufCache.set(filename, buf);
+      }
+      const src = sndState.audioCtx.createBufferSource();
+      const gainNode = sndState.audioCtx.createGain();
+      src.buffer = buf;
+      gainNode.gain.value = Math.max(0, Math.min(4, gain));
+      src.connect(gainNode);
+      gainNode.connect(sndState.audioCtx.destination);
+      src.onended = () => {
+        if (sndState.activeSource === src) sndState.activeSource = null;
+      };
+      sndState.activeSource = src;
+      src.start(0);
+    }
+    async function playSoundPreview(filename) {
+      if (!filename) return;
+      const isEng = sndIsEngageFile(filename);
+      const gain = (sndState.volume / 100) * (isEng ? (sndState.engage_volume / 100) : 1) * sndState.ambient;
+      const infoEl = document.getElementById("snd-preview-info");
+      if (sndState.output === "browser") {
+        try {
+          await playSoundInBrowser(filename, gain);
+          infoEl.textContent = `브라우저 재생: ${filename} · 배율 ${Math.round(gain * 100)}% (주행 소음 ${Math.round(sndState.ambient * 100)}%)`;
+        } catch (err) {
+          showToast(`브라우저 재생 실패: ${err.message}`, true);
+        }
+        return;
+      }
+      try {
+        const res = await fetch("/api/sound/play", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            file: filename,
+            volume: sndState.volume,
+            engage_volume: sndState.engage_volume,
+            ambient_scale: sndState.ambient,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const clipNote = data.clipped_samples > 0
+          ? ` · 클리핑 ${data.clipped_samples}샘플 (소리 찢어짐 주의)`
+          : "";
+        infoEl.textContent = `기기 재생: ${filename} · 배율 ${Math.round(data.gain * 100)}% · 피크 ${data.peak_db}dB${clipNote}`;
+      } catch (err) {
+        showToast(`기기 재생 실패: ${err.message}`, true);
+        infoEl.textContent = `기기 재생 실패: ${err.message}`;
+      }
+    }
+    function onSoundSliderChanged(isEngageSlider) {
+      document.getElementById("snd-vol-val").textContent = `${sndState.volume}%`;
+      document.getElementById("snd-eng-val").textContent = `${sndState.engage_volume}%`;
+      if (sndState.saveTimer) clearTimeout(sndState.saveTimer);
+      sndState.saveTimer = setTimeout(() => {
+        sndState.saveTimer = null;
+        saveSoundVolumes();
+      }, 180);
+      const autoPlay = document.getElementById("sw-snd-autoplay").checked;
+      if (!autoPlay) return;
+      if (sndState.previewTimer) clearTimeout(sndState.previewTimer);
+      sndState.previewTimer = setTimeout(() => {
+        sndState.previewTimer = null;
+        let target = sndState.selectedFile;
+        if (isEngageSlider && !sndIsEngageFile(target)) {
+          const engPick = sndState.files.find((f) => f.name === "engage.wav") || sndState.files.find((f) => f.uses_engage_volume);
+          if (engPick) target = engPick.name;
+        } else if (!isEngageSlider && sndIsEngageFile(target)) {
+          const voicePick = sndState.files.find((f) => f.name === "audio_engage.wav") || sndState.files.find((f) => !f.uses_engage_volume);
+          if (voicePick) target = voicePick.name;
+        }
+        sndState.selectedFile = target;
+        sndHighlightSelected();
+        playSoundPreview(target);
+      }, 240);
+    }
+
+    document.getElementById("snd-vol-range").addEventListener("input", (e) => {
+      sndState.volume = Number(e.target.value);
+      onSoundSliderChanged(false);
+    });
+    document.getElementById("snd-eng-range").addEventListener("input", (e) => {
+      sndState.engage_volume = Number(e.target.value);
+      onSoundSliderChanged(true);
+    });
+    document.querySelectorAll("[data-out]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sndState.output = btn.dataset.out;
+        document.querySelectorAll("[data-out]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+    document.querySelectorAll("[data-amb]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sndState.ambient = Number(btn.dataset.amb);
+        document.querySelectorAll("[data-amb]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+    document.getElementById("btn-snd-test").addEventListener("click", () => playSoundPreview(sndState.selectedFile));
+    document.getElementById("btn-snd-stop").addEventListener("click", stopAllSoundPreview);
+
     function loadAllTabs() {
       loadFromDevice();
       loadLaneBias();
       reloadSteerTab();
       loadCutIn();
+      loadSoundState(true);
       loadTailscale(true);
       loadWifiLocalOnly(true);
       loadAgentToken(true);
@@ -5472,6 +5908,7 @@
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
+    else if (window.location.hash === "#sound") switchTab("sound");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
     loadAllTabs();
   </script>

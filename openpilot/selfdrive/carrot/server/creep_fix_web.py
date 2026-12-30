@@ -24,6 +24,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
+import sound_preview
 from tailscale_manager import TailscaleManager
 import wifi_metered
 
@@ -953,6 +954,31 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         return
       self._send_json({"ok": True, "token": tok, **_get_api_token_meta()})
       return
+    if path == "/api/sound":
+      try:
+        self._send_json({"ok": True, **sound_preview.get_sound_state()})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+    if path.startswith("/api/sound/file/"):
+      fname = urllib.parse.unquote(path[len("/api/sound/file/"):])
+      wav_path = sound_preview.resolve_wav_path(fname)
+      if not wav_path:
+        self._send_json({"ok": False, "error": "sound file not found"}, status=404)
+        return
+      try:
+        with open(wav_path, "rb") as f:
+          data = f.read()
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self.send_response(200)
+      self.send_header("Content-Type", "audio/wav")
+      self.send_header("Content-Length", str(len(data)))
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      self.wfile.write(data)
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -1218,6 +1244,31 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "rotated": True, "token": tok, **_get_api_token_meta()})
+      return
+
+    if path == "/api/sound":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        ok, msg, state = sound_preview.update_sound_params(body)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
+      return
+
+    if path == "/api/sound/play":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = sound_preview.play_on_device(body)
+      self._send_json(payload, status=status)
+      return
+
+    if path == "/api/sound/stop":
+      sound_preview.stop_playback()
+      self._send_json({"ok": True})
       return
 
     self.send_error(404, "Not Found")
