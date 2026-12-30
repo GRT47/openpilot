@@ -2672,6 +2672,7 @@
       flex-shrink: 0;
       display: block;
     }
+    .traj-mini-thumb[hidden] { display: none !important; }
     .traj-active-text {
       min-width: 0;
       display: flex;
@@ -2724,10 +2725,10 @@
       overflow-y: auto;
     }
     .traj-browser-grid.mode-dates {
-      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(295px, 1fr));
     }
     .traj-browser-grid.mode-routes {
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
     }
     .traj-browser-grid.mode-segs {
       grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
@@ -2741,6 +2742,7 @@
       border: 1px solid var(--cw-border-subtle);
       background: var(--cw-bg-inset);
       color: var(--cw-fg-default);
+      font-family: var(--cw-sans);
       text-align: left;
       cursor: pointer;
       min-width: 0;
@@ -2826,6 +2828,7 @@
       border: 1px solid var(--cw-border-subtle);
       background: var(--cw-bg-inset);
       color: var(--cw-fg-default);
+      font-family: var(--cw-sans);
       text-align: left;
       overflow: hidden;
       cursor: pointer;

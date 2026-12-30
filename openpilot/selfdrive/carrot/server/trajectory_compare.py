@@ -175,7 +175,8 @@ def list_segments(limit: int = 3000, root: str | None = None) -> dict[str, Any]:
     latest_mt = max(s["mtime"] for s in segs)
     start_mt = min(s["mtime"] for s in segs)
     dt_latest = datetime.datetime.fromtimestamp(latest_mt)
-    cover = next((s["name"] for s in segs if s["has_video"]), segs[0]["name"])
+    video_segs = [s for s in segs if s["has_video"]]
+    cover = video_segs[len(video_segs) // 2]["name"] if video_segs else segs[0]["name"]
     route_list.append({
       "route": route,
       "date": dt_latest.strftime("%Y-%m-%d"),
@@ -215,7 +216,11 @@ def list_segments(limit: int = 3000, root: str | None = None) -> dict[str, Any]:
       wd = _WEEKDAYS_KO[datetime.date.fromisoformat(d_key).weekday()]
     except ValueError:
       wd = ""
-    cover_route = next((rg for rg in r_group if rg["has_video"]), r_group[0])
+    cover_route = max(
+      (rg for rg in r_group if rg["has_video"]),
+      key=lambda rg: rg["segment_count"],
+      default=r_group[0],
+    )
     date_list.append({
       "date": d_key,
       "weekday": wd,
@@ -1011,7 +1016,7 @@ def ensure_thumbnail_jpg(segment: str, root: str | None = None) -> str:
     os.makedirs(_THUMB_CACHE_DIR, exist_ok=True)
     tmp_path = f"{out_path}.tmp.{os.getpid()}.{threading.get_ident()}.jpg"
     try:
-      for seek_sec in ("1", "0.2"):
+      for seek_sec in ("15", "3", "0.2"):
         cmd = [
           ffmpeg_bin,
           "-hide_banner",
