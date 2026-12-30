@@ -20,7 +20,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 from tailscale_manager import TailscaleManager
-import wifi_local_only
+import wifi_metered
 
 _TAILSCALE = TailscaleManager()
 _WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
@@ -711,9 +711,9 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     if path == "/api/tailscale":
       self._send_json({"ok": True, **_TAILSCALE.get_status()})
       return
-    if path == "/api/wifi_local_only":
+    if path == "/api/wifi_metered":
       try:
-        self._send_json({"ok": True, **wifi_local_only.get_state()})
+        self._send_json({"ok": True, **wifi_metered.get_state()})
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
@@ -927,15 +927,21 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 500)
       return
 
-    if path == "/api/wifi_local_only":
+    if path == "/api/wifi_metered":
       body = self._read_json_body()
       if body is None:
         return
-      if not isinstance(body.get("local_only"), bool):
-        self._send_json({"ok": False, "error": "local_only boolean required"}, status=400)
-        return
       try:
-        ok, msg, state = wifi_local_only.set_local_only(body.get("uuid", ""), body["local_only"])
+        if "gsm_metered" in body:
+          if not isinstance(body.get("gsm_metered"), bool):
+            self._send_json({"ok": False, "error": "gsm_metered boolean required"}, status=400)
+            return
+          ok, msg, state = wifi_metered.set_gsm_metered(body["gsm_metered"])
+        else:
+          if not isinstance(body.get("metered"), bool):
+            self._send_json({"ok": False, "error": "metered boolean required"}, status=400)
+            return
+          ok, msg, state = wifi_metered.set_wifi_metered(body.get("uuid", ""), body["metered"])
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage per-SSID internal-network-only (no default route / DNS) Wi-Fi profiles via nmcli."""
+"""Manage per-SSID Wi-Fi metered mode (connection.metered) and GsmMetered for data-overage prevention."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import subprocess
 import time
 
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_PARAMS_DIR = os.environ.get("OPENPILOT_PARAMS_DIR", "/data/params/d")
 
 
 def _split_terse(line: str) -> list[str]:
@@ -49,11 +50,33 @@ def _run(cmd: list[str], timeout: float = 8.0) -> subprocess.CompletedProcess[st
   )
 
 
+def _read_param_bool(key: str, default: bool = False) -> bool:
+  path = os.path.join(_PARAMS_DIR, key)
+  try:
+    with open(path, "r", encoding="utf-8") as f:
+      raw = f.read().strip()
+    if raw in ("1", "true", "True"):
+      return True
+    if raw in ("0", "false", "False"):
+      return False
+  except OSError:
+    pass
+  return default
+
+
+def _write_param_bool(key: str, value: bool) -> None:
+  os.makedirs(_PARAMS_DIR, exist_ok=True)
+  path = os.path.join(_PARAMS_DIR, key)
+  tmp = f"{path}.tmp.{os.getpid()}"
+  with open(tmp, "w", encoding="utf-8") as f:
+    f.write("1" if value else "0")
+  os.replace(tmp, path)
+
+
 def _read_profile_details(uuid: str) -> dict | None:
   res = _run(_sudo_cmd(
     "nmcli", "-t", "-f",
-    "802-11-wireless.mode,802-11-wireless.ssid,ipv4.never-default,ipv4.ignore-auto-dns,"
-    "ipv6.never-default,ipv6.ignore-auto-dns,connection.autoconnect",
+    "802-11-wireless.mode,802-11-wireless.ssid,connection.metered,connection.autoconnect",
     "connection", "show", "uuid", uuid,
   ))
   if res.returncode != 0:
@@ -66,15 +89,7 @@ def _read_profile_details(uuid: str) -> dict | None:
   return kv
 
 
-def _read_network_summary() -> tuple[list[str], bool, str, str]:
-  default_routes: list[str] = []
-  r4 = _run(["ip", "-4", "route", "show", "default"], timeout=4.0)
-  if r4.returncode == 0:
-    default_routes.extend(line.strip() for line in (r4.stdout or "").splitlines() if line.strip())
-  r6 = _run(["ip", "-6", "route", "show", "default"], timeout=4.0)
-  if r6.returncode == 0:
-    default_routes.extend(line.strip() for line in (r6.stdout or "").splitlines() if line.strip())
-
+def _read_network_summary() -> tuple[bool, str, str]:
   ppp0_up = False
   ppp0_ip = ""
   rp = _run(["ip", "-4", "-brief", "addr", "show", "ppp0"], timeout=4.0)
@@ -91,7 +106,7 @@ def _read_network_summary() -> tuple[list[str], bool, str, str]:
     if len(tokens) >= 3 and tokens[1] == "UP":
       wlan0_ip = tokens[2].split("/")[0]
 
-  return default_routes, ppp0_up, ppp0_ip, wlan0_ip
+  return ppp0_up, ppp0_ip, wlan0_ip
 
 
 def list_profiles() -> list[dict]:
@@ -114,10 +129,7 @@ def list_profiles() -> list[dict]:
     if mode == "ap":
       continue
     ssid = details.get("802-11-wireless.ssid", "").strip() or name
-    v4_nd = details.get("ipv4.never-default", "").strip().lower() == "yes"
-    v4_dns = details.get("ipv4.ignore-auto-dns", "").strip().lower() == "yes"
-    v6_nd = details.get("ipv6.never-default", "").strip().lower() == "yes"
-    v6_dns = details.get("ipv6.ignore-auto-dns", "").strip().lower() == "yes"
+    raw_metered = details.get("connection.metered", "unknown").strip().lower()
     autoconnect = details.get("connection.autoconnect", "").strip().lower() == "yes"
     profiles.append({
       "uuid": uuid,
@@ -126,23 +138,21 @@ def list_profiles() -> list[dict]:
       "device": device,
       "active": bool(device),
       "autoconnect": autoconnect,
-      "local_only": bool(v4_nd and v6_nd),
-      "ipv4_never_default": v4_nd,
-      "ipv4_ignore_auto_dns": v4_dns,
-      "ipv6_never_default": v6_nd,
-      "ipv6_ignore_auto_dns": v6_dns,
+      "metered_mode": raw_metered,
+      "metered": raw_metered == "yes",
     })
 
-  profiles.sort(key=lambda p: (not p["active"], not p["local_only"], p["ssid"].lower()))
+  profiles.sort(key=lambda p: (not p["active"], not p["metered"], p["ssid"].lower()))
   return profiles
 
 
 def get_state() -> dict:
   profiles = list_profiles()
-  default_routes, ppp0_up, ppp0_ip, wlan0_ip = _read_network_summary()
+  ppp0_up, ppp0_ip, wlan0_ip = _read_network_summary()
   return {
     "profiles": profiles,
-    "default_routes": default_routes,
+    "gsm_metered": _read_param_bool("GsmMetered", True),
+    "network_metered": _read_param_bool("NetworkMetered", False),
     "ppp0_up": ppp0_up,
     "ppp0_ip": ppp0_ip,
     "wlan0_ip": wlan0_ip,
@@ -150,7 +160,14 @@ def get_state() -> dict:
   }
 
 
-def set_local_only(uuid: str, local_only: bool) -> tuple[bool, str, dict]:
+def set_gsm_metered(metered: bool) -> tuple[bool, str, dict]:
+  _write_param_bool("GsmMetered", bool(metered))
+  state = get_state()
+  label = "켜짐(대용량 차단)" if metered else "꺼짐(제한 없음)"
+  return True, f"LTE(SIM) 과금 방지 → {label}", state
+
+
+def set_wifi_metered(uuid: str, metered: bool) -> tuple[bool, str, dict]:
   clean_uuid = str(uuid or "").strip()
   if not _UUID_RE.match(clean_uuid):
     return False, "유효하지 않은 Wi-Fi 프로필 UUID입니다.", get_state()
@@ -163,30 +180,27 @@ def set_local_only(uuid: str, local_only: bool) -> tuple[bool, str, dict]:
   if target is None:
     return False, "대상 Wi-Fi 프로필을 찾지 못했습니다 (AP/시스템 연결은 제외).", get_state()
 
-  flag = "yes" if local_only else "no"
+  nm_val = "yes" if metered else "unknown"
   mod = _run(_sudo_cmd(
     "nmcli", "connection", "modify", "uuid", target["uuid"],
-    "ipv4.never-default", flag,
-    "ipv4.ignore-auto-dns", flag,
-    "ipv6.never-default", flag,
-    "ipv6.ignore-auto-dns", flag,
+    "connection.metered", nm_val,
   ), timeout=10.0)
   if mod.returncode != 0:
     msg = (mod.stderr or mod.stdout or f"exit={mod.returncode}").strip()[:200]
     return False, f"설정 변경 실패: {msg}", get_state()
 
-  applied_note = "다음 연결 시 적용"
+  applied_note = "다음 연결 시 자동 반영"
   if target["active"] and target["device"]:
     reapply = _run(_sudo_cmd("nmcli", "device", "reapply", target["device"]), timeout=10.0)
     if reapply.returncode == 0:
-      applied_note = f"{target['device']} 즉시 반영 완료"
+      applied_note = "즉시 적용 (기기 상태 약 10초 내 반영)"
     else:
-      applied_note = f"저장 완료 (즉시 반영 실패, 재연결 시 적용)"
+      applied_note = "저장 완료 (재연결 시 적용)"
 
   state = get_state()
   updated = next((p for p in state["profiles"] if p["uuid"].lower() == clean_uuid.lower()), None)
-  if updated is None or bool(updated["local_only"]) != bool(local_only):
+  if updated is None or bool(updated["metered"]) != bool(metered):
     return False, "설정 저장 후 상태 검증에 실패했습니다.", state
 
-  mode_label = "내부망 전용(외부망 차단)" if local_only else "일반 Wi-Fi(외부망 허용)"
-  return True, f"'{target['ssid']}' → {mode_label} ({applied_note})", state
+  label = "과금 방지(종량제)" if metered else "일반(기본값·무제한)"
+  return True, f"'{target['ssid']}' → {label} ({applied_note})", state
