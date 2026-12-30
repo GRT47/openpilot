@@ -1896,16 +1896,16 @@
       --cw-fg-default: #f4f5f6;
       --cw-fg-muted: #b4b7be;
       --cw-fg-subtle: #8b8f98;
-      --cw-border-subtle: rgba(255, 255, 255, 0.065);
-      --cw-border-default: rgba(255, 255, 255, 0.11);
-      --cw-border-strong: rgba(255, 255, 255, 0.22);
+      --cw-border-subtle: #1e2024;
+      --cw-border-default: #2c2f36;
+      --cw-border-strong: #434752;
       --cw-accent: #f5834f;
       --cw-accent-hover: #ff9d70;
       --cw-accent-active: #e1652c;
       --cw-accent-soft: rgba(245, 131, 79, 0.12);
       --cw-accent-fg: #f8a47b;
       --cw-on-accent: #140903;
-      --cw-rule: rgba(255, 255, 255, 0.075);
+      --cw-rule: #1a1c20;
       --sidebar-w: 224px;
     }
 
@@ -2108,13 +2108,14 @@
     .container {
       width: min(1140px, calc(100% - 48px));
       margin: 0 auto;
-      padding: 24px 0 48px;
+      padding: 18px 0 40px;
       display: grid;
-      gap: 24px;
+      gap: 20px;
     }
 
     /* Hide legacy redundant clutter elements cleanly */
-    .tab-panel { gap: 24px !important; }
+    .tab-panel { gap: 20px !important; }
+    #panel-traj { gap: 12px !important; }
     .lb-group {
       border: 0 !important;
       border-top: 0 !important;
@@ -2210,7 +2211,7 @@
     }
     .meta-cell:last-child { border-right: 0; }
     .meta-cell__label { font-size: 11px; color: var(--cw-fg-subtle); }
-    .meta-cell__value { font-size: 14px; font-weight: 600; color: var(--cw-fg-default); margin-top: 2px; }
+    .meta-cell__value { font-size: 13px; font-weight: 600; color: var(--cw-fg-default); margin-top: 2px; font-variant-numeric: tabular-nums; }
 
     .banner {
       padding: 10px 14px;
@@ -2307,27 +2308,37 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
-      padding: 12px 16px;
+      padding: 10px 14px;
       background: var(--cw-bg-surface);
       border: 1px solid var(--cw-border-subtle);
       border-radius: 12px;
     }
+    .traj-topbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
     .traj-topbar .traj-select {
-      flex: 1 1 260px;
+      flex: 1 1 240px;
       height: 32px;
       border-color: var(--cw-border-default);
       background: var(--cw-bg-inset);
+      font-family: var(--cw-sans);
+      font-variant-numeric: tabular-nums;
+      font-size: 12.5px;
     }
     .traj-meta-line {
-      font-family: var(--cw-mono);
-      font-size: 11.5px;
+      font-family: var(--cw-sans);
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
       color: var(--cw-fg-subtle);
-      padding: 0 4px;
+      padding: 0 2px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 12px;
     }
     .traj-kpis-strip {
       display: grid;
@@ -2338,7 +2349,7 @@
       overflow: hidden;
     }
     .traj-kpi {
-      padding: 14px 18px;
+      padding: 11px 16px;
       border: 0;
       border-right: 1px solid var(--cw-border-subtle);
       border-radius: 0;
@@ -2347,13 +2358,13 @@
     .traj-kpi:last-child { border-right: 0; }
     .traj-kpi.clickable:hover { background: rgba(255, 255, 255, 0.025); }
     .traj-kpi__val {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 600;
       letter-spacing: -0.02em;
       font-variant-numeric: tabular-nums;
       margin-top: 2px;
     }
-    .traj-kpi__sub { margin-top: 4px; font-size: 11px; color: var(--cw-fg-subtle); }
+    .traj-kpi__sub { margin-top: 2px; font-size: 11.5px; color: var(--cw-fg-subtle); font-variant-numeric: tabular-nums; }
 
     .traj-workspace {
       display: grid;
@@ -2424,7 +2435,7 @@
       border-radius: 8px;
       background: #07080a;
     }
-    #traj-main-canvas { height: 450px; }
+    #traj-main-canvas { height: 390px; }
     #traj-chart-canvas { height: 210px; }
     .traj-playback {
       padding: 10px 14px 12px;
@@ -2520,7 +2531,7 @@
         position: sticky;
         top: 0;
         height: auto;
-        padding: 10px 14px 0;
+        padding: 10px 18px 0;
         gap: 8px;
         border-right: 0;
         border-bottom: 1px solid var(--cw-rule);
@@ -2535,9 +2546,8 @@
         gap: 2px;
         overflow-x: auto;
         scrollbar-width: none;
-        padding-bottom: 0;
-        margin: 0 -14px;
-        padding: 0 14px;
+        margin: 0 -18px;
+        padding: 0 18px;
       }
       .side-nav::-webkit-scrollbar { display: none; }
       .nav-group { flex-direction: row; gap: 2px; }
@@ -2560,22 +2570,23 @@
       .sb-footer { display: none; }
       .appbar { position: static; }
       .appbar__inner {
-        width: calc(100% - 28px);
+        width: calc(100% - 36px);
         height: auto;
         padding: 14px 0 8px;
       }
       .appbar__sub { display: none; }
       .container {
-        width: calc(100% - 28px);
+        width: calc(100% - 36px);
         padding: 14px 0 36px;
         gap: 18px;
       }
       .traj-workspace { grid-template-columns: minmax(0, 1fr); }
+      .traj-topbar-actions { width: 100%; justify-content: flex-end; }
       .traj-kpis-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .traj-kpi:nth-child(2) { border-right: 0; }
       .traj-kpi:nth-child(1), .traj-kpi:nth-child(2) { border-bottom: 1px solid var(--cw-border-subtle); }
       .meta-cell { border-bottom: 1px solid var(--cw-border-subtle); }
-      #traj-main-canvas { height: 340px; }
+      #traj-main-canvas { height: 320px; }
       #traj-chart-canvas { height: 190px; }
     }
   </style>
@@ -3283,10 +3294,12 @@
         <select class="traj-select" id="traj-segment-select" aria-label="주행 로그 세그먼트 선택">
           <option value="">로그 목록을 불러오는 중...</option>
         </select>
-        <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled title="이전 구간">◀</button>
-        <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled title="다음 구간">▶</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
-        <button type="button" class="btn btn-sm" id="btn-traj-refresh">새로고침</button>
+        <div class="traj-topbar-actions">
+          <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled title="이전 구간">◀</button>
+          <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled title="다음 구간">▶</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
+          <button type="button" class="btn btn-sm" id="btn-traj-refresh">새로고침</button>
+        </div>
       </div>
       <div class="banner traj-banner" id="traj-banner" hidden></div>
       <div class="traj-meta-line">
@@ -8361,8 +8374,10 @@
       const originY = h - padBottom;
       const toXY = (egoX, egoY) => [originX + egoY * pxPerM, originY - egoX * pxPerM];
 
-      // Grid lines
+      // Grid lines (smart label stride prevents overlap on any screen width)
       const latMaxM = Math.ceil((w / 2) / pxPerM);
+      const latGridStep = Math.max(4, Math.ceil(36 / pxPerM / 2) * 2);
+      const latLabelStep = Math.max(latGridStep, Math.ceil(64 / pxPerM / 4) * 4);
       ctx.save();
       ctx.font = "11px ui-monospace, Consolas, monospace";
       const stepMinor = rangeM >= 90 ? 10 : 5;
@@ -8370,39 +8385,39 @@
       for (let xm = 0; xm <= rangeM; xm += stepMinor) {
         const [, sy] = toXY(xm, 0);
         const isMajor = xm % stepMajor === 0;
-        ctx.strokeStyle = isMajor ? "rgba(154,152,149,0.22)" : "rgba(154,152,149,0.09)";
+        ctx.strokeStyle = isMajor ? "rgba(154,152,149,0.20)" : "rgba(154,152,149,0.08)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(0, sy);
         ctx.lineTo(w, sy);
         ctx.stroke();
-        if (isMajor && xm > 0) {
-          ctx.fillStyle = "rgba(154,152,149,0.72)";
+        if (isMajor && xm > 0 && sy > 46) {
+          ctx.fillStyle = "rgba(154,152,149,0.68)";
           ctx.textAlign = "left";
-          ctx.fillText(`${xm}m`, 8, sy - 3);
+          ctx.fillText(`${xm}m`, 10, sy - 4);
         }
       }
       for (let ym = -latMaxM; ym <= latMaxM; ym += 2) {
-        if (Math.abs(ym) % 4 !== 0 && ym !== 0 && rangeM >= 60) continue;
+        if (ym !== 0 && Math.abs(ym) % latGridStep !== 0) continue;
         const [sx] = toXY(0, ym);
         const isCenter = ym === 0;
-        const isMajor = ym % 4 === 0;
-        ctx.strokeStyle = isCenter ? "rgba(154,152,149,0.28)" : (isMajor ? "rgba(154,152,149,0.16)" : "rgba(154,152,149,0.07)");
+        const isLabel = ym !== 0 && Math.abs(ym) % latLabelStep === 0;
+        ctx.strokeStyle = isCenter ? "rgba(154,152,149,0.28)" : "rgba(154,152,149,0.12)";
         ctx.beginPath();
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, h);
         ctx.stroke();
-        if (isMajor && ym !== 0 && Math.abs(sx - w / 2) < w / 2 - 22) {
-          ctx.fillStyle = "rgba(154,152,149,0.62)";
+        if (isLabel && sx > 72 && sx < w - 72) {
+          ctx.fillStyle = "rgba(154,152,149,0.60)";
           ctx.textAlign = "center";
           ctx.fillText(`${ym > 0 ? "+" : ""}${ym}m`, sx, h - 10);
         }
       }
-      ctx.fillStyle = "rgba(154,152,149,0.48)";
+      ctx.fillStyle = "rgba(154,152,149,0.52)";
       ctx.textAlign = "left";
-      ctx.fillText("← 좌 (-Y)", 8, h - 10);
+      ctx.fillText("← 좌 (-Y)", 10, h - 10);
       ctx.textAlign = "right";
-      ctx.fillText("우 (+Y) →", w - 8, h - 10);
+      ctx.fillText("우 (+Y) →", w - 10, h - 10);
       ctx.restore();
 
       // Road edges & lane lines
@@ -8700,7 +8715,7 @@
       let series = [];
       let unit = "";
       if (trajState.chartMode === "error") {
-        series = [{ vals: f.err[trajState.horizon] || [], color: "#f5834f", name: `Δy (${trajState.horizon}s)`, width: 2 }];
+        series = [{ vals: f.err[trajState.horizon] || [], color: "#f5834f", name: `Δy ${trajState.horizon}s`, width: 2 }];
         unit = "cm";
       } else if (trajState.chartMode === "curv") {
         series = [
