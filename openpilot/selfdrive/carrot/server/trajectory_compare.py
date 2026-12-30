@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import datetime
 import gzip
 import hashlib
 import json
@@ -32,8 +33,14 @@ _MAX_CACHE_ITEMS = 4
 _MAX_VIDEO_CACHE_FILES = 12
 _VIDEO_CACHE_DIR = os.path.join(tempfile.gettempdir(), "grt_traj_video_cache")
 _VIDEO_LOCK = threading.Lock()
+_MAX_THUMB_CACHE_FILES = 400
+_THUMB_CACHE_DIR = os.path.join(tempfile.gettempdir(), "grt_traj_thumb_cache")
+_THUMB_SEM = threading.Semaphore(3)
+_WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
 
 _CACHE_LOCK = threading.Lock()
+_LIST_CACHE_LOCK = threading.Lock()
+_LIST_CACHE: dict[str, Any] = {"key": None, "ts": 0.0, "raw": b"", "gz": b""}
 _SEGMENT_CACHE: OrderedDict[tuple[str, str, int, int], tuple[dict[str, Any], bytes, bytes]] = OrderedDict()
 
 
@@ -78,7 +85,25 @@ def _route_and_index(segment: str) -> tuple[str, int]:
   return segment, 0
 
 
-def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
+def _resolve_qcamera_path(segment: str, root: str | None = None) -> tuple[str, str]:
+  seg = (segment or "").strip()
+  if not is_valid_segment_name(seg):
+    raise ValueError("잘못된 세그먼트 이름입니다.")
+  base = _realdata_root(root)
+  seg_dir = os.path.realpath(os.path.join(base, seg))
+  if not seg_dir.startswith(base + os.sep):
+    raise ValueError("허용되지 않은 경로입니다.")
+  if not os.path.isdir(seg_dir):
+    raise FileNotFoundError(f"세그먼트를 찾을 수 없습니다: {seg}")
+  if os.path.isfile(os.path.join(seg_dir, "rlog.lock")):
+    raise RuntimeError(f"현재 녹화 중인 세그먼트입니다: {seg}")
+  src_path = os.path.join(seg_dir, "qcamera.ts")
+  if not os.path.isfile(src_path):
+    raise FileNotFoundError(f"qcamera.ts 파일이 없습니다: {seg}")
+  return seg, src_path
+
+
+def list_segments(limit: int = 3000, root: str | None = None) -> dict[str, Any]:
   base = _realdata_root(root)
   if not os.path.isdir(base):
     return {
@@ -86,6 +111,7 @@ def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
       "root": base,
       "total_segments": 0,
       "default_segment": None,
+      "dates": [],
       "routes": [],
       "segments": [],
     }
@@ -130,6 +156,7 @@ def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
       "root": base,
       "total_segments": 0,
       "default_segment": None,
+      "dates": [],
       "routes": [],
       "segments": [],
     }
@@ -145,11 +172,19 @@ def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
     for i, s in enumerate(segs):
       s["prev"] = segs[i - 1]["name"] if i > 0 else None
       s["next"] = segs[i + 1]["name"] if i + 1 < len(segs) else None
+    latest_mt = max(s["mtime"] for s in segs)
+    start_mt = min(s["mtime"] for s in segs)
+    dt_latest = datetime.datetime.fromtimestamp(latest_mt)
+    cover = next((s["name"] for s in segs if s["has_video"]), segs[0]["name"])
     route_list.append({
       "route": route,
-      "latest_mtime": max(s["mtime"] for s in segs),
-      "start_mtime": min(s["mtime"] for s in segs),
+      "date": dt_latest.strftime("%Y-%m-%d"),
+      "latest_mtime": latest_mt,
+      "start_mtime": start_mt,
       "segment_count": len(segs),
+      "total_mb": round(sum(s["size_mb"] for s in segs), 1),
+      "cover_segment": cover,
+      "has_video": any(s["has_video"] for s in segs),
       "segments": segs,
     })
 
@@ -169,15 +204,60 @@ def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
     kept_routes.append(kept)
     flat.extend(reversed(segs))
 
+  by_date: dict[str, list[dict[str, Any]]] = {}
+  for r in kept_routes:
+    by_date.setdefault(r["date"], []).append(r)
+
+  date_list: list[dict[str, Any]] = []
+  for d_key in sorted(by_date.keys(), reverse=True):
+    r_group = by_date[d_key]
+    try:
+      wd = _WEEKDAYS_KO[datetime.date.fromisoformat(d_key).weekday()]
+    except ValueError:
+      wd = ""
+    cover_route = next((rg for rg in r_group if rg["has_video"]), r_group[0])
+    date_list.append({
+      "date": d_key,
+      "weekday": wd,
+      "route_count": len(r_group),
+      "segment_count": sum(rg["segment_count"] for rg in r_group),
+      "total_mb": round(sum(rg["total_mb"] for rg in r_group), 1),
+      "first_mtime": min(rg["start_mtime"] for rg in r_group),
+      "latest_mtime": max(rg["latest_mtime"] for rg in r_group),
+      "cover_segment": cover_route["cover_segment"],
+      "has_video": any(rg["has_video"] for rg in r_group),
+      "routes": r_group,
+    })
+
   default_seg = flat[0]["name"] if flat else None
   return {
     "ok": True,
     "root": base,
     "total_segments": len(items),
     "default_segment": default_seg,
+    "dates": date_list,
     "routes": kept_routes,
     "segments": flat,
   }
+
+
+def list_segments_encoded(limit: int = 3000, root: str | None = None) -> tuple[bytes, bytes]:
+  base = _realdata_root(root)
+  try:
+    dir_mtime = os.stat(base).st_mtime_ns
+  except OSError:
+    dir_mtime = 0
+  key = (base, dir_mtime, limit)
+  now = time.monotonic()
+  with _LIST_CACHE_LOCK:
+    if _LIST_CACHE["key"] == key and (now - _LIST_CACHE["ts"]) < 15.0:
+      return _LIST_CACHE["raw"], _LIST_CACHE["gz"]
+  payload = list_segments(limit=limit, root=base)
+  raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+  gz = gzip.compress(raw, compresslevel=5)
+  with _LIST_CACHE_LOCK:
+    _LIST_CACHE.update({"key": key, "ts": now, "raw": raw, "gz": gz})
+  return raw, gz
 
 
 def _interp_y_at_x(mx: list[float], my: list[float], x_target: float) -> float | None:
@@ -829,19 +909,19 @@ def _find_ffmpeg() -> str | None:
   return None
 
 
-def _prune_video_cache() -> None:
+def _prune_cache_dir(directory: str, ext: str, max_files: int) -> None:
   try:
     entries = []
-    for entry in os.scandir(_VIDEO_CACHE_DIR):
-      if entry.is_file() and entry.name.endswith(".mp4"):
+    for entry in os.scandir(directory):
+      if entry.is_file() and entry.name.endswith(ext):
         try:
           entries.append((entry.stat().st_mtime, entry.path))
         except OSError:
           pass
-    if len(entries) <= _MAX_VIDEO_CACHE_FILES:
+    if len(entries) <= max_files:
       return
     entries.sort(key=lambda item: item[0])
-    for _, p in entries[: len(entries) - _MAX_VIDEO_CACHE_FILES]:
+    for _, p in entries[: len(entries) - max_files]:
       try:
         os.unlink(p)
       except OSError:
@@ -852,20 +932,8 @@ def _prune_video_cache() -> None:
 
 def ensure_video_mp4(segment: str, root: str | None = None) -> str:
   """Remux qcamera.ts into a cached faststart MP4 for smooth browser playback/seeking."""
-  seg = (segment or "").strip()
-  if not is_valid_segment_name(seg):
-    raise ValueError("잘못된 세그먼트 이름입니다.")
   base = _realdata_root(root)
-  seg_dir = os.path.realpath(os.path.join(base, seg))
-  if not seg_dir.startswith(base + os.sep):
-    raise ValueError("허용되지 않은 경로입니다.")
-  if not os.path.isdir(seg_dir):
-    raise FileNotFoundError(f"세그먼트를 찾을 수 없습니다: {seg}")
-  if os.path.isfile(os.path.join(seg_dir, "rlog.lock")):
-    raise RuntimeError(f"현재 녹화 중인 세그먼트입니다: {seg}")
-  src_path = os.path.join(seg_dir, "qcamera.ts")
-  if not os.path.isfile(src_path):
-    raise FileNotFoundError(f"qcamera.ts 파일이 없습니다: {seg}")
+  seg, src_path = _resolve_qcamera_path(segment, root=base)
 
   st = os.stat(src_path)
   digest = hashlib.sha1(f"{base}|{seg}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:20]
@@ -901,7 +969,7 @@ def ensure_video_mp4(segment: str, root: str | None = None) -> str:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60.0)
         if res.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
           os.replace(tmp_path, out_path)
-          _prune_video_cache()
+          _prune_cache_dir(_VIDEO_CACHE_DIR, ".mp4", _MAX_VIDEO_CACHE_FILES)
           return out_path
         try:
           if os.path.exists(tmp_path):
@@ -909,6 +977,64 @@ def ensure_video_mp4(segment: str, root: str | None = None) -> str:
         except OSError:
           pass
       raise RuntimeError("qcamera.ts -> MP4 변환에 실패했습니다.")
+    finally:
+      try:
+        if os.path.exists(tmp_path):
+          os.unlink(tmp_path)
+      except OSError:
+        pass
+
+
+def ensure_thumbnail_jpg(segment: str, root: str | None = None) -> str:
+  """Extract a cached lightweight JPEG thumbnail from qcamera.ts."""
+  base = _realdata_root(root)
+  seg, src_path = _resolve_qcamera_path(segment, root=base)
+
+  st = os.stat(src_path)
+  digest = hashlib.sha1(f"thumb|{base}|{seg}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:20]
+  out_path = os.path.join(_THUMB_CACHE_DIR, f"{digest}.jpg")
+
+  if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+    try:
+      os.utime(out_path, None)
+    except OSError:
+      pass
+    return out_path
+
+  ffmpeg_bin = _find_ffmpeg()
+  if not ffmpeg_bin:
+    raise RuntimeError("기기에 ffmpeg가 없어 썸네일을 생성할 수 없습니다.")
+
+  with _THUMB_SEM:
+    if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+      return out_path
+    os.makedirs(_THUMB_CACHE_DIR, exist_ok=True)
+    tmp_path = f"{out_path}.tmp.{os.getpid()}.{threading.get_ident()}.jpg"
+    try:
+      for seek_sec in ("1", "0.2"):
+        cmd = [
+          ffmpeg_bin,
+          "-hide_banner",
+          "-loglevel", "error",
+          "-y",
+          "-ss", seek_sec,
+          "-i", src_path,
+          "-vframes", "1",
+          "-vf", "scale=240:-1",
+          "-q:v", "5",
+          tmp_path,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=20.0)
+        if res.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+          os.replace(tmp_path, out_path)
+          _prune_cache_dir(_THUMB_CACHE_DIR, ".jpg", _MAX_THUMB_CACHE_FILES)
+          return out_path
+        try:
+          if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        except OSError:
+          pass
+      raise RuntimeError("썸네일 추출에 실패했습니다.")
     finally:
       try:
         if os.path.exists(tmp_path):

@@ -2654,6 +2654,231 @@
       #traj-main-canvas { height: 300px; }
       #traj-chart-canvas { height: 190px; }
     }
+
+    /* Date -> Route -> Segment thumbnail browser */
+    .traj-active-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1 1 240px;
+      min-width: 0;
+    }
+    .traj-mini-thumb {
+      width: 52px;
+      height: 33px;
+      border-radius: 5px;
+      background: #0b0c0e;
+      object-fit: cover;
+      flex-shrink: 0;
+      display: block;
+    }
+    .traj-active-text {
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .traj-active-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+    .traj-browser {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .traj-browser[hidden] { display: none !important; }
+    .traj-browser-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+      flex-wrap: wrap;
+    }
+    .traj-browser-crumb {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .traj-browser-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--cw-fg-default);
+      font-variant-numeric: tabular-nums;
+    }
+    .traj-browser-grid {
+      display: grid;
+      gap: 10px;
+      padding: 12px 14px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .traj-browser-grid.mode-dates {
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    }
+    .traj-browser-grid.mode-routes {
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    }
+    .traj-browser-grid.mode-segs {
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    }
+    .traj-list-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px;
+      border-radius: 9px;
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    .traj-list-card:hover {
+      background: var(--cw-bg-raised);
+      border-color: var(--cw-border-default);
+    }
+    .traj-list-thumb {
+      position: relative;
+      width: 88px;
+      height: 55px;
+      border-radius: 6px;
+      background: #14161a;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+    }
+    .traj-browser-grid.mode-routes .traj-list-thumb {
+      width: 104px;
+      height: 65px;
+    }
+    .traj-list-thumb img,
+    .traj-seg-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .traj-thumb-fallback {
+      font-size: 10.5px;
+      color: var(--cw-fg-subtle);
+      text-align: center;
+      padding: 0 4px;
+    }
+    .traj-list-body {
+      min-width: 0;
+      flex: 1 1 auto;
+      display: grid;
+      gap: 3px;
+    }
+    .traj-list-title {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--cw-fg-default);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .traj-list-tag {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--cw-accent-fg);
+      background: var(--cw-accent-soft);
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+    .traj-list-sub {
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+    .traj-list-arrow {
+      color: var(--cw-fg-subtle);
+      font-size: 14px;
+      flex-shrink: 0;
+      padding-right: 4px;
+    }
+    .traj-seg-card {
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      border-radius: 9px;
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      text-align: left;
+      overflow: hidden;
+      cursor: pointer;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    .traj-seg-card:hover {
+      background: var(--cw-bg-raised);
+      border-color: var(--cw-border-default);
+    }
+    .traj-seg-card.active {
+      border-color: var(--cw-accent);
+      background: rgba(245, 131, 79, 0.08);
+    }
+    .traj-seg-thumb {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 526 / 330;
+      background: #14161a;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    .traj-seg-badge {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(8, 9, 10, 0.78);
+      font-family: var(--cw-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #f4f5f6;
+    }
+    .traj-seg-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 9px;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--cw-fg-muted);
+    }
+    @media (max-width: 600px) {
+      .traj-browser-grid.mode-dates,
+      .traj-browser-grid.mode-routes {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .traj-browser-grid.mode-segs {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .traj-list-thumb { width: 80px; height: 50px; }
+    }
   </style>
 </head>
 <body>
@@ -3350,22 +3575,38 @@
     </div>
 
     <div id="panel-traj" class="tab-panel" hidden style="display:grid; gap:16px;">
-      <!-- 1. 단일 로그 선택 바 -->
+      <!-- 1. 선택된 주행 바 + 날짜/주행기록/구간 썸네일 브라우저 -->
       <div class="traj-topbar">
-        <span class="ts-status-pill" id="traj-status-pill" data-tone="offline">
-          <span class="ts-status-dot"></span>
-          <span id="traj-status-text">대기 중</span>
-        </span>
-        <select class="traj-select" id="traj-segment-select" aria-label="주행 로그 세그먼트 선택">
-          <option value="">로그 목록을 불러오는 중...</option>
-        </select>
+        <div class="traj-active-chip">
+          <img id="traj-active-thumb" class="traj-mini-thumb" alt="" hidden />
+          <div class="traj-active-text">
+            <span class="traj-active-title" id="traj-active-label">주행 기록을 선택해 주세요</span>
+            <span class="ts-status-pill" id="traj-status-pill" data-tone="offline">
+              <span class="ts-status-dot"></span>
+              <span id="traj-status-text">대기 중</span>
+            </span>
+          </div>
+        </div>
         <div class="traj-topbar-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-traj-browser-toggle">목록 접기</button>
           <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled title="이전 구간">◀</button>
           <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled title="다음 구간">▶</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
           <button type="button" class="btn btn-sm" id="btn-traj-refresh">새로고침</button>
         </div>
       </div>
+
+      <section class="traj-browser" id="traj-browser">
+        <div class="traj-browser-head">
+          <div class="traj-browser-crumb">
+            <button type="button" class="btn btn-sm" id="btn-traj-back" hidden style="height:26px;padding:0 8px;font-size:11.5px;">← 뒤로</button>
+            <span class="traj-browser-title" id="traj-browser-title">주행 날짜 목록</span>
+          </div>
+          <span class="section__hint" id="traj-browser-sub">날짜를 선택하면 주행 기록이 표시됩니다</span>
+        </div>
+        <div class="traj-browser-grid mode-dates" id="traj-browser-grid">
+          <div style="font-size:12px;color:var(--cw-fg-subtle);padding:8px 2px;">목록을 불러오는 중...</div>
+        </div>
+      </section>
       <div class="banner traj-banner" id="traj-banner" hidden></div>
       <div class="traj-meta-line">
         <span id="traj-meta">세그먼트를 선택하면 모델 의도 궤적과 실제 주행 궤적을 비교합니다.</span>
@@ -5314,7 +5555,7 @@
         loadSoundState(true);
       }
       if (isTraj) {
-        if (!trajState.segmentsLoaded) loadTrajectorySegments(true);
+        if (!trajState.segmentsLoaded) loadTrajectorySegments(false);
         requestAnimationFrame(() => renderTrajAll());
       } else {
         stopTrajPlayback();
@@ -8036,6 +8277,11 @@
       videoReady: false,
       videoBlobUrl: null,
       videoLoadSeq: 0,
+      dates: [],
+      browserOpen: true,
+      browserDate: null,
+      browserRoute: null,
+      thumbCache: new Map(),
       layers: {
         model: true,
         actual: true,
@@ -8300,39 +8546,251 @@
     function syncTrajNavButtons() {
       const prevBtn = document.getElementById("btn-traj-prev-seg");
       const nextBtn = document.getElementById("btn-traj-next-seg");
-      const loadBtn = document.getElementById("btn-traj-load");
-      const sel = document.getElementById("traj-segment-select");
-      if (loadBtn) loadBtn.disabled = !(sel && sel.value);
+      const togBtn = document.getElementById("btn-traj-browser-toggle");
+      const brw = document.getElementById("traj-browser");
       if (prevBtn) prevBtn.disabled = !(trajState.data && trajState.data.prev);
       if (nextBtn) nextBtn.disabled = !(trajState.data && trajState.data.next);
+      if (brw) brw.hidden = !trajState.browserOpen;
+      if (togBtn) togBtn.textContent = trajState.browserOpen ? "목록 접기" : "목록 열기";
     }
 
-    function populateTrajSelect(routes, selectedName) {
-      const sel = document.getElementById("traj-segment-select");
-      if (!sel) return;
-      sel.textContent = "";
-      if (!routes || !routes.length) {
-        const opt = document.createElement("option");
-        opt.value = "";
-        opt.textContent = "rlog.zst 로그가 없습니다";
-        sel.appendChild(opt);
+    function fmtClockHM(epochSec) {
+      if (!epochSec) return "";
+      try {
+        const d = new Date(epochSec * 1000);
+        return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      } catch (_err) {
+        return "";
+      }
+    }
+
+    function relativeDayTag(dateKey) {
+      try {
+        const now = new Date();
+        const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        if (dateKey === todayKey) return "오늘";
+        const y = new Date(now.getTime() - 86400000);
+        const yKey = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`;
+        if (dateKey === yKey) return "어제";
+      } catch (_err) {}
+      return "";
+    }
+
+    function createTrajThumbBox(className, segName, hasVideo, badgeText = "") {
+      const box = document.createElement("div");
+      box.className = className;
+      if (hasVideo && segName) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.onerror = () => {
+          img.remove();
+          if (!box.querySelector(".traj-thumb-fallback")) {
+            const fb = document.createElement("span");
+            fb.className = "traj-thumb-fallback";
+            fb.textContent = "미리보기 없음";
+            box.appendChild(fb);
+          }
+        };
+        attachTrajThumb(img, segName);
+        box.appendChild(img);
+      } else {
+        const fb = document.createElement("span");
+        fb.className = "traj-thumb-fallback";
+        fb.textContent = "영상 없음";
+        box.appendChild(fb);
+      }
+      if (badgeText) {
+        const badge = document.createElement("span");
+        badge.className = "traj-seg-badge";
+        badge.textContent = badgeText;
+        box.appendChild(badge);
+      }
+      return box;
+    }
+
+    function attachTrajThumb(imgEl, segName) {
+      if (!imgEl || !segName) return;
+      const url = `/api/trajectory/thumb?name=${encodeURIComponent(segName)}`;
+      const needsAuthBlob = window.location.hostname.endsWith(".ts.net") || !!getSavedApiKey();
+      if (!needsAuthBlob) {
+        imgEl.src = url;
+        return;
+      }
+      const cached = trajState.thumbCache.get(segName);
+      if (cached) {
+        imgEl.src = cached;
+        return;
+      }
+      fetch(url, { cache: "default" })
+        .then((res) => (res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (!blob) return;
+          const bUrl = URL.createObjectURL(blob);
+          if (trajState.thumbCache.size >= 80) {
+            const firstKey = trajState.thumbCache.keys().next().value;
+            if (firstKey) {
+              try { URL.revokeObjectURL(trajState.thumbCache.get(firstKey)); } catch (_) {}
+              trajState.thumbCache.delete(firstKey);
+            }
+          }
+          trajState.thumbCache.set(segName, bUrl);
+          imgEl.src = bUrl;
+        })
+        .catch(() => {
+          if (typeof imgEl.onerror === "function") imgEl.onerror();
+        });
+    }
+
+    function updateTrajActiveChip(segName, metaText, hasVideo) {
+      const thumbEl = document.getElementById("traj-active-thumb");
+      const labelEl = document.getElementById("traj-active-label");
+      if (labelEl) labelEl.textContent = metaText || segName || "주행 기록을 선택해 주세요";
+      if (!thumbEl) return;
+      if (segName && hasVideo) {
+        thumbEl.hidden = false;
+        thumbEl.onerror = () => { thumbEl.hidden = true; };
+        attachTrajThumb(thumbEl, segName);
+      } else {
+        thumbEl.hidden = true;
+      }
+    }
+
+    function renderTrajBrowser() {
+      const grid = document.getElementById("traj-browser-grid");
+      const titleEl = document.getElementById("traj-browser-title");
+      const subEl = document.getElementById("traj-browser-sub");
+      const backBtn = document.getElementById("btn-traj-back");
+      if (!grid || !titleEl || !subEl || !backBtn) return;
+
+      grid.textContent = "";
+      const dates = trajState.dates || [];
+      if (!dates.length) {
+        grid.className = "traj-browser-grid mode-dates";
+        backBtn.hidden = true;
+        titleEl.textContent = "주행 날짜 목록";
+        subEl.textContent = "표시할 주행 로그가 없습니다";
+        const empty = document.createElement("div");
+        empty.style.cssText = "font-size:12px;color:var(--cw-fg-subtle);padding:8px 2px;";
+        empty.textContent = "rlog.zst 주행 로그를 찾지 못했습니다.";
+        grid.appendChild(empty);
         syncTrajNavButtons();
         return;
       }
-      for (const route of routes) {
-        const grp = document.createElement("optgroup");
-        grp.label = `${route.route} (${fmtSegTime(route.latest_mtime)} · ${route.segment_count}구간)`;
-        const segsDesc = [...(route.segments || [])].reverse();
+
+      const activeDateObj = trajState.browserDate ? dates.find((d) => d.date === trajState.browserDate) : null;
+      const activeRouteObj = (activeDateObj && trajState.browserRoute)
+        ? (activeDateObj.routes || []).find((r) => r.route === trajState.browserRoute)
+        : null;
+
+      // Level 2: Segment thumbnails inside selected route
+      if (activeDateObj && activeRouteObj) {
+        grid.className = "traj-browser-grid mode-segs";
+        backBtn.hidden = false;
+        backBtn.textContent = `← ${activeDateObj.date}`;
+        titleEl.textContent = `${fmtClockHM(activeRouteObj.start_mtime)} ~ ${fmtClockHM(activeRouteObj.latest_mtime)} · ${activeRouteObj.route}`;
+        subEl.textContent = `${activeRouteObj.segment_count}구간 · ${activeRouteObj.total_mb.toFixed(1)} MB · 클릭하여 궤적 분석`;
+        const segsDesc = [...(activeRouteObj.segments || [])].reverse();
         for (const seg of segsDesc) {
-          const opt = document.createElement("option");
-          opt.value = seg.name;
-          opt.textContent = `#${String(seg.index).padStart(2, "0")} · ${fmtSegTime(seg.mtime)} · ${seg.size_mb.toFixed(1)} MB`;
-          if (selectedName && seg.name === selectedName) opt.selected = true;
-          grp.appendChild(opt);
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "traj-seg-card" + (trajState.data?.segment === seg.name ? " active" : "");
+          const badge = `#${String(seg.index).padStart(2, "0")}`;
+          card.appendChild(createTrajThumbBox("traj-seg-thumb", seg.name, seg.has_video, badge));
+          const meta = document.createElement("div");
+          meta.className = "traj-seg-meta";
+          const tSpan = document.createElement("span");
+          tSpan.textContent = fmtClockHM(seg.mtime);
+          const sSpan = document.createElement("span");
+          sSpan.textContent = `${seg.size_mb.toFixed(1)} MB`;
+          meta.append(tSpan, sSpan);
+          card.appendChild(meta);
+          card.addEventListener("click", () => {
+            trajState.browserOpen = false;
+            syncTrajNavButtons();
+            loadTrajectorySegment(seg.name);
+          });
+          grid.appendChild(card);
         }
-        sel.appendChild(grp);
+        syncTrajNavButtons();
+        return;
       }
-      if (!selectedName && sel.options.length > 0) sel.selectedIndex = 0;
+
+      // Level 1: Driving records (routes) inside selected date
+      if (activeDateObj) {
+        grid.className = "traj-browser-grid mode-routes";
+        backBtn.hidden = false;
+        backBtn.textContent = "← 전체 날짜";
+        const wd = activeDateObj.weekday ? ` (${activeDateObj.weekday})` : "";
+        titleEl.textContent = `${activeDateObj.date}${wd}`;
+        subEl.textContent = `${activeDateObj.route_count}개 주행 · 약 ${activeDateObj.segment_count}분 · 주행을 눌러 구간 선택`;
+        for (const r of activeDateObj.routes || []) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "traj-list-card";
+          card.appendChild(createTrajThumbBox("traj-list-thumb", r.cover_segment, r.has_video));
+          const body = document.createElement("div");
+          body.className = "traj-list-body";
+          const t = document.createElement("div");
+          t.className = "traj-list-title";
+          t.textContent = `${fmtClockHM(r.start_mtime)} ~ ${fmtClockHM(r.latest_mtime)} (${r.segment_count}분)`;
+          const sub = document.createElement("div");
+          sub.className = "traj-list-sub";
+          sub.textContent = `${r.route} · ${r.total_mb.toFixed(1)} MB`;
+          body.append(t, sub);
+          const arrow = document.createElement("span");
+          arrow.className = "traj-list-arrow";
+          arrow.textContent = "›";
+          card.append(body, arrow);
+          card.addEventListener("click", () => {
+            trajState.browserRoute = r.route;
+            renderTrajBrowser();
+          });
+          grid.appendChild(card);
+        }
+        syncTrajNavButtons();
+        return;
+      }
+
+      // Level 0: Date list with cover thumbnails
+      grid.className = "traj-browser-grid mode-dates";
+      backBtn.hidden = true;
+      titleEl.textContent = `주행 날짜 (${dates.length}일)`;
+      subEl.textContent = "날짜를 눌러 주행 기록 보기";
+      for (const d of dates) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "traj-list-card";
+        card.appendChild(createTrajThumbBox("traj-list-thumb", d.cover_segment, d.has_video));
+        const body = document.createElement("div");
+        body.className = "traj-list-body";
+        const t = document.createElement("div");
+        t.className = "traj-list-title";
+        const wd = d.weekday ? ` (${d.weekday})` : "";
+        t.textContent = `${d.date}${wd}`;
+        const rel = relativeDayTag(d.date);
+        if (rel) {
+          const tag = document.createElement("span");
+          tag.className = "traj-list-tag";
+          tag.textContent = rel;
+          t.appendChild(tag);
+        }
+        const sub = document.createElement("div");
+        sub.className = "traj-list-sub";
+        sub.textContent = `${d.route_count}회 · 약 ${d.segment_count}분 · ${fmtClockHM(d.first_mtime)}~${fmtClockHM(d.latest_mtime)}`;
+        body.append(t, sub);
+        const arrow = document.createElement("span");
+        arrow.className = "traj-list-arrow";
+        arrow.textContent = "›";
+        card.append(body, arrow);
+        card.addEventListener("click", () => {
+          trajState.browserDate = d.date;
+          trajState.browserRoute = null;
+          renderTrajBrowser();
+        });
+        grid.appendChild(card);
+      }
       syncTrajNavButtons();
     }
 
@@ -8345,15 +8803,15 @@
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         trajState.segmentsLoaded = true;
         trajState.routes = data.routes || [];
+        trajState.dates = data.dates || [];
         const hint = document.getElementById("traj-count-hint");
         if (hint) hint.textContent = `전체 ${data.total_segments || 0}개 구간 (rlog.zst)`;
-        const currentSeg = trajState.data?.segment || "";
-        const pick = currentSeg || data.default_segment || "";
-        populateTrajSelect(trajState.routes, pick);
+        renderTrajBrowser();
+        const pick = trajState.data?.segment || data.default_segment || "";
         if (autoLoadFirst && !trajState.data && pick) {
           await loadTrajectorySegment(pick);
         } else if (!trajState.data) {
-          setTrajStatus("offline", "대기 중");
+          setTrajStatus("offline", "선택 대기");
         }
       } catch (err) {
         setTrajStatus("offline", "목록 오류");
@@ -8365,29 +8823,32 @@
       if (!segName) return;
       stopTrajPlayback();
       setTrajStatus("pending", "로그 분석 중...");
-      setTrajBanner(`${segName} 의 rlog.zst를 분석하고 있습니다... (최초 2~4초 소요)`);
-      const loadBtn = document.getElementById("btn-traj-load");
-      if (loadBtn) loadBtn.disabled = true;
+      setTrajBanner(`${segName} 의 rlog.zst를 분석하고 있습니다... (최초 3~6초 소요)`);
       try {
         const res = await fetch(`/api/trajectory/segment?name=${encodeURIComponent(segName)}`, { cache: "no-store" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         trajState.data = data;
         trajState.idx = 0;
-        const sel = document.getElementById("traj-segment-select");
-        if (sel) sel.value = data.segment;
         const scrub = document.getElementById("traj-scrub");
         if (scrub) {
           scrub.max = String(Math.max(0, data.frames.t.length - 1));
           scrub.value = "0";
         }
         const sum = data.summary;
+        const tsStr = data.meta?.wall_time ? fmtSegTime(data.meta.wall_time) : "";
+        updateTrajActiveChip(
+          data.segment,
+          `${tsStr ? tsStr + " · " : ""}#${String(data.index).padStart(2, "0")} · ${data.route}`,
+          data.meta?.has_video !== false,
+        );
         setTrajStatus(
           sum.yaw_source === "livePose" ? "connected" : "pending",
           sum.yaw_source === "livePose" ? "livePose + 휠속도" : "곡률 적분 (대체)",
         );
         setTrajBanner("");
         renderTrajMetaAndSummary();
+        renderTrajBrowser();
         renderTrajAll();
         loadTrajVideo(data.segment, data.meta?.has_video !== false);
       } catch (err) {
@@ -9087,10 +9548,15 @@
     }
 
     document.getElementById("btn-traj-refresh").addEventListener("click", () => loadTrajectorySegments(false));
-    document.getElementById("traj-segment-select").addEventListener("change", () => syncTrajNavButtons());
-    document.getElementById("btn-traj-load").addEventListener("click", () => {
-      const val = document.getElementById("traj-segment-select").value;
-      if (val) loadTrajectorySegment(val);
+    document.getElementById("btn-traj-browser-toggle").addEventListener("click", () => {
+      trajState.browserOpen = !trajState.browserOpen;
+      syncTrajNavButtons();
+      if (trajState.browserOpen && trajState.segmentsLoaded) renderTrajBrowser();
+    });
+    document.getElementById("btn-traj-back").addEventListener("click", () => {
+      if (trajState.browserRoute) trajState.browserRoute = null;
+      else trajState.browserDate = null;
+      renderTrajBrowser();
     });
     document.getElementById("btn-traj-prev-seg").addEventListener("click", () => {
       if (trajState.data?.prev) loadTrajectorySegment(trajState.data.prev);

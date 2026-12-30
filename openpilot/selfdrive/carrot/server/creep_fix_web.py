@@ -1119,14 +1119,46 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     if path == "/api/trajectory/segments":
       try:
         qs = urllib.parse.parse_qs(parsed_url.query)
-        raw_limit = (qs.get("limit") or ["160"])[0]
+        raw_limit = (qs.get("limit") or ["3000"])[0]
         try:
-          limit = max(1, min(500, int(raw_limit)))
+          limit = max(1, min(5000, int(raw_limit)))
         except ValueError:
-          limit = 160
-        self._send_json(trajectory_compare.list_segments(limit=limit))
+          limit = 3000
+        raw, gz = trajectory_compare.list_segments_encoded(limit=limit)
+        self._send_json_bytes(raw, gz, status=200)
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+    if path == "/api/trajectory/thumb":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      seg = (qs.get("name") or [""])[0].strip()
+      if not seg:
+        self._send_json({"ok": False, "error": "세그먼트 이름(name)이 필요합니다."}, status=400)
+        return
+      try:
+        jpg_path = trajectory_compare.ensure_thumbnail_jpg(seg)
+        with open(jpg_path, "rb") as f:
+          data = f.read()
+      except ValueError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=400)
+        return
+      except FileNotFoundError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=404)
+        return
+      except RuntimeError as exc:
+        msg = str(exc)
+        status = 409 if "녹화 중" in msg else 500
+        self._send_json({"ok": False, "error": msg}, status=status)
+        return
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self.send_response(200)
+      self.send_header("Content-Type", "image/jpeg")
+      self.send_header("Content-Length", str(len(data)))
+      self.send_header("Cache-Control", "private, max-age=86400")
+      self.end_headers()
+      self.wfile.write(data)
       return
     if path == "/api/trajectory/segment":
       qs = urllib.parse.parse_qs(parsed_url.query)
