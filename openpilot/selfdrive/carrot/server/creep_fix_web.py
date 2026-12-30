@@ -28,6 +28,7 @@ import cellular_status
 import sms_manager
 import sound_preview
 from tailscale_manager import TailscaleManager
+import trajectory_compare
 import wifi_metered
 
 _TAILSCALE = TailscaleManager()
@@ -784,6 +785,20 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(body)
 
+  def _send_json_bytes(self, raw: bytes, gz: bytes | None = None, status: int = 200) -> None:
+    accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+    use_gz = gz is not None and "gzip" in accept_enc
+    body = gz if use_gz else raw
+    self.send_response(status)
+    self.send_header("Content-Type", "application/json; charset=utf-8")
+    self.send_header("Content-Length", str(len(body)))
+    self.send_header("Cache-Control", "no-store")
+    if use_gz:
+      self.send_header("Content-Encoding", "gzip")
+      self.send_header("Vary", "Accept-Encoding")
+    self.end_headers()
+    self.wfile.write(body)
+
   def _is_direct_lan_request(self) -> bool:
     for hdr in _PROXY_HEADERS:
       if self.headers.get(hdr):
@@ -1035,6 +1050,42 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, **sms_manager.get_sms_state(refresh_modem=refresh)})
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+    if path == "/api/trajectory/segments":
+      try:
+        qs = urllib.parse.parse_qs(parsed_url.query)
+        raw_limit = (qs.get("limit") or ["160"])[0]
+        try:
+          limit = max(1, min(500, int(raw_limit)))
+        except ValueError:
+          limit = 160
+        self._send_json(trajectory_compare.list_segments(limit=limit))
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+    if path == "/api/trajectory/segment":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      seg = (qs.get("name") or [""])[0].strip()
+      if not seg:
+        self._send_json({"ok": False, "error": "세그먼트 이름(name)이 필요합니다."}, status=400)
+        return
+      try:
+        raw, gz = trajectory_compare.load_trajectory_segment_encoded(seg)
+      except ValueError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=400)
+        return
+      except FileNotFoundError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=404)
+        return
+      except RuntimeError as exc:
+        msg = str(exc)
+        status = 409 if "녹화 중" in msg else 500
+        self._send_json({"ok": False, "error": msg}, status=status)
+        return
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json_bytes(raw, gz, status=200)
       return
     if path.startswith("/api/sound/file/"):
       fname = urllib.parse.unquote(path[len("/api/sound/file/"):])

@@ -846,7 +846,7 @@
 
     .top-tabs {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 4px;
       padding: 4px;
       background: var(--cw-bg-surface);
@@ -854,7 +854,8 @@
       border-radius: var(--cw-radius-lg);
     }
     @media (max-width: 600px) {
-      .top-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .top-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .top-tab { font-size: 12.5px; }
     }
     .top-tab {
       height: 40px;
@@ -1660,6 +1661,225 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+
+    /* Trajectory comparison tab */
+    .traj-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+    }
+    .traj-select {
+      flex: 1 1 240px;
+      min-width: 0;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-mono);
+      font-size: 12px;
+    }
+    .traj-meta {
+      padding: 0 16px 12px;
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      line-height: 1.5;
+    }
+    .traj-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      padding: 0 16px 14px;
+    }
+    .traj-kpi {
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      min-width: 0;
+    }
+    .traj-kpi.clickable { cursor: pointer; transition: border-color 0.12s ease; }
+    .traj-kpi.clickable:hover { border-color: var(--cw-accent); }
+    .traj-kpi__label {
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+      margin-bottom: 3px;
+    }
+    .traj-kpi__val {
+      font-family: var(--cw-mono);
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+    }
+    .traj-kpi__sub {
+      margin-top: 2px;
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .traj-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    .traj-seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: var(--cw-radius-md);
+      background: var(--cw-bg-inset);
+      border: 1px solid var(--cw-border-subtle);
+    }
+    .traj-seg button {
+      height: 28px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: calc(var(--cw-radius-md) - 2px);
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-sans);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .traj-seg button.active {
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      box-shadow: inset 0 0 0 1px var(--cw-accent);
+    }
+    .traj-layers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    .traj-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--cw-radius-full);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-subtle);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+    .traj-chip.active {
+      color: var(--cw-fg-default);
+      border-color: var(--cw-border-strong);
+      background: var(--cw-bg-raised);
+    }
+    .traj-swatch {
+      width: 12px;
+      height: 3px;
+      border-radius: 2px;
+      background: currentColor;
+    }
+    .traj-canvas-wrap {
+      position: relative;
+      width: 100%;
+      padding: 12px 16px 10px;
+    }
+    .traj-canvas {
+      display: block;
+      width: 100%;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: #07080a;
+      touch-action: none;
+    }
+    #traj-main-canvas { height: 420px; }
+    #traj-chart-canvas { height: 220px; cursor: crosshair; }
+    .traj-playback {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .traj-scrub-wrap {
+      flex: 1 1 200px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 180px;
+    }
+    .traj-scrub {
+      flex: 1;
+      accent-color: var(--cw-accent);
+      cursor: pointer;
+    }
+    .traj-time {
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      color: var(--cw-fg-muted);
+      min-width: 96px;
+      text-align: right;
+    }
+    .traj-peaks {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+      gap: 8px;
+      padding: 12px 16px 16px;
+    }
+    .traj-peak-btn {
+      display: grid;
+      gap: 2px;
+      padding: 8px 10px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background-color 0.12s ease;
+    }
+    .traj-peak-btn:hover { border-color: var(--cw-accent); background: var(--cw-bg-raised); }
+    .traj-peak-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--cw-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .traj-peak-sub {
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+    }
+    .traj-note {
+      padding: 0 16px 12px;
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      line-height: 1.45;
+    }
+    .traj-banner {
+      margin: 0 16px 12px;
+    }
+    @media (max-width: 680px) {
+      .traj-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #traj-main-canvas { height: 340px; }
+      #traj-chart-canvas { height: 190px; }
+    }
   </style>
 </head>
 <body>
@@ -1686,6 +1906,7 @@
       <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
       <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
       <button type="button" class="top-tab" id="tab-btn-sound" role="tab" aria-selected="false">사운드</button>
+      <button type="button" class="top-tab" id="tab-btn-traj" role="tab" aria-selected="false">궤적 비교</button>
       <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
     </nav>
 
@@ -2317,6 +2538,132 @@
           <span class="section__hint">클릭한 소리가 볼륨 슬라이더 자동 재생 대상으로 선택됨</span>
         </div>
         <div class="settings-list" id="snd-list-container"></div>
+      </section>
+    </div>
+
+    <div id="panel-traj" class="tab-panel" hidden style="display:grid; gap:18px;">
+      <!-- 1. 로그 선택 & 요약 -->
+      <section class="lb-group lb-group--single">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">모델 의도 vs 실제 궤적</h2>
+            <span class="ts-status-pill" id="traj-status-pill" data-tone="offline">
+              <span class="ts-status-dot"></span>
+              <span id="traj-status-text">대기 중</span>
+            </span>
+          </div>
+          <div class="cell-head-right">
+            <span class="section__hint" id="traj-count-hint">rlog.zst 기준</span>
+            <button type="button" class="btn btn-sm" id="btn-traj-refresh">목록 새로고침</button>
+          </div>
+        </div>
+        <div class="traj-controls">
+          <select class="traj-select" id="traj-segment-select" aria-label="주행 로그 세그먼트 선택">
+            <option value="">로그 목록을 불러오는 중...</option>
+          </select>
+          <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled>◀ 이전 구간</button>
+          <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled>다음 구간 ▶</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
+        </div>
+        <div class="banner traj-banner" id="traj-banner" hidden></div>
+        <div class="traj-meta" id="traj-meta">주행 세그먼트를 선택하면 모델 의도 궤적(modelV2.position)과 실제 차량 주행 궤적(휠속도 + 자이로 적분)을 비교합니다.</div>
+        <div class="traj-kpis">
+          <div class="traj-kpi">
+            <div class="traj-kpi__label" id="traj-kpi-rms-label">RMS 횡방향 오차 (1.5s)</div>
+            <div class="traj-kpi__val" id="traj-kpi-rms">-</div>
+            <div class="traj-kpi__sub" id="traj-kpi-mae">MAE - · P90 -</div>
+          </div>
+          <div class="traj-kpi">
+            <div class="traj-kpi__label">평균 편향 (+우 / -좌)</div>
+            <div class="traj-kpi__val" id="traj-kpi-mean">-</div>
+            <div class="traj-kpi__sub" id="traj-kpi-bias-dir">자율주행·개입 제외</div>
+          </div>
+          <div class="traj-kpi clickable" id="traj-kpi-max-card" title="클릭하여 최대 오차 시점으로 이동">
+            <div class="traj-kpi__label">최대 오차 (클릭 이동)</div>
+            <div class="traj-kpi__val" id="traj-kpi-max">-</div>
+            <div class="traj-kpi__sub" id="traj-kpi-max-t">-</div>
+          </div>
+          <div class="traj-kpi">
+            <div class="traj-kpi__label">곡률 상관계수 (r)</div>
+            <div class="traj-kpi__val" id="traj-kpi-corr">-</div>
+            <div class="traj-kpi__sub" id="traj-kpi-drive-stats">활성 - · 개입 - · 포화 -</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 탑다운 궤적 비교 캔버스 -->
+      <section class="lb-group lb-group--single">
+        <div class="traj-toolbar">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <div class="traj-seg" role="group" aria-label="보기 모드">
+              <button type="button" class="active" data-traj-view="ego">자차 기준 (Ego)</button>
+              <button type="button" data-traj-view="map">전체 경로 (Map)</button>
+            </div>
+            <div class="traj-seg" role="group" aria-label="비교 기준 시간">
+              <button type="button" data-traj-horizon="1.0">1.0s</button>
+              <button type="button" class="active" data-traj-horizon="1.5">1.5s</button>
+              <button type="button" data-traj-horizon="2.0">2.0s</button>
+            </div>
+          </div>
+          <div class="traj-seg" id="traj-range-group" role="group" aria-label="표시 거리">
+            <button type="button" data-traj-range="40">40m</button>
+            <button type="button" class="active" data-traj-range="60">60m</button>
+            <button type="button" data-traj-range="90">90m</button>
+          </div>
+        </div>
+        <div class="traj-layers">
+          <button type="button" class="traj-chip active" data-traj-layer="model"><span class="traj-swatch" style="background:#38bdf8;"></span>모델 의도</button>
+          <button type="button" class="traj-chip active" data-traj-layer="actual"><span class="traj-swatch" style="background:#f5834f;"></span>실제 궤적</button>
+          <button type="button" class="traj-chip active" data-traj-layer="ctrlTarget"><span class="traj-swatch" style="border-top:2px dashed #c084fc;background:transparent;height:0;"></span>제어 목표 곡률</button>
+          <button type="button" class="traj-chip" data-traj-layer="ctrlActual"><span class="traj-swatch" style="border-top:2px dotted #86efac;background:transparent;height:0;"></span>실제 조향 곡률</button>
+          <button type="button" class="traj-chip active" data-traj-layer="lanes"><span class="traj-swatch" style="background:rgba(247,245,243,0.6);"></span>차선 · 도로 끝</button>
+        </div>
+        <div class="traj-canvas-wrap">
+          <canvas id="traj-main-canvas" class="traj-canvas"></canvas>
+        </div>
+        <div class="traj-playback">
+          <div style="display:flex;gap:4px;align-items:center;">
+            <button type="button" class="btn btn-sm" id="btn-traj-back-s" title="1초 뒤로">◀◀</button>
+            <button type="button" class="btn btn-sm" id="btn-traj-back-f" title="1프레임 뒤로">◀</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-traj-play" style="min-width:68px;">재생</button>
+            <button type="button" class="btn btn-sm" id="btn-traj-fwd-f" title="1프레임 앞으로">▶</button>
+            <button type="button" class="btn btn-sm" id="btn-traj-fwd-s" title="1초 앞으로">▶▶</button>
+          </div>
+          <div class="traj-seg" role="group" aria-label="재생 배속">
+            <button type="button" data-traj-speed="0.5">0.5x</button>
+            <button type="button" class="active" data-traj-speed="1">1x</button>
+            <button type="button" data-traj-speed="2">2x</button>
+          </div>
+          <div class="traj-scrub-wrap">
+            <input type="range" class="traj-scrub" id="traj-scrub" min="0" max="0" value="0" step="1" aria-label="타임라인 이동" />
+            <span class="traj-time" id="traj-time-readout">0.0s / 0.0s</span>
+          </div>
+        </div>
+        <div class="traj-note">부호 기준: 위쪽 = 전방(+X), 왼쪽 = 좌측(-Y), 오른쪽 = 우측(+Y) · <strong>Δy = 실제 − 모델</strong> (+는 실제가 모델보다 우측, −는 좌측). 키보드 Space 재생/일시정지, ←/→ 프레임 이동.</div>
+      </section>
+
+      <!-- 3. 타임시리즈 그래프 & 최대 오차 구간 -->
+      <section class="lb-group lb-group--single">
+        <div class="traj-toolbar">
+          <div class="traj-seg" role="group" aria-label="그래프 종류">
+            <button type="button" class="active" data-traj-chart="error">횡방향 오차 Δy (cm)</button>
+            <button type="button" data-traj-chart="curv">곡률 비교 (1/m)</button>
+            <button type="button" data-traj-chart="steer">조향각 · 속도</button>
+          </div>
+          <span class="section__hint">그래프를 클릭/드래그해 시점 이동 · 음영: 호박=개입, 어두움=해제, 상단 빨강=포화</span>
+        </div>
+        <div class="traj-canvas-wrap">
+          <canvas id="traj-chart-canvas" class="traj-canvas"></canvas>
+        </div>
+        <div class="lb-group__head" style="border-top:1px solid var(--cw-border-subtle);border-bottom:0;">
+          <div class="lb-group__titlewrap">
+            <h3 class="lb-group__title" style="font-size:13.5px;">최대 횡방향 오차 지점 (Top 8 · 1.5s 기준)</h3>
+          </div>
+          <span class="section__hint">클릭하면 해당 프레임으로 즉시 이동</span>
+        </div>
+        <div class="traj-peaks" id="traj-peaks">
+          <div class="traj-note" style="padding:0;">분석할 주행 로그를 불러오면 최대 오차 구간이 표시됩니다.</div>
+        </div>
       </section>
     </div>
 
@@ -3059,7 +3406,7 @@
       if (tab === "lane") return ["lane"];
       if (tab === "steer") return ["steer", "steer_delta", "turn_limit"];
       if (tab === "cutin") return ["cutin"];
-      if (tab === "tailscale" || tab === "sound") return [];
+      if (tab === "tailscale" || tab === "sound" || tab === "traj") return [];
       return ["creep"];
     }
 
@@ -4053,6 +4400,12 @@
         if (saveBtn) saveBtn.hidden = true;
         return;
       }
+      if (activeTab === "traj") {
+        el.className = "dirty-label ok";
+        el.textContent = "주행 로그 읽기 전용 분석";
+        if (saveBtn) saveBtn.hidden = true;
+        return;
+      }
       const names = channelNamesForTab(activeTab);
       const states = names.map((n) => autoSaveState[n]);
       const errEntry = states.find((s) => s.error);
@@ -4090,11 +4443,12 @@
     };
 
     function switchTab(tab) {
-      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "tailscale") ? tab : "creep";
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "tailscale") ? tab : "creep";
       const isLane = activeTab === "lane";
       const isSteer = activeTab === "steer";
       const isCutin = activeTab === "cutin";
       const isSound = activeTab === "sound";
+      const isTraj = activeTab === "traj";
       const isTailscale = activeTab === "tailscale";
       const isCreep = activeTab === "creep";
       document.getElementById("panel-creep").hidden = !isCreep;
@@ -4102,23 +4456,32 @@
       document.getElementById("panel-steer").hidden = !isSteer;
       document.getElementById("panel-cutin").hidden = !isCutin;
       document.getElementById("panel-sound").hidden = !isSound;
+      document.getElementById("panel-traj").hidden = !isTraj;
       document.getElementById("panel-tailscale").hidden = !isTailscale;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
       document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
       document.getElementById("tab-btn-cutin").classList.toggle("active", isCutin);
       document.getElementById("tab-btn-sound").classList.toggle("active", isSound);
+      document.getElementById("tab-btn-traj").classList.toggle("active", isTraj);
       document.getElementById("tab-btn-tailscale").classList.toggle("active", isTailscale);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
       document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
       document.getElementById("tab-btn-cutin").setAttribute("aria-selected", String(isCutin));
       document.getElementById("tab-btn-sound").setAttribute("aria-selected", String(isSound));
+      document.getElementById("tab-btn-traj").setAttribute("aria-selected", String(isTraj));
       document.getElementById("tab-btn-tailscale").setAttribute("aria-selected", String(isTailscale));
       try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
       if (isSound) {
         loadSoundState(true);
+      }
+      if (isTraj) {
+        if (!trajState.segmentsLoaded) loadTrajectorySegments(true);
+        requestAnimationFrame(() => renderTrajAll());
+      } else {
+        stopTrajPlayback();
       }
       if (isTailscale) {
         loadCellular(true);
@@ -5125,6 +5488,7 @@
     document.getElementById("tab-btn-steer").addEventListener("click", () => switchTab("steer"));
     document.getElementById("tab-btn-cutin").addEventListener("click", () => switchTab("cutin"));
     document.getElementById("tab-btn-sound").addEventListener("click", () => switchTab("sound"));
+    document.getElementById("tab-btn-traj").addEventListener("click", () => switchTab("traj"));
     document.getElementById("tab-btn-tailscale").addEventListener("click", () => switchTab("tailscale"));
 
     // --- Tailscale tab ---
@@ -5694,6 +6058,7 @@
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
       else if (activeTab === "sound") await loadSoundState(false);
+      else if (activeTab === "traj") { await loadTrajectorySegments(false); if (trajState.data?.segment) await loadTrajectorySegment(trajState.data.segment); }
       else if (activeTab === "tailscale") { await loadCellular(); await loadSms(true, false); await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
       else await loadFromDevice();
       updateDirtyUi();
@@ -6815,10 +7180,1072 @@
       }
     });
 
+    // --- Trajectory comparison (model intended vs actual driven) ---
+    const trajState = {
+      segmentsLoaded: false,
+      routes: [],
+      data: null,
+      idx: 0,
+      view: "ego",
+      horizon: "1.5",
+      rangeM: 60,
+      chartMode: "error",
+      speed: 1,
+      playing: false,
+      rafId: 0,
+      playStartWall: 0,
+      playStartLogT: 0,
+      draggingChart: false,
+      layers: {
+        model: true,
+        actual: true,
+        ctrlTarget: true,
+        ctrlActual: false,
+        lanes: true,
+      },
+    };
+
+    function setTrajStatus(tone, label) {
+      const pill = document.getElementById("traj-status-pill");
+      const text = document.getElementById("traj-status-text");
+      if (pill) pill.dataset.tone = tone;
+      if (text) text.textContent = label;
+    }
+
+    function setTrajBanner(msg, isWarn = false) {
+      const el = document.getElementById("traj-banner");
+      if (!el) return;
+      if (!msg) {
+        el.hidden = true;
+        el.textContent = "";
+        return;
+      }
+      el.hidden = false;
+      el.classList.toggle("warn", isWarn);
+      el.textContent = msg;
+    }
+
+    function fmtSegTime(epochSec) {
+      if (!epochSec) return "";
+      try {
+        const d = new Date(epochSec * 1000);
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const dd = String(d.getDate()).padStart(2, "0");
+        const hh = String(d.getHours()).padStart(2, "0");
+        const mi = String(d.getMinutes()).padStart(2, "0");
+        return `${mm}/${dd} ${hh}:${mi}`;
+      } catch (_err) {
+        return "";
+      }
+    }
+
+    function interpTrajYAtX(mx, my, xTarget) {
+      const n = Math.min(mx.length, my.length);
+      if (n < 2) return null;
+      if (xTarget < mx[0] - 1e-6 || xTarget > mx[n - 1] + 1e-6) return null;
+      for (let k = 0; k < n - 1; k += 1) {
+        const x0 = mx[k];
+        const x1 = mx[k + 1];
+        if (x1 <= x0) continue;
+        if (xTarget >= x0 - 1e-6 && xTarget <= x1 + 1e-6) {
+          const a = Math.max(0, Math.min(1, (xTarget - x0) / (x1 - x0)));
+          return my[k] + (my[k + 1] - my[k]) * a;
+        }
+      }
+      return null;
+    }
+
+    function nearestTrajFutureIdx(times, startIdx, targetT, maxGap = 0.14) {
+      const n = times.length;
+      let lo = startIdx + 1;
+      let hi = n - 1;
+      if (lo > hi || times[hi] < targetT - maxGap) return -1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (times[mid] < targetT) lo = mid + 1;
+        else hi = mid;
+      }
+      let best = lo;
+      if (best > startIdx + 1 && Math.abs(times[best - 1] - targetT) <= Math.abs(times[best] - targetT)) {
+        best -= 1;
+      }
+      return Math.abs(times[best] - targetT) <= maxGap ? best : -1;
+    }
+
+    function stopTrajPlayback() {
+      trajState.playing = false;
+      if (trajState.rafId) {
+        cancelAnimationFrame(trajState.rafId);
+        trajState.rafId = 0;
+      }
+      const btn = document.getElementById("btn-traj-play");
+      if (btn) btn.textContent = "재생";
+    }
+
+    function startTrajPlayback() {
+      if (!trajState.data || !trajState.data.frames.t.length) return;
+      const times = trajState.data.frames.t;
+      if (trajState.idx >= times.length - 1) trajState.idx = 0;
+      trajState.playing = true;
+      trajState.playStartWall = performance.now();
+      trajState.playStartLogT = times[trajState.idx];
+      const btn = document.getElementById("btn-traj-play");
+      if (btn) btn.textContent = "일시정지";
+      const tick = (now) => {
+        if (!trajState.playing || !trajState.data) return;
+        const ts = trajState.data.frames.t;
+        const targetT = trajState.playStartLogT + ((now - trajState.playStartWall) / 1000) * trajState.speed;
+        if (targetT >= ts[ts.length - 1]) {
+          trajState.idx = ts.length - 1;
+          stopTrajPlayback();
+          renderTrajAll();
+          return;
+        }
+        let lo = trajState.idx;
+        let hi = ts.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ts[mid] < targetT) lo = mid + 1;
+          else hi = mid;
+        }
+        trajState.idx = lo;
+        renderTrajAll();
+        trajState.rafId = requestAnimationFrame(tick);
+      };
+      trajState.rafId = requestAnimationFrame(tick);
+    }
+
+    function setTrajFrame(idx) {
+      if (!trajState.data) return;
+      const n = trajState.data.frames.t.length;
+      if (!n) return;
+      trajState.idx = Math.max(0, Math.min(n - 1, idx | 0));
+      if (trajState.playing) {
+        trajState.playStartWall = performance.now();
+        trajState.playStartLogT = trajState.data.frames.t[trajState.idx];
+      }
+      renderTrajAll();
+    }
+
+    function syncTrajNavButtons() {
+      const prevBtn = document.getElementById("btn-traj-prev-seg");
+      const nextBtn = document.getElementById("btn-traj-next-seg");
+      const loadBtn = document.getElementById("btn-traj-load");
+      const sel = document.getElementById("traj-segment-select");
+      if (loadBtn) loadBtn.disabled = !(sel && sel.value);
+      if (prevBtn) prevBtn.disabled = !(trajState.data && trajState.data.prev);
+      if (nextBtn) nextBtn.disabled = !(trajState.data && trajState.data.next);
+    }
+
+    function populateTrajSelect(routes, selectedName) {
+      const sel = document.getElementById("traj-segment-select");
+      if (!sel) return;
+      sel.textContent = "";
+      if (!routes || !routes.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "rlog.zst 로그가 없습니다";
+        sel.appendChild(opt);
+        syncTrajNavButtons();
+        return;
+      }
+      for (const route of routes) {
+        const grp = document.createElement("optgroup");
+        grp.label = `${route.route} (${fmtSegTime(route.latest_mtime)} · ${route.segment_count}구간)`;
+        const segsDesc = [...(route.segments || [])].reverse();
+        for (const seg of segsDesc) {
+          const opt = document.createElement("option");
+          opt.value = seg.name;
+          opt.textContent = `#${String(seg.index).padStart(2, "0")} · ${fmtSegTime(seg.mtime)} · ${seg.size_mb.toFixed(1)} MB`;
+          if (selectedName && seg.name === selectedName) opt.selected = true;
+          grp.appendChild(opt);
+        }
+        sel.appendChild(grp);
+      }
+      if (!selectedName && sel.options.length > 0) sel.selectedIndex = 0;
+      syncTrajNavButtons();
+    }
+
+    async function loadTrajectorySegments(autoLoadFirst = false) {
+      setTrajStatus("pending", "목록 조회 중");
+      setTrajBanner("");
+      try {
+        const res = await fetch("/api/trajectory/segments", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        trajState.segmentsLoaded = true;
+        trajState.routes = data.routes || [];
+        const hint = document.getElementById("traj-count-hint");
+        if (hint) hint.textContent = `전체 ${data.total_segments || 0}개 구간 (rlog.zst)`;
+        const currentSeg = trajState.data?.segment || "";
+        const pick = currentSeg || data.default_segment || "";
+        populateTrajSelect(trajState.routes, pick);
+        if (autoLoadFirst && !trajState.data && pick) {
+          await loadTrajectorySegment(pick);
+        } else if (!trajState.data) {
+          setTrajStatus("offline", "대기 중");
+        }
+      } catch (err) {
+        setTrajStatus("offline", "목록 오류");
+        setTrajBanner(`주행 로그 목록을 불러오지 못했습니다: ${err.message}`, true);
+      }
+    }
+
+    async function loadTrajectorySegment(segName) {
+      if (!segName) return;
+      stopTrajPlayback();
+      setTrajStatus("pending", "로그 분석 중...");
+      setTrajBanner(`${segName} 의 rlog.zst를 분석하고 있습니다... (최초 2~4초 소요)`);
+      const loadBtn = document.getElementById("btn-traj-load");
+      if (loadBtn) loadBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/trajectory/segment?name=${encodeURIComponent(segName)}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        trajState.data = data;
+        trajState.idx = 0;
+        const sel = document.getElementById("traj-segment-select");
+        if (sel) sel.value = data.segment;
+        const scrub = document.getElementById("traj-scrub");
+        if (scrub) {
+          scrub.max = String(Math.max(0, data.frames.t.length - 1));
+          scrub.value = "0";
+        }
+        const sum = data.summary;
+        setTrajStatus(
+          sum.yaw_source === "livePose" ? "connected" : "pending",
+          sum.yaw_source === "livePose" ? "livePose + 휠속도" : "곡률 적분 (대체)",
+        );
+        setTrajBanner("");
+        renderTrajMetaAndSummary();
+        renderTrajAll();
+      } catch (err) {
+        setTrajStatus("offline", "분석 실패");
+        setTrajBanner(`세그먼트 분석 실패: ${err.message}`, true);
+      } finally {
+        syncTrajNavButtons();
+      }
+    }
+
+    function renderTrajMetaAndSummary() {
+      const data = trajState.data;
+      if (!data) return;
+      const m = data.meta || {};
+      const s = data.summary || {};
+      const tsStr = m.wall_time ? new Date(m.wall_time * 1000).toLocaleString("ko-KR", { hour12: false }) : "-";
+      const metaEl = document.getElementById("traj-meta");
+      if (metaEl) {
+        metaEl.textContent = `${data.segment} · ${tsStr} · ${s.duration_s}s / ${s.distance_m}m · ${m.fingerprint || "차량"} (SR ${m.steer_ratio}, WB ${m.wheelbase}m) · ${m.git_branch || ""} ${m.git_commit || ""} · ${s.frame_count}프레임 (${m.parse_ms}ms)`;
+      }
+      renderTrajKpis();
+      renderTrajPeaks();
+      syncTrajNavButtons();
+    }
+
+    function renderTrajKpis() {
+      const data = trajState.data;
+      if (!data) return;
+      const s = data.summary || {};
+      const h = (s.horizons || {})[trajState.horizon] || {};
+      document.getElementById("traj-kpi-rms-label").textContent = `RMS 횡방향 오차 (${trajState.horizon}s)`;
+      document.getElementById("traj-kpi-rms").textContent = h.rms_cm != null ? `${h.rms_cm.toFixed(1)} cm` : "-";
+      document.getElementById("traj-kpi-mae").textContent = h.mae_cm != null
+        ? `MAE ${h.mae_cm.toFixed(1)} · P90 ${h.p90_cm.toFixed(1)} cm (n=${h.count})`
+        : "유효 샘플 부족";
+      const meanEl = document.getElementById("traj-kpi-mean");
+      const dirEl = document.getElementById("traj-kpi-bias-dir");
+      if (h.mean_cm != null) {
+        meanEl.textContent = `${h.mean_cm >= 0 ? "+" : ""}${h.mean_cm.toFixed(1)} cm`;
+        dirEl.textContent = Math.abs(h.mean_cm) < 1.5
+          ? "거의 중앙 (편향 미미)"
+          : (h.mean_cm > 0 ? "실제가 평균 우측 치우침" : "실제가 평균 좌측 치우침");
+      } else {
+        meanEl.textContent = "-";
+        dirEl.textContent = "자율주행·개입 제외";
+      }
+      const maxEl = document.getElementById("traj-kpi-max");
+      const maxTEl = document.getElementById("traj-kpi-max-t");
+      if (h.max_abs_cm != null && h.max_t != null) {
+        const side = h.max_signed_cm >= 0 ? "우" : "좌";
+        maxEl.textContent = `${h.max_signed_cm >= 0 ? "+" : ""}${h.max_signed_cm.toFixed(1)} cm`;
+        maxTEl.textContent = `${h.max_t.toFixed(1)}s 지점 (${side})`;
+      } else {
+        maxEl.textContent = "-";
+        maxTEl.textContent = "-";
+      }
+      document.getElementById("traj-kpi-corr").textContent = s.curv_corr != null ? s.curv_corr.toFixed(4) : "-";
+      document.getElementById("traj-kpi-drive-stats").textContent = `활성 ${s.active_pct}% · 개입 ${s.override_events}회 · 포화 ${s.sat_pct}%`;
+    }
+
+    function renderTrajPeaks() {
+      const box = document.getElementById("traj-peaks");
+      if (!box || !trajState.data) return;
+      const peaks = trajState.data.summary?.top_errors || [];
+      box.textContent = "";
+      if (!peaks.length) {
+        const empty = document.createElement("div");
+        empty.className = "traj-note";
+        empty.style.padding = "0";
+        empty.textContent = "자율주행(개입 제외, 3 m/s 이상) 기준 유효 오차 지점이 없습니다.";
+        box.appendChild(empty);
+        return;
+      }
+      for (const pk of peaks) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "traj-peak-btn";
+        const top = document.createElement("div");
+        top.className = "traj-peak-top";
+        const tSpan = document.createElement("span");
+        tSpan.textContent = `${pk.t.toFixed(1)}s`;
+        const eSpan = document.createElement("span");
+        const side = pk.dy_cm >= 0 ? "우" : "좌";
+        eSpan.style.color = Math.abs(pk.dy_cm) >= 50 ? "#fca5a5" : (Math.abs(pk.dy_cm) >= 25 ? "#fcd34d" : "#f7f5f3");
+        eSpan.textContent = `${pk.dy_cm >= 0 ? "+" : ""}${pk.dy_cm.toFixed(1)} cm (${side})`;
+        top.append(tSpan, eSpan);
+
+        const sub = document.createElement("div");
+        sub.className = "traj-peak-sub";
+        sub.textContent = `${pk.v_kph.toFixed(1)} km/h · 조향 ${pk.steer_deg.toFixed(1)}°${pk.sat ? " · 포화" : ""}`;
+        btn.append(top, sub);
+        btn.addEventListener("click", () => {
+          stopTrajPlayback();
+          setTrajFrame(pk.idx);
+        });
+        box.appendChild(btn);
+      }
+    }
+
+    function prepareTrajCanvas(canvas) {
+      if (!canvas) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return null;
+      const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w, h };
+    }
+
+    function drawCurvArc(ctx, toXY, curv, maxLen, color, dash, width) {
+      const steps = 40;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let k = 0; k <= steps; k += 1) {
+        const s = (maxLen * k) / steps;
+        let x;
+        let y;
+        if (Math.abs(curv) < 1e-5) {
+          x = s;
+          y = 0;
+        } else {
+          const th = curv * s;
+          if (Math.abs(th) > 2.4) break;
+          x = Math.sin(th) / curv;
+          y = (1 - Math.cos(th)) / curv;
+        }
+        const [sx, sy] = toXY(x, y);
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawPolyXY(ctx, toXY, xs, ys, color, width, dash = []) {
+      const n = Math.min(xs.length, ys.length);
+      if (n < 2) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let k = 0; k < n; k += 1) {
+        const [sx, sy] = toXY(xs[k], ys[k]);
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function renderTrajMain() {
+      const canvas = document.getElementById("traj-main-canvas");
+      const prep = prepareTrajCanvas(canvas);
+      if (!prep) return;
+      const { ctx, w, h } = prep;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#07080a";
+      ctx.fillRect(0, 0, w, h);
+
+      if (!trajState.data) {
+        ctx.fillStyle = "#9a9895";
+        ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("주행 로그를 선택해 '분석'을 누르면 궤적 비교가 표시됩니다.", w / 2, h / 2);
+        return;
+      }
+
+      if (trajState.view === "map") {
+        renderTrajMap(ctx, w, h);
+      } else {
+        renderTrajEgo(ctx, w, h);
+      }
+    }
+
+    function renderTrajEgo(ctx, w, h) {
+      const d = trajState.data;
+      const f = d.frames;
+      const i = trajState.idx;
+      const rangeM = trajState.rangeM;
+      const padBottom = 38;
+      const padTop = 18;
+      const pxPerM = (h - padBottom - padTop) / rangeM;
+      const originX = w / 2;
+      const originY = h - padBottom;
+      const toXY = (egoX, egoY) => [originX + egoY * pxPerM, originY - egoX * pxPerM];
+
+      // Grid lines
+      const latMaxM = Math.ceil((w / 2) / pxPerM);
+      ctx.save();
+      ctx.font = "11px ui-monospace, Consolas, monospace";
+      const stepMinor = rangeM >= 90 ? 10 : 5;
+      const stepMajor = rangeM >= 90 ? 20 : 10;
+      for (let xm = 0; xm <= rangeM; xm += stepMinor) {
+        const [, sy] = toXY(xm, 0);
+        const isMajor = xm % stepMajor === 0;
+        ctx.strokeStyle = isMajor ? "rgba(154,152,149,0.22)" : "rgba(154,152,149,0.09)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, sy);
+        ctx.lineTo(w, sy);
+        ctx.stroke();
+        if (isMajor && xm > 0) {
+          ctx.fillStyle = "rgba(154,152,149,0.72)";
+          ctx.textAlign = "left";
+          ctx.fillText(`${xm}m`, 8, sy - 3);
+        }
+      }
+      for (let ym = -latMaxM; ym <= latMaxM; ym += 2) {
+        if (Math.abs(ym) % 4 !== 0 && ym !== 0 && rangeM >= 60) continue;
+        const [sx] = toXY(0, ym);
+        const isCenter = ym === 0;
+        const isMajor = ym % 4 === 0;
+        ctx.strokeStyle = isCenter ? "rgba(154,152,149,0.28)" : (isMajor ? "rgba(154,152,149,0.16)" : "rgba(154,152,149,0.07)");
+        ctx.beginPath();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, h);
+        ctx.stroke();
+        if (isMajor && ym !== 0 && Math.abs(sx - w / 2) < w / 2 - 22) {
+          ctx.fillStyle = "rgba(154,152,149,0.62)";
+          ctx.textAlign = "center";
+          ctx.fillText(`${ym > 0 ? "+" : ""}${ym}m`, sx, h - 10);
+        }
+      }
+      ctx.fillStyle = "rgba(154,152,149,0.48)";
+      ctx.textAlign = "left";
+      ctx.fillText("← 좌 (-Y)", 8, h - 10);
+      ctx.textAlign = "right";
+      ctx.fillText("우 (+Y) →", w - 8, h - 10);
+      ctx.restore();
+
+      // Road edges & lane lines
+      if (trajState.layers.lanes) {
+        drawPolyXY(ctx, toXY, f.el_x[i], f.el_y[i], "rgba(252,165,165,0.24)", 1.3);
+        drawPolyXY(ctx, toXY, f.er_x[i], f.er_y[i], "rgba(252,165,165,0.24)", 1.3);
+        const lpAlpha = Math.max(0.12, Math.min(0.75, f.ll_p[i] || 0));
+        const rpAlpha = Math.max(0.12, Math.min(0.75, f.lr_p[i] || 0));
+        drawPolyXY(ctx, toXY, f.ll_x[i], f.ll_y[i], `rgba(247,245,243,${lpAlpha.toFixed(2)})`, 1.6);
+        drawPolyXY(ctx, toXY, f.lr_x[i], f.lr_y[i], `rgba(247,245,243,${rpAlpha.toFixed(2)})`, 1.6);
+      }
+
+      // Controls desired / actual curvature arcs
+      const arcLen = Math.min(rangeM * 0.9, Math.max(18, f.v[i] * 3.0));
+      if (trajState.layers.ctrlTarget) {
+        drawCurvArc(ctx, toXY, f.dc_ctrl[i], arcLen, "rgba(192,132,252,0.88)", [6, 5], 2.0);
+      }
+      if (trajState.layers.ctrlActual) {
+        drawCurvArc(ctx, toXY, f.curv[i], arcLen, "rgba(134,239,172,0.85)", [2, 4], 2.0);
+      }
+
+      // Model intended path
+      if (trajState.layers.model) {
+        drawPolyXY(ctx, toXY, f.mpx[i], f.mpy[i], "rgba(56,189,248,0.22)", 6.5);
+        drawPolyXY(ctx, toXY, f.mpx[i], f.mpy[i], "#38bdf8", 2.5);
+      }
+
+      // Actual future driven trajectory rotated into frame i ego frame
+      const horizonS = Number(trajState.horizon);
+      const t0 = f.t[i];
+      const cosP = Math.cos(f.opsi[i]);
+      const sinP = Math.sin(f.opsi[i]);
+      const actXs = [];
+      const actYs = [];
+      const actTailXs = [];
+      const actTailYs = [];
+      const ox0 = f.ox[i];
+      const oy0 = f.oy[i];
+      for (let j = i; j < f.t.length; j += 1) {
+        const dt = f.t[j] - t0;
+        if (dt > 3.6) break;
+        const dx = f.ox[j] - ox0;
+        const dy = f.oy[j] - oy0;
+        const xa = dx * cosP + dy * sinP;
+        const ya = -dx * sinP + dy * cosP;
+        if (dt <= horizonS + 0.03) {
+          actXs.push(xa);
+          actYs.push(ya);
+        } else {
+          if (!actTailXs.length && actXs.length) {
+            actTailXs.push(actXs[actXs.length - 1]);
+            actTailYs.push(actYs[actYs.length - 1]);
+          }
+          actTailXs.push(xa);
+          actTailYs.push(ya);
+        }
+      }
+      if (trajState.layers.actual) {
+        drawPolyXY(ctx, toXY, actTailXs, actTailYs, "rgba(245,131,79,0.48)", 1.8, [4, 4]);
+        drawPolyXY(ctx, toXY, actXs, actYs, "rgba(245,131,79,0.22)", 6.5);
+        drawPolyXY(ctx, toXY, actXs, actYs, "#f5834f", 2.6);
+      }
+
+      // Error connector at selected horizon
+      const jH = nearestTrajFutureIdx(f.t, i, t0 + horizonS);
+      let liveErrText = "세그먼트 끝";
+      if (jH >= 0) {
+        const dx = f.ox[jH] - ox0;
+        const dy = f.oy[jH] - oy0;
+        const xa = dx * cosP + dy * sinP;
+        const ya = -dx * sinP + dy * cosP;
+        const ym = interpTrajYAtX(f.mpx[i], f.mpy[i], xa);
+        if (ym !== null && xa >= 0.5) {
+          const eCm = (ya - ym) * 100;
+          const side = eCm >= 0 ? "우" : "좌";
+          liveErrText = `Δy ${eCm >= 0 ? "+" : ""}${eCm.toFixed(1)} cm (${side}) @ ${xa.toFixed(1)}m`;
+          const [amx, amy] = toXY(xa, ya);
+          const [mmx, mmy] = toXY(xa, ym);
+          ctx.save();
+          ctx.strokeStyle = "rgba(255,255,255,0.75)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(mmx, mmy);
+          ctx.lineTo(amx, amy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#38bdf8";
+          ctx.beginPath();
+          ctx.arc(mmx, mmy, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#f5834f";
+          ctx.beginPath();
+          ctx.arc(amx, amy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          const lx = Math.max(8, Math.min(w - 150, (amx + mmx) / 2 + 10));
+          const ly = Math.max(58, Math.min(h - 46, (amy + mmy) / 2 - 8));
+          const badge = `${eCm >= 0 ? "+" : ""}${eCm.toFixed(1)} cm`;
+          ctx.font = "bold 11.5px ui-monospace, Consolas, monospace";
+          const tw = ctx.measureText(badge).width + 12;
+          ctx.fillStyle = "rgba(16,15,14,0.88)";
+          ctx.strokeStyle = Math.abs(eCm) >= 40 ? "#fca5a5" : (Math.abs(eCm) >= 20 ? "#fcd34d" : "#73716e");
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(lx, ly - 14, tw, 20, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#f7f5f3";
+          ctx.textAlign = "left";
+          ctx.fillText(badge, lx + 6, ly);
+          ctx.restore();
+        } else {
+          liveErrText = `범위 외 (x=${xa.toFixed(1)}m)`;
+        }
+      }
+
+      // Ego vehicle footprint at (0, 0)
+      const carW = Math.max(10, 1.8 * pxPerM);
+      const carL = Math.max(20, 4.4 * pxPerM);
+      ctx.save();
+      ctx.fillStyle = "rgba(247,245,243,0.12)";
+      ctx.strokeStyle = "#f7f5f3";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(originX - carW / 2, originY, carW, carL * 0.78, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f5834f";
+      ctx.beginPath();
+      ctx.arc(originX, originY, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      drawTrajHud(ctx, w, f, i, liveErrText);
+    }
+
+    function renderTrajMap(ctx, w, h) {
+      const f = trajState.data.frames;
+      const n = f.t.length;
+      const cur = trajState.idx;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let k = 0; k < n; k += 1) {
+        if (f.ox[k] < minX) minX = f.ox[k];
+        if (f.ox[k] > maxX) maxX = f.ox[k];
+        if (f.oy[k] < minY) minY = f.oy[k];
+        if (f.oy[k] > maxY) maxY = f.oy[k];
+      }
+      const spanX = Math.max(10, maxX - minX);
+      const spanY = Math.max(10, maxY - minY);
+      const pad = 42;
+      const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      // Rotate map so +Y is right and +X is up when psi=0
+      const toMap = (x, y) => [w / 2 + (y - cy) * scale, h / 2 - (x - cx) * scale];
+
+      for (let k = 1; k < n; k += 1) {
+        const [x0, y0] = toMap(f.ox[k - 1], f.oy[k - 1]);
+        const [x1, y1] = toMap(f.ox[k], f.oy[k]);
+        ctx.strokeStyle = f.sat[k] ? "#f87171" : (!f.en[k] ? "#52525b" : (f.pr[k] ? "#fcd34d" : "#86efac"));
+        ctx.lineWidth = k <= cur ? 3.2 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+      // Start marker
+      const [sx0, sy0] = toMap(f.ox[0], f.oy[0]);
+      ctx.fillStyle = "#f7f5f3";
+      ctx.beginPath();
+      ctx.arc(sx0, sy0, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Current model lookahead projected onto global map
+      const cP = Math.cos(f.opsi[cur]);
+      const sP = Math.sin(f.opsi[cur]);
+      if (trajState.layers.model) {
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let k = 0; k < f.mpx[cur].length; k += 1) {
+          const lx = f.mpx[cur][k];
+          const ly = f.mpy[cur][k];
+          const gx = f.ox[cur] + lx * cP - ly * sP;
+          const gy = f.oy[cur] + lx * sP + ly * cP;
+          const [mx, my] = toMap(gx, gy);
+          if (k === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const [px, py] = toMap(f.ox[cur], f.oy[cur]);
+      ctx.fillStyle = "#f5834f";
+      ctx.strokeStyle = "#07080a";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      const errVal = (f.err[trajState.horizon] || [])[cur];
+      const liveErrText = errVal != null
+        ? `Δy ${errVal >= 0 ? "+" : ""}${errVal.toFixed(1)} cm (${errVal >= 0 ? "우" : "좌"})`
+        : "세그먼트 끝";
+      drawTrajHud(ctx, w, f, cur, liveErrText);
+    }
+
+    function drawTrajHud(ctx, w, f, i, liveErrText) {
+      const en = !!f.en[i];
+      const pr = !!f.pr[i];
+      const sat = !!f.sat[i];
+      const bl = f.bl[i] || 0;
+      const blTxt = bl === 1 ? " ◀깜빡이" : (bl === 2 ? " 깜빡이▶" : "");
+      const statusLabel = !en ? "해제" : (pr ? "운전자 개입" : (sat ? "조향 포화" : "자율주행"));
+      const statusColor = !en ? "#9a9895" : (pr ? "#fcd34d" : (sat ? "#fca5a5" : "#86efac"));
+
+      ctx.save();
+      ctx.font = "11.5px ui-monospace, Consolas, monospace";
+      const leftLines = [
+        `${f.t[i].toFixed(2)}s · ${(f.v[i] * 3.6).toFixed(1)} km/h · 조향 ${f.steer[i].toFixed(1)}°${blTxt}`,
+        `${statusLabel} · ${liveErrText}`,
+      ];
+      ctx.fillStyle = "rgba(16,15,14,0.82)";
+      ctx.strokeStyle = "rgba(66,65,63,0.9)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(10, 10, Math.min(w - 20, 290), 42, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#f7f5f3";
+      ctx.fillText(leftLines[0], 18, 27);
+      ctx.fillStyle = statusColor;
+      ctx.fillText(leftLines[1], 18, 43);
+
+      if (w >= 540) {
+        const bias = (f.dc_ctrl[i] - f.dc_model[i]) * 1000;
+        const r1 = `model ${f.dc_model[i].toFixed(4)} · ctrl ${f.dc_ctrl[i].toFixed(4)}`;
+        const r2 = `actual ${f.curv[i].toFixed(4)} · Δbias ${bias >= 0 ? "+" : ""}${bias.toFixed(2)}e-3`;
+        const boxW = 248;
+        ctx.fillStyle = "rgba(16,15,14,0.82)";
+        ctx.strokeStyle = "rgba(66,65,63,0.9)";
+        ctx.beginPath();
+        ctx.roundRect(w - boxW - 10, 10, boxW, 42, 7);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#cccac8";
+        ctx.fillText(r1, w - 18, 27);
+        ctx.fillStyle = "#c084fc";
+        ctx.fillText(r2, w - 18, 43);
+      }
+      ctx.restore();
+    }
+
+    function renderTrajChart() {
+      const canvas = document.getElementById("traj-chart-canvas");
+      const prep = prepareTrajCanvas(canvas);
+      if (!prep) return;
+      const { ctx, w, h } = prep;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#07080a";
+      ctx.fillRect(0, 0, w, h);
+
+      if (!trajState.data) {
+        ctx.fillStyle = "#9a9895";
+        ctx.font = "12.5px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("데이터 없음", w / 2, h / 2);
+        return;
+      }
+      const f = trajState.data.frames;
+      const n = f.t.length;
+      const tMax = Math.max(0.1, f.t[n - 1]);
+      const padL = 52;
+      const padR = 14;
+      const padT = 18;
+      const padB = 26;
+      const pw = w - padL - padR;
+      const ph = h - padT - padB;
+      const tx = (t) => padL + (t / tMax) * pw;
+
+      // State shading bands
+      for (let k = 0; k < n; k += 1) {
+        const x0 = tx(f.t[k]);
+        const x1 = k + 1 < n ? tx(f.t[k + 1]) : padL + pw;
+        const bw = Math.max(1, x1 - x0);
+        if (!f.en[k]) {
+          ctx.fillStyle = "rgba(82,82,91,0.18)";
+          ctx.fillRect(x0, padT, bw, ph);
+        } else if (f.pr[k]) {
+          ctx.fillStyle = "rgba(252,211,77,0.14)";
+          ctx.fillRect(x0, padT, bw, ph);
+        }
+        if (f.sat[k] && f.en[k]) {
+          ctx.fillStyle = "#f87171";
+          ctx.fillRect(x0, padT, bw, 3);
+        }
+      }
+
+      let series = [];
+      let unit = "";
+      if (trajState.chartMode === "error") {
+        series = [{ vals: f.err[trajState.horizon] || [], color: "#f5834f", name: `Δy (${trajState.horizon}s)`, width: 2 }];
+        unit = "cm";
+      } else if (trajState.chartMode === "curv") {
+        series = [
+          { vals: f.dc_model, color: "#38bdf8", name: "model", width: 1.8 },
+          { vals: f.dc_ctrl, color: "#c084fc", name: "ctrl_dc", width: 1.6 },
+          { vals: f.curv, color: "#86efac", name: "actual", width: 1.6 },
+        ];
+        unit = "1/m";
+      } else {
+        series = [
+          { vals: f.steer, color: "#38bdf8", name: "조향(°)", width: 1.8 },
+          { vals: f.v.map((v) => v * 3.6), color: "#f5834f", name: "속도(km/h)", width: 1.6 },
+        ];
+        unit = "";
+      }
+
+      let yMin = Infinity;
+      let yMax = -Infinity;
+      for (const s of series) {
+        for (const v of s.vals) {
+          if (v === null || v === undefined || !Number.isFinite(v)) continue;
+          if (v < yMin) yMin = v;
+          if (v > yMax) yMax = v;
+        }
+      }
+      if (!Number.isFinite(yMin)) { yMin = -1; yMax = 1; }
+      if (yMax - yMin < (trajState.chartMode === "curv" ? 0.002 : 1)) {
+        const mid = (yMin + yMax) / 2;
+        const pad = trajState.chartMode === "curv" ? 0.002 : 5;
+        yMin = mid - pad;
+        yMax = mid + pad;
+      } else {
+        const pad = (yMax - yMin) * 0.12;
+        yMin -= pad;
+        yMax += pad;
+      }
+      if (yMin < 0 && yMax > 0) {
+        // Keep zero line readable
+      }
+      const ty = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * ph;
+
+      // Grid & ticks
+      ctx.save();
+      ctx.font = "10.5px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "right";
+      for (let g = 0; g <= 4; g += 1) {
+        const v = yMin + ((yMax - yMin) * g) / 4;
+        const y = ty(v);
+        ctx.strokeStyle = "rgba(154,152,149,0.14)";
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(padL + pw, y);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(154,152,149,0.75)";
+        const digits = trajState.chartMode === "curv" ? 4 : (Math.abs(yMax - yMin) < 20 ? 1 : 0);
+        ctx.fillText(v.toFixed(digits), padL - 6, y + 3);
+      }
+      if (yMin < 0 && yMax > 0) {
+        ctx.strokeStyle = "rgba(247,245,243,0.32)";
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(padL, ty(0));
+        ctx.lineTo(padL + pw, ty(0));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.textAlign = "center";
+      const tStep = tMax <= 20 ? 5 : 10;
+      for (let ts = 0; ts <= tMax + 0.01; ts += tStep) {
+        const x = tx(ts);
+        ctx.fillStyle = "rgba(154,152,149,0.7)";
+        ctx.fillText(`${Math.round(ts)}s`, x, h - 8);
+      }
+      ctx.restore();
+
+      // Lines
+      for (const s of series) {
+        ctx.save();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.width;
+        ctx.beginPath();
+        let started = false;
+        for (let k = 0; k < n; k += 1) {
+          const v = s.vals[k];
+          if (v === null || v === undefined || !Number.isFinite(v)) {
+            started = false;
+            continue;
+          }
+          const x = tx(f.t[k]);
+          const y = ty(v);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Legend inside chart
+      ctx.save();
+      ctx.font = "11px ui-monospace, Consolas, monospace";
+      let lx = padL + 8;
+      for (const s of series) {
+        ctx.fillStyle = s.color;
+        ctx.fillRect(lx, padT + 4, 10, 3);
+        ctx.fillStyle = "#cccac8";
+        ctx.textAlign = "left";
+        ctx.fillText(unit ? `${s.name}(${unit})` : s.name, lx + 14, padT + 9);
+        lx += ctx.measureText(unit ? `${s.name}(${unit})` : s.name).width + 26;
+      }
+      ctx.restore();
+
+      // Playhead cursor
+      const cx = tx(f.t[trajState.idx]);
+      ctx.save();
+      ctx.strokeStyle = "#f5834f";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, padT + ph);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function renderTrajAll() {
+      if (activeTab !== "traj") return;
+      renderTrajMain();
+      renderTrajChart();
+      const data = trajState.data;
+      const scrub = document.getElementById("traj-scrub");
+      const readout = document.getElementById("traj-time-readout");
+      if (data && data.frames.t.length) {
+        const ts = data.frames.t;
+        if (scrub) scrub.value = String(trajState.idx);
+        if (readout) readout.textContent = `${ts[trajState.idx].toFixed(1)}s / ${ts[ts.length - 1].toFixed(1)}s`;
+      } else if (readout) {
+        readout.textContent = "0.0s / 0.0s";
+      }
+    }
+
+    function scrubTrajFromClientX(clientX) {
+      if (!trajState.data) return;
+      const canvas = document.getElementById("traj-chart-canvas");
+      const rect = canvas.getBoundingClientRect();
+      const padL = 52;
+      const padR = 14;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
+      const ts = trajState.data.frames.t;
+      const targetT = ratio * ts[ts.length - 1];
+      let lo = 0;
+      let hi = ts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (ts[mid] < targetT) lo = mid + 1;
+        else hi = mid;
+      }
+      setTrajFrame(lo);
+    }
+
+    document.getElementById("btn-traj-refresh").addEventListener("click", () => loadTrajectorySegments(false));
+    document.getElementById("traj-segment-select").addEventListener("change", () => syncTrajNavButtons());
+    document.getElementById("btn-traj-load").addEventListener("click", () => {
+      const val = document.getElementById("traj-segment-select").value;
+      if (val) loadTrajectorySegment(val);
+    });
+    document.getElementById("btn-traj-prev-seg").addEventListener("click", () => {
+      if (trajState.data?.prev) loadTrajectorySegment(trajState.data.prev);
+    });
+    document.getElementById("btn-traj-next-seg").addEventListener("click", () => {
+      if (trajState.data?.next) loadTrajectorySegment(trajState.data.next);
+    });
+    document.getElementById("traj-kpi-max-card").addEventListener("click", () => {
+      const h = (trajState.data?.summary?.horizons || {})[trajState.horizon];
+      if (h && h.max_idx >= 0) {
+        stopTrajPlayback();
+        setTrajFrame(h.max_idx);
+      }
+    });
+    document.querySelectorAll("[data-traj-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        trajState.view = btn.dataset.trajView;
+        document.querySelectorAll("[data-traj-view]").forEach((b) => b.classList.toggle("active", b === btn));
+        const rg = document.getElementById("traj-range-group");
+        if (rg) rg.style.display = trajState.view === "ego" ? "inline-flex" : "none";
+        renderTrajMain();
+      });
+    });
+    document.querySelectorAll("[data-traj-horizon]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        trajState.horizon = btn.dataset.trajHorizon;
+        document.querySelectorAll("[data-traj-horizon]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderTrajKpis();
+        renderTrajAll();
+      });
+    });
+    document.querySelectorAll("[data-traj-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        trajState.rangeM = Number(btn.dataset.trajRange);
+        document.querySelectorAll("[data-traj-range]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderTrajMain();
+      });
+    });
+    document.querySelectorAll("[data-traj-layer]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.trajLayer;
+        trajState.layers[key] = !trajState.layers[key];
+        btn.classList.toggle("active", trajState.layers[key]);
+        renderTrajMain();
+      });
+    });
+    document.querySelectorAll("[data-traj-chart]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        trajState.chartMode = btn.dataset.trajChart;
+        document.querySelectorAll("[data-traj-chart]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderTrajChart();
+      });
+    });
+    document.querySelectorAll("[data-traj-speed]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        trajState.speed = Number(btn.dataset.trajSpeed);
+        document.querySelectorAll("[data-traj-speed]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (trajState.playing && trajState.data) {
+          trajState.playStartWall = performance.now();
+          trajState.playStartLogT = trajState.data.frames.t[trajState.idx];
+        }
+      });
+    });
+    document.getElementById("btn-traj-play").addEventListener("click", () => {
+      if (trajState.playing) stopTrajPlayback();
+      else startTrajPlayback();
+    });
+    document.getElementById("btn-traj-back-f").addEventListener("click", () => { stopTrajPlayback(); setTrajFrame(trajState.idx - 1); });
+    document.getElementById("btn-traj-fwd-f").addEventListener("click", () => { stopTrajPlayback(); setTrajFrame(trajState.idx + 1); });
+    document.getElementById("btn-traj-back-s").addEventListener("click", () => { stopTrajPlayback(); setTrajFrame(trajState.idx - 20); });
+    document.getElementById("btn-traj-fwd-s").addEventListener("click", () => { stopTrajPlayback(); setTrajFrame(trajState.idx + 20); });
+    document.getElementById("traj-scrub").addEventListener("input", (ev) => {
+      stopTrajPlayback();
+      setTrajFrame(Number(ev.target.value));
+    });
+    const trajChartCanvas = document.getElementById("traj-chart-canvas");
+    trajChartCanvas.addEventListener("pointerdown", (ev) => {
+      if (!trajState.data) return;
+      trajState.draggingChart = true;
+      stopTrajPlayback();
+      try { trajChartCanvas.setPointerCapture(ev.pointerId); } catch (_) {}
+      scrubTrajFromClientX(ev.clientX);
+    });
+    trajChartCanvas.addEventListener("pointermove", (ev) => {
+      if (!trajState.draggingChart) return;
+      scrubTrajFromClientX(ev.clientX);
+    });
+    trajChartCanvas.addEventListener("pointerup", () => { trajState.draggingChart = false; });
+    trajChartCanvas.addEventListener("pointercancel", () => { trajState.draggingChart = false; });
+    window.addEventListener("resize", () => {
+      if (activeTab === "traj") renderTrajAll();
+    });
+    window.addEventListener("keydown", (ev) => {
+      if (activeTab !== "traj" || !trajState.data) return;
+      const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : "";
+      if (tag === "input" || tag === "select" || tag === "textarea") return;
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        if (trajState.playing) stopTrajPlayback();
+        else startTrajPlayback();
+      } else if (ev.code === "ArrowLeft") {
+        ev.preventDefault();
+        stopTrajPlayback();
+        setTrajFrame(trajState.idx - (ev.shiftKey ? 20 : 1));
+      } else if (ev.code === "ArrowRight") {
+        ev.preventDefault();
+        stopTrajPlayback();
+        setTrajFrame(trajState.idx + (ev.shiftKey ? 20 : 1));
+      }
+    });
+
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
     else if (window.location.hash === "#sound") switchTab("sound");
+    else if (window.location.hash === "#traj") switchTab("traj");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
     loadAllTabs();
   </script>
