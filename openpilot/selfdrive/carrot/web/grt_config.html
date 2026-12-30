@@ -1880,35 +1880,767 @@
       #traj-main-canvas { height: 340px; }
       #traj-chart-canvas { height: 190px; }
     }
+
+    /* =====================================================================
+       GRT Config Overhaul — true-black-flat + Ruled T-frame
+       Removes nested double borders, rainbow stripes, pill soup, glows,
+       and permanent bottom chrome across all 7 views.
+       ===================================================================== */
+    :root {
+      --cw-bg-canvas: #08090a;
+      --cw-bg-surface: #111214;
+      --cw-bg-raised: #1a1c20;
+      --cw-bg-inset: #0b0c0e;
+      --cw-bg-hover: #22252a;
+      --cw-bg-active: #2e3239;
+      --cw-fg-default: #f4f5f6;
+      --cw-fg-muted: #b4b7be;
+      --cw-fg-subtle: #8b8f98;
+      --cw-border-subtle: rgba(255, 255, 255, 0.065);
+      --cw-border-default: rgba(255, 255, 255, 0.11);
+      --cw-border-strong: rgba(255, 255, 255, 0.22);
+      --cw-accent: #f5834f;
+      --cw-accent-hover: #ff9d70;
+      --cw-accent-active: #e1652c;
+      --cw-accent-soft: rgba(245, 131, 79, 0.12);
+      --cw-accent-fg: #f8a47b;
+      --cw-on-accent: #140903;
+      --cw-rule: rgba(255, 255, 255, 0.075);
+      --sidebar-w: 224px;
+    }
+
+    html { scroll-padding-top: 72px; scroll-padding-bottom: 32px; }
+    body {
+      background: var(--cw-bg-canvas);
+      color: var(--cw-fg-default);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Ruled T-frame shell */
+    .app-shell {
+      min-height: 100dvh;
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    }
+    .app-sidebar {
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--cw-bg-canvas);
+      border-right: 1px solid var(--cw-rule);
+      padding: 16px 12px 14px;
+      gap: 14px;
+      overflow-y: auto;
+      z-index: 45;
+    }
+    .sb-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 6px 12px;
+      border-bottom: 1px solid var(--cw-rule);
+    }
+    .sb-brand__id {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .sb-mark {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      color: var(--cw-accent);
+    }
+    .sb-brand__name {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+    }
+    .sb-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      color: var(--cw-fg-subtle);
+      text-decoration: none;
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: color 0.12s ease, background-color 0.12s ease;
+    }
+    .sb-back:hover { color: var(--cw-fg-default); background: rgba(255, 255, 255, 0.05); }
+
+    .side-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .nav-group__label {
+      padding: 0 10px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--cw-fg-subtle);
+      opacity: 0.72;
+    }
+    .side-nav .top-tab {
+      position: relative;
+      height: 34px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #a4a8b0;
+      font-family: var(--cw-sans);
+      font-size: 13px;
+      font-weight: 550;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: none;
+      transition: color 0.12s ease, background-color 0.12s ease;
+    }
+    .side-nav .top-tab:hover {
+      color: var(--cw-fg-default);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .side-nav .top-tab.active {
+      color: #ffffff;
+      font-weight: 650;
+      background: var(--cw-bg-surface);
+      box-shadow: none;
+    }
+    .side-nav .top-tab.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--cw-accent);
+    }
+
+    .sb-footer {
+      border-top: 1px solid var(--cw-rule);
+      padding: 12px 6px 0;
+      display: grid;
+      gap: 10px;
+    }
+    .sb-footer__row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sb-footer .dirty-label {
+      font-size: 11.5px;
+      line-height: 1.35;
+      font-weight: 500;
+      color: var(--cw-fg-subtle);
+    }
+    .sb-footer .dirty-label.ok { color: var(--cw-fg-subtle); }
+    .sb-footer .dirty-label.dirty { color: var(--cw-warn-fg); }
+    .sb-footer .dirty-label.err { color: var(--cw-danger-fg); }
+
+    .app-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--cw-bg-canvas);
+    }
+    .appbar {
+      position: sticky;
+      top: 0;
+      z-index: 35;
+      background: rgba(8, 9, 10, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--cw-rule);
+    }
+    .appbar__inner {
+      width: min(1140px, calc(100% - 48px));
+      height: 58px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .appbar__heading {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+    .appbar__title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--cw-fg-default);
+      white-space: nowrap;
+    }
+    .appbar__sub {
+      font-size: 12.5px;
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .container {
+      width: min(1140px, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 24px 0 48px;
+      display: grid;
+      gap: 24px;
+    }
+
+    /* Hide legacy redundant clutter elements cleanly */
+    .tab-panel { gap: 24px !important; }
+    .lb-group {
+      border: 0 !important;
+      border-top: 0 !important;
+      border-radius: 0;
+      padding: 0;
+      background: transparent;
+      gap: 10px;
+    }
+    .lb-group__head {
+      padding: 0 2px;
+      border-bottom: 0;
+      align-items: baseline;
+    }
+    .lb-group__title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--cw-fg-default);
+      letter-spacing: -0.01em;
+    }
+    .lb-group__tag { display: none !important; }
+    .lb-group__foot {
+      padding: 8px 12px;
+      border: 0;
+      background: var(--cw-bg-surface);
+      color: var(--cw-fg-subtle);
+      font-size: 12px;
+    }
+    .section__hint {
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      font-weight: 450;
+    }
+    .row-key {
+      font-size: 10.5px;
+      opacity: 0.52;
+      font-weight: 400;
+    }
+
+    /* Single-level flat tonal cards (no nested double boxes) */
+    .settings-list,
+    .flat-card {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .setting-row {
+      padding: 15px 18px;
+    }
+    .setting-row + .setting-row {
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .setting-row:hover { background: rgba(255, 255, 255, 0.018); }
+    .setting-row.jump-highlight {
+      background: rgba(245, 131, 79, 0.09);
+      box-shadow: inset 2px 0 0 var(--cw-accent);
+    }
+    .setting-row.jump-related {
+      background: rgba(245, 131, 79, 0.04);
+      box-shadow: inset 2px 0 0 rgba(245, 131, 79, 0.45);
+    }
+    .cb-subcontrols {
+      border-top: 1px solid var(--cw-border-subtle);
+      background: rgba(0, 0, 0, 0.2);
+    }
+    .impact-box,
+    .mode-summary,
+    .cb-preview {
+      border: 0;
+      background: var(--cw-bg-inset);
+      border-radius: 8px;
+    }
+    .val-chip {
+      border: 0;
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      padding: 4px 9px;
+      border-radius: 6px;
+    }
+
+    /* Flat status strip / meta grid */
+    .meta-grid {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+    }
+    .meta-cell {
+      padding: 13px 16px;
+      border-right: 1px solid var(--cw-border-subtle);
+      border-bottom: 0;
+    }
+    .meta-cell:last-child { border-right: 0; }
+    .meta-cell__label { font-size: 11px; color: var(--cw-fg-subtle); }
+    .meta-cell__value { font-size: 14px; font-weight: 600; color: var(--cw-fg-default); margin-top: 2px; }
+
+    .banner {
+      padding: 10px 14px;
+      border: 0;
+      border-left: 2px solid var(--cw-border-strong);
+      border-radius: 0 8px 8px 0;
+      background: var(--cw-bg-surface);
+      color: var(--cw-fg-muted);
+      font-size: 12.5px;
+    }
+    .banner.warn {
+      border-left-color: var(--cw-warn-fg);
+      background: rgba(252, 211, 77, 0.06);
+      color: var(--cw-warn-fg);
+    }
+
+    /* Calm flat buttons (primary = inverted white/black, zero glow) */
+    .btn {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-raised);
+      color: var(--cw-fg-default);
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: none;
+    }
+    .btn:hover:not(:disabled) { background: var(--cw-bg-hover); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-primary {
+      background: #f4f5f6;
+      border-color: #f4f5f6;
+      color: #0b0c0e;
+      font-weight: 700;
+    }
+    .btn-primary:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+
+    .mode-seg {
+      background: var(--cw-bg-inset);
+      border: 0;
+      border-radius: 8px;
+      padding: 3px;
+    }
+    .mode-btn.active {
+      background: var(--cw-bg-active);
+      color: #ffffff;
+      box-shadow: none;
+    }
+    .conn-badge {
+      border: 0;
+      background: transparent;
+      padding: 0 2px;
+      height: auto;
+      font-size: 11.5px;
+      font-weight: 550;
+    }
+    .conn-badge.ok { background: transparent; border: 0; }
+    .conn-badge.err { background: transparent; border: 0; }
+    .ts-status-pill {
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .ts-progress-bar { background: var(--cw-accent); }
+    .ts-conn-hero__dot,
+    .ts-status-pill[data-tone="connected"] .ts-status-dot { box-shadow: none !important; }
+    .guide-link {
+      background: rgba(245, 131, 79, 0.10);
+      border-color: transparent;
+    }
+    .toast { bottom: 24px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
+
+    /* Network tab clean cards */
+    #panel-tailscale .lb-group {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle) !important;
+      border-radius: 12px;
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+    #panel-tailscale .lb-group__head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    #panel-tailscale .cell-kpis { border: 0; background: transparent; }
+    #panel-tailscale .net-details__body { background: rgba(0, 0, 0, 0.18); }
+
+    /* Trajectory comparison — 2-column telemetry workspace */
+    .traj-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+    }
+    .traj-topbar .traj-select {
+      flex: 1 1 260px;
+      height: 32px;
+      border-color: var(--cw-border-default);
+      background: var(--cw-bg-inset);
+    }
+    .traj-meta-line {
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+      color: var(--cw-fg-subtle);
+      padding: 0 4px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .traj-kpis-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .traj-kpi {
+      padding: 14px 18px;
+      border: 0;
+      border-right: 1px solid var(--cw-border-subtle);
+      border-radius: 0;
+      background: transparent;
+    }
+    .traj-kpi:last-child { border-right: 0; }
+    .traj-kpi.clickable:hover { background: rgba(255, 255, 255, 0.025); }
+    .traj-kpi__val {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+    .traj-kpi__sub { margin-top: 4px; font-size: 11px; color: var(--cw-fg-subtle); }
+
+    .traj-workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(290px, 0.85fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+    .traj-card {
+      background: var(--cw-bg-surface);
+      border: 1px solid var(--cw-border-subtle);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .traj-toolbar {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+      gap: 10px;
+    }
+    .traj-seg {
+      border: 0;
+      background: var(--cw-bg-inset);
+      border-radius: 7px;
+      padding: 2px;
+    }
+    .traj-seg button {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11.5px;
+      font-weight: 550;
+      color: var(--cw-fg-subtle);
+      border-radius: 5px;
+    }
+    .traj-seg button.active {
+      background: var(--cw-bg-active);
+      color: #ffffff;
+      box-shadow: none;
+    }
+    .traj-layers {
+      padding: 8px 14px;
+      gap: 14px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+    }
+    .traj-chip {
+      height: 24px;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      color: var(--cw-fg-subtle);
+      font-size: 11.5px;
+      font-weight: 500;
+      opacity: 0.46;
+      transition: opacity 0.12s ease, color 0.12s ease;
+    }
+    .traj-chip.active {
+      background: transparent;
+      color: var(--cw-fg-default);
+      opacity: 1;
+    }
+    .traj-canvas-wrap {
+      padding: 10px 12px 10px;
+    }
+    .traj-canvas {
+      border: 0;
+      border-radius: 8px;
+      background: #07080a;
+    }
+    #traj-main-canvas { height: 450px; }
+    #traj-chart-canvas { height: 210px; }
+    .traj-playback {
+      padding: 10px 14px 12px;
+      gap: 8px;
+      border-top: 1px solid var(--cw-border-subtle);
+    }
+    .traj-side-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--cw-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .traj-side-head h3 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--cw-fg-default);
+    }
+    .traj-peaks {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      padding: 0;
+      flex: 1 1 auto;
+      overflow-y: auto;
+      max-height: 410px;
+    }
+    .traj-peak-btn {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border: 0;
+      border-bottom: 1px solid var(--cw-border-subtle);
+      border-radius: 0;
+      background: transparent;
+      font-variant-numeric: tabular-nums;
+    }
+    .traj-peak-btn:hover {
+      background: rgba(255, 255, 255, 0.035);
+      border-color: var(--cw-border-subtle);
+    }
+    .traj-peak-t {
+      font-family: var(--cw-mono);
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+    }
+    .traj-peak-sub {
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: var(--cw-fg-subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .traj-peak-err {
+      font-family: var(--cw-mono);
+      font-size: 12.5px;
+      font-weight: 650;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .traj-live-panel {
+      border-top: 1px solid var(--cw-border-subtle);
+      padding: 12px 16px;
+      background: var(--cw-bg-inset);
+      display: grid;
+      gap: 6px;
+    }
+    .traj-live-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 12px;
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+    }
+    .traj-live-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      color: var(--cw-fg-subtle);
+    }
+    .traj-live-item strong { color: var(--cw-fg-default); font-weight: 600; }
+    .traj-banner { margin: 0; }
+
+    /* Mobile collapse: sidebar becomes clean header + horizontal underline tabs */
+    @media (max-width: 960px) {
+      .app-shell { grid-template-columns: minmax(0, 1fr); }
+      .app-sidebar {
+        position: sticky;
+        top: 0;
+        height: auto;
+        padding: 10px 14px 0;
+        gap: 8px;
+        border-right: 0;
+        border-bottom: 1px solid var(--cw-rule);
+        overflow-y: visible;
+      }
+      .sb-brand {
+        padding: 0 0 8px;
+        border-bottom: 0;
+      }
+      .side-nav {
+        flex-direction: row;
+        gap: 2px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding-bottom: 0;
+        margin: 0 -14px;
+        padding: 0 14px;
+      }
+      .side-nav::-webkit-scrollbar { display: none; }
+      .nav-group { flex-direction: row; gap: 2px; }
+      .nav-group__label { display: none; }
+      .side-nav .top-tab {
+        height: 36px;
+        padding: 0 10px;
+        border-radius: 0;
+        font-size: 12.5px;
+        background: transparent !important;
+      }
+      .side-nav .top-tab.active::before {
+        left: 6px;
+        right: 6px;
+        top: auto;
+        bottom: 0;
+        width: auto;
+        height: 2px;
+      }
+      .sb-footer { display: none; }
+      .appbar { position: static; }
+      .appbar__inner {
+        width: calc(100% - 28px);
+        height: auto;
+        padding: 14px 0 8px;
+      }
+      .appbar__sub { display: none; }
+      .container {
+        width: calc(100% - 28px);
+        padding: 14px 0 36px;
+        gap: 18px;
+      }
+      .traj-workspace { grid-template-columns: minmax(0, 1fr); }
+      .traj-kpis-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .traj-kpi:nth-child(2) { border-right: 0; }
+      .traj-kpi:nth-child(1), .traj-kpi:nth-child(2) { border-bottom: 1px solid var(--cw-border-subtle); }
+      .meta-cell { border-bottom: 1px solid var(--cw-border-subtle); }
+      #traj-main-canvas { height: 340px; }
+      #traj-chart-canvas { height: 190px; }
+    }
   </style>
 </head>
 <body>
-  <header class="appbar">
-    <div class="appbar__inner">
-      <div class="appbar__left">
-        <a class="back-btn" id="home-link" href="/">← Carrot Web</a>
-        <h1 class="appbar__title">GRT Config</h1>
-      </div>
-      <div class="appbar__right">
-        <button type="button" class="btn btn-sm" id="btn-api-key">API 키</button>
-        <div class="conn-badge" id="status-badge">
-          <span class="conn-dot"></span>
-          <span id="status-text">연결 중...</span>
+  <div class="app-shell">
+    <aside class="app-sidebar">
+      <div class="sb-brand">
+        <div class="sb-brand__id">
+          <span class="sb-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M4 19c2-7 5-12 8-14"/>
+              <path d="M20 19c-2-7-5-12-8-14" opacity="0.45"/>
+              <circle cx="12" cy="14" r="2.2" fill="currentColor" stroke="none"/>
+            </svg>
+          </span>
+          <span class="sb-brand__name">GRT Config</span>
         </div>
+        <a class="sb-back" id="home-link" href="/">← Carrot</a>
       </div>
-    </div>
-  </header>
+      <nav class="side-nav" role="tablist" aria-label="GRT 설정 메뉴">
+        <div class="nav-group">
+          <div class="nav-group__label">주행 튜닝</div>
+          <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립</button>
+          <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
+          <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
+          <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group__label">분석 · 도구</div>
+          <button type="button" class="top-tab" id="tab-btn-traj" role="tab" aria-selected="false">궤적 비교</button>
+          <button type="button" class="top-tab" id="tab-btn-sound" role="tab" aria-selected="false">사운드</button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group__label">시스템</div>
+          <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
+        </div>
+      </nav>
+      <div class="sb-footer">
+        <div class="sb-footer__row">
+          <div class="conn-badge" id="status-badge">
+            <span class="conn-dot"></span>
+            <span id="status-text">연결 중...</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-api-key" style="height:26px;padding:0 8px;font-size:11px;">API 키</button>
+        </div>
+        <span class="dirty-label ok" id="dirty-label">자동 반영 켜짐 · 기기와 동일</span>
+      </div>
+    </aside>
 
-  <main class="container">
-    <nav class="top-tabs" role="tablist" aria-label="GRT 설정 메뉴">
-      <button type="button" class="top-tab active" id="tab-btn-creep" role="tab" aria-selected="true">정차 · 크립</button>
-      <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
-      <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
-      <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
-      <button type="button" class="top-tab" id="tab-btn-sound" role="tab" aria-selected="false">사운드</button>
-      <button type="button" class="top-tab" id="tab-btn-traj" role="tab" aria-selected="false">궤적 비교</button>
-      <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
-    </nav>
+    <div class="app-main">
+      <header class="appbar">
+        <div class="appbar__inner">
+          <div class="appbar__heading">
+            <h1 class="appbar__title" id="page-title">정차 · 크립</h1>
+            <span class="appbar__sub" id="page-subtitle">감속 · 정차 홀드 · 재출발 반응 조정</span>
+          </div>
+          <div class="appbar__right">
+            <button type="button" class="btn btn-sm" id="btn-reload">다시 읽기</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save" hidden>다시 저장</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="container">
 
     <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
     <!-- Device info -->
@@ -2541,128 +3273,137 @@
       </section>
     </div>
 
-    <div id="panel-traj" class="tab-panel" hidden style="display:grid; gap:18px;">
-      <!-- 1. 로그 선택 & 요약 -->
-      <section class="lb-group lb-group--single">
-        <div class="lb-group__head">
-          <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">모델 의도 vs 실제 궤적</h2>
-            <span class="ts-status-pill" id="traj-status-pill" data-tone="offline">
-              <span class="ts-status-dot"></span>
-              <span id="traj-status-text">대기 중</span>
-            </span>
-          </div>
-          <div class="cell-head-right">
-            <span class="section__hint" id="traj-count-hint">rlog.zst 기준</span>
-            <button type="button" class="btn btn-sm" id="btn-traj-refresh">목록 새로고침</button>
-          </div>
-        </div>
-        <div class="traj-controls">
-          <select class="traj-select" id="traj-segment-select" aria-label="주행 로그 세그먼트 선택">
-            <option value="">로그 목록을 불러오는 중...</option>
-          </select>
-          <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled>◀ 이전 구간</button>
-          <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled>다음 구간 ▶</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
-        </div>
-        <div class="banner traj-banner" id="traj-banner" hidden></div>
-        <div class="traj-meta" id="traj-meta">주행 세그먼트를 선택하면 모델 의도 궤적(modelV2.position)과 실제 차량 주행 궤적(휠속도 + 자이로 적분)을 비교합니다.</div>
-        <div class="traj-kpis">
-          <div class="traj-kpi">
-            <div class="traj-kpi__label" id="traj-kpi-rms-label">RMS 횡방향 오차 (1.5s)</div>
-            <div class="traj-kpi__val" id="traj-kpi-rms">-</div>
-            <div class="traj-kpi__sub" id="traj-kpi-mae">MAE - · P90 -</div>
-          </div>
-          <div class="traj-kpi">
-            <div class="traj-kpi__label">평균 편향 (+우 / -좌)</div>
-            <div class="traj-kpi__val" id="traj-kpi-mean">-</div>
-            <div class="traj-kpi__sub" id="traj-kpi-bias-dir">자율주행·개입 제외</div>
-          </div>
-          <div class="traj-kpi clickable" id="traj-kpi-max-card" title="클릭하여 최대 오차 시점으로 이동">
-            <div class="traj-kpi__label">최대 오차 (클릭 이동)</div>
-            <div class="traj-kpi__val" id="traj-kpi-max">-</div>
-            <div class="traj-kpi__sub" id="traj-kpi-max-t">-</div>
-          </div>
-          <div class="traj-kpi">
-            <div class="traj-kpi__label">곡률 상관계수 (r)</div>
-            <div class="traj-kpi__val" id="traj-kpi-corr">-</div>
-            <div class="traj-kpi__sub" id="traj-kpi-drive-stats">활성 - · 개입 - · 포화 -</div>
-          </div>
-        </div>
-      </section>
+    <div id="panel-traj" class="tab-panel" hidden style="display:grid; gap:16px;">
+      <!-- 1. 단일 로그 선택 바 -->
+      <div class="traj-topbar">
+        <span class="ts-status-pill" id="traj-status-pill" data-tone="offline">
+          <span class="ts-status-dot"></span>
+          <span id="traj-status-text">대기 중</span>
+        </span>
+        <select class="traj-select" id="traj-segment-select" aria-label="주행 로그 세그먼트 선택">
+          <option value="">로그 목록을 불러오는 중...</option>
+        </select>
+        <button type="button" class="btn btn-sm" id="btn-traj-prev-seg" disabled title="이전 구간">◀</button>
+        <button type="button" class="btn btn-sm" id="btn-traj-next-seg" disabled title="다음 구간">▶</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-traj-load" disabled>분석</button>
+        <button type="button" class="btn btn-sm" id="btn-traj-refresh">새로고침</button>
+      </div>
+      <div class="banner traj-banner" id="traj-banner" hidden></div>
+      <div class="traj-meta-line">
+        <span id="traj-meta">세그먼트를 선택하면 모델 의도 궤적과 실제 주행 궤적을 비교합니다.</span>
+        <span id="traj-count-hint">rlog.zst</span>
+      </div>
 
-      <!-- 2. 탑다운 궤적 비교 캔버스 -->
-      <section class="lb-group lb-group--single">
-        <div class="traj-toolbar">
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-            <div class="traj-seg" role="group" aria-label="보기 모드">
-              <button type="button" class="active" data-traj-view="ego">자차 기준 (Ego)</button>
-              <button type="button" data-traj-view="map">전체 경로 (Map)</button>
-            </div>
-            <div class="traj-seg" role="group" aria-label="비교 기준 시간">
-              <button type="button" data-traj-horizon="1.0">1.0s</button>
-              <button type="button" class="active" data-traj-horizon="1.5">1.5s</button>
-              <button type="button" data-traj-horizon="2.0">2.0s</button>
-            </div>
-          </div>
-          <div class="traj-seg" id="traj-range-group" role="group" aria-label="표시 거리">
-            <button type="button" data-traj-range="40">40m</button>
-            <button type="button" class="active" data-traj-range="60">60m</button>
-            <button type="button" data-traj-range="90">90m</button>
-          </div>
+      <!-- 2. Flat 4-column KPI strip -->
+      <div class="traj-kpis-strip">
+        <div class="traj-kpi">
+          <div class="traj-kpi__label" id="traj-kpi-rms-label">RMS 횡방향 오차 (1.5s)</div>
+          <div class="traj-kpi__val" id="traj-kpi-rms">-</div>
+          <div class="traj-kpi__sub" id="traj-kpi-mae">MAE - · P90 -</div>
         </div>
-        <div class="traj-layers">
-          <button type="button" class="traj-chip active" data-traj-layer="model"><span class="traj-swatch" style="background:#38bdf8;"></span>모델 의도</button>
-          <button type="button" class="traj-chip active" data-traj-layer="actual"><span class="traj-swatch" style="background:#f5834f;"></span>실제 궤적</button>
-          <button type="button" class="traj-chip active" data-traj-layer="ctrlTarget"><span class="traj-swatch" style="border-top:2px dashed #c084fc;background:transparent;height:0;"></span>제어 목표 곡률</button>
-          <button type="button" class="traj-chip" data-traj-layer="ctrlActual"><span class="traj-swatch" style="border-top:2px dotted #86efac;background:transparent;height:0;"></span>실제 조향 곡률</button>
-          <button type="button" class="traj-chip active" data-traj-layer="lanes"><span class="traj-swatch" style="background:rgba(247,245,243,0.6);"></span>차선 · 도로 끝</button>
+        <div class="traj-kpi">
+          <div class="traj-kpi__label">평균 편향 (+우 / -좌)</div>
+          <div class="traj-kpi__val" id="traj-kpi-mean">-</div>
+          <div class="traj-kpi__sub" id="traj-kpi-bias-dir">자율주행·개입 제외</div>
         </div>
-        <div class="traj-canvas-wrap">
-          <canvas id="traj-main-canvas" class="traj-canvas"></canvas>
+        <div class="traj-kpi clickable" id="traj-kpi-max-card" title="클릭하여 최대 오차 시점으로 이동">
+          <div class="traj-kpi__label">최대 오차 ↗</div>
+          <div class="traj-kpi__val" id="traj-kpi-max">-</div>
+          <div class="traj-kpi__sub" id="traj-kpi-max-t">-</div>
         </div>
-        <div class="traj-playback">
-          <div style="display:flex;gap:4px;align-items:center;">
-            <button type="button" class="btn btn-sm" id="btn-traj-back-s" title="1초 뒤로">◀◀</button>
-            <button type="button" class="btn btn-sm" id="btn-traj-back-f" title="1프레임 뒤로">◀</button>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-traj-play" style="min-width:68px;">재생</button>
-            <button type="button" class="btn btn-sm" id="btn-traj-fwd-f" title="1프레임 앞으로">▶</button>
-            <button type="button" class="btn btn-sm" id="btn-traj-fwd-s" title="1초 앞으로">▶▶</button>
-          </div>
-          <div class="traj-seg" role="group" aria-label="재생 배속">
-            <button type="button" data-traj-speed="0.5">0.5x</button>
-            <button type="button" class="active" data-traj-speed="1">1x</button>
-            <button type="button" data-traj-speed="2">2x</button>
-          </div>
-          <div class="traj-scrub-wrap">
-            <input type="range" class="traj-scrub" id="traj-scrub" min="0" max="0" value="0" step="1" aria-label="타임라인 이동" />
-            <span class="traj-time" id="traj-time-readout">0.0s / 0.0s</span>
-          </div>
+        <div class="traj-kpi">
+          <div class="traj-kpi__label">곡률 일치도 (r)</div>
+          <div class="traj-kpi__val" id="traj-kpi-corr">-</div>
+          <div class="traj-kpi__sub" id="traj-kpi-drive-stats">활성 - · 개입 - · 포화 -</div>
         </div>
-        <div class="traj-note">부호 기준: 위쪽 = 전방(+X), 왼쪽 = 좌측(-Y), 오른쪽 = 우측(+Y) · <strong>Δy = 실제 − 모델</strong> (+는 실제가 모델보다 우측, −는 좌측). 키보드 Space 재생/일시정지, ←/→ 프레임 이동.</div>
-      </section>
+      </div>
 
-      <!-- 3. 타임시리즈 그래프 & 최대 오차 구간 -->
-      <section class="lb-group lb-group--single">
+      <!-- 3. 2-column Hero Workspace: Ego/Map Canvas + Top-8 Peaks -->
+      <div class="traj-workspace">
+        <section class="traj-card">
+          <div class="traj-toolbar">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <div class="traj-seg" role="group" aria-label="보기 모드">
+                <button type="button" class="active" data-traj-view="ego">Ego</button>
+                <button type="button" data-traj-view="map">Map</button>
+              </div>
+              <div class="traj-seg" role="group" aria-label="비교 기준 시간">
+                <button type="button" data-traj-horizon="1.0">1.0s</button>
+                <button type="button" class="active" data-traj-horizon="1.5">1.5s</button>
+                <button type="button" data-traj-horizon="2.0">2.0s</button>
+              </div>
+            </div>
+            <div class="traj-seg" id="traj-range-group" role="group" aria-label="표시 거리">
+              <button type="button" data-traj-range="40">40m</button>
+              <button type="button" class="active" data-traj-range="60">60m</button>
+              <button type="button" data-traj-range="90">90m</button>
+            </div>
+          </div>
+          <div class="traj-layers">
+            <button type="button" class="traj-chip active" data-traj-layer="model"><span class="traj-swatch" style="background:#38bdf8;"></span>모델 의도</button>
+            <button type="button" class="traj-chip active" data-traj-layer="actual"><span class="traj-swatch" style="background:#f5834f;"></span>실제 궤적</button>
+            <button type="button" class="traj-chip active" data-traj-layer="ctrlTarget"><span class="traj-swatch" style="border-top:2px dashed #c084fc;background:transparent;height:0;"></span>제어 목표</button>
+            <button type="button" class="traj-chip" data-traj-layer="ctrlActual"><span class="traj-swatch" style="border-top:2px dotted #86efac;background:transparent;height:0;"></span>조향 곡률</button>
+            <button type="button" class="traj-chip active" data-traj-layer="lanes"><span class="traj-swatch" style="background:rgba(247,245,243,0.65);"></span>차선</button>
+          </div>
+          <div class="traj-canvas-wrap">
+            <canvas id="traj-main-canvas" class="traj-canvas"></canvas>
+          </div>
+          <div class="traj-playback">
+            <div style="display:flex;gap:4px;align-items:center;">
+              <button type="button" class="btn btn-sm" id="btn-traj-back-s" title="1초 뒤로">◀◀</button>
+              <button type="button" class="btn btn-sm" id="btn-traj-back-f" title="1프레임 뒤로">◀</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-traj-play" style="min-width:64px;">재생</button>
+              <button type="button" class="btn btn-sm" id="btn-traj-fwd-f" title="1프레임 앞으로">▶</button>
+              <button type="button" class="btn btn-sm" id="btn-traj-fwd-s" title="1초 앞으로">▶▶</button>
+            </div>
+            <div class="traj-seg" role="group" aria-label="재생 배속">
+              <button type="button" data-traj-speed="0.5">0.5x</button>
+              <button type="button" class="active" data-traj-speed="1">1x</button>
+              <button type="button" data-traj-speed="2">2x</button>
+            </div>
+            <div class="traj-scrub-wrap">
+              <input type="range" class="traj-scrub" id="traj-scrub" min="0" max="0" value="0" step="1" aria-label="타임라인 이동" />
+              <span class="traj-time" id="traj-time-readout">0.0s / 0.0s</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="traj-card">
+          <div class="traj-side-head">
+            <h3>오차 피크 Top 8</h3>
+            <span class="section__hint">1.5s · 클릭 이동</span>
+          </div>
+          <div class="traj-peaks" id="traj-peaks">
+            <div style="padding:18px 16px;font-size:12px;color:var(--cw-fg-subtle);">로그를 불러오면 최대 오차 지점이 표시됩니다.</div>
+          </div>
+          <div class="traj-live-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+              <span style="color:var(--cw-fg-subtle);">현재 프레임 곡률 (1/m)</span>
+              <span id="traj-live-state" style="font-weight:600;color:var(--cw-fg-subtle);">-</span>
+            </div>
+            <div class="traj-live-grid">
+              <div class="traj-live-item"><span>model</span><strong id="traj-live-dc-model">-</strong></div>
+              <div class="traj-live-item"><span>ctrl</span><strong id="traj-live-dc-ctrl">-</strong></div>
+              <div class="traj-live-item"><span>actual</span><strong id="traj-live-curv">-</strong></div>
+              <div class="traj-live-item"><span>Δbias</span><strong id="traj-live-bias" style="color:#c084fc;">-</strong></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- 4. Full-width time-series chart -->
+      <section class="traj-card">
         <div class="traj-toolbar">
           <div class="traj-seg" role="group" aria-label="그래프 종류">
-            <button type="button" class="active" data-traj-chart="error">횡방향 오차 Δy (cm)</button>
-            <button type="button" data-traj-chart="curv">곡률 비교 (1/m)</button>
+            <button type="button" class="active" data-traj-chart="error">횡방향 오차 Δy</button>
+            <button type="button" data-traj-chart="curv">곡률 비교</button>
             <button type="button" data-traj-chart="steer">조향각 · 속도</button>
           </div>
-          <span class="section__hint">그래프를 클릭/드래그해 시점 이동 · 음영: 호박=개입, 어두움=해제, 상단 빨강=포화</span>
+          <span class="section__hint">클릭/드래그 시점 이동 · Space 재생 · ←/→ 프레임</span>
         </div>
         <div class="traj-canvas-wrap">
           <canvas id="traj-chart-canvas" class="traj-canvas"></canvas>
-        </div>
-        <div class="lb-group__head" style="border-top:1px solid var(--cw-border-subtle);border-bottom:0;">
-          <div class="lb-group__titlewrap">
-            <h3 class="lb-group__title" style="font-size:13.5px;">최대 횡방향 오차 지점 (Top 8 · 1.5s 기준)</h3>
-          </div>
-          <span class="section__hint">클릭하면 해당 프레임으로 즉시 이동</span>
-        </div>
-        <div class="traj-peaks" id="traj-peaks">
-          <div class="traj-note" style="padding:0;">분석할 주행 로그를 불러오면 최대 오차 구간이 표시됩니다.</div>
         </div>
       </section>
     </div>
@@ -3104,15 +3845,7 @@
         </div>
       </section>
     </div>
-  </main>
-
-  <div class="savebar">
-    <div class="savebar__inner">
-      <span class="dirty-label ok" id="dirty-label">자동 반영 켜짐 · 기기와 동일</span>
-      <div class="savebar__actions">
-        <button type="button" class="btn" id="btn-reload">다시 읽기</button>
-        <button type="button" class="btn btn-primary" id="btn-save" hidden>다시 저장</button>
-      </div>
+      </main>
     </div>
   </div>
 
@@ -4442,8 +5175,23 @@
       }
     };
 
+    const PAGE_HEADERS = {
+      creep: ["정차 · 크립", "감속 · 정차 홀드 · 재출발 반응 조정"],
+      lane: ["차선 보정", "모델별 차선 중앙 자동 학습 및 오프셋"],
+      steer: ["조향 · 회전", "토크 · 조향비 · 교차로 한계 회전 보조"],
+      cutin: ["끼어들기", "속도 구간별 끼어들기 감지 민감도"],
+      traj: ["궤적 비교", "모델 의도(modelV2) vs 실제 주행 궤적"],
+      sound: ["사운드", "볼륨 조정 및 효과음 미리듣기"],
+      tailscale: ["네트워크", "셀룰러(LTE) · Tailscale · 과금 방지"],
+    };
+
     function switchTab(tab) {
       activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "tailscale") ? tab : "creep";
+      const [pTitle, pSub] = PAGE_HEADERS[activeTab] || PAGE_HEADERS.creep;
+      const titleEl = document.getElementById("page-title");
+      const subEl = document.getElementById("page-subtitle");
+      if (titleEl) titleEl.textContent = pTitle;
+      if (subEl) subEl.textContent = pSub;
       const isLane = activeTab === "lane";
       const isSteer = activeTab === "steer";
       const isCutin = activeTab === "cutin";
@@ -7494,20 +8242,18 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "traj-peak-btn";
-        const top = document.createElement("div");
-        top.className = "traj-peak-top";
         const tSpan = document.createElement("span");
+        tSpan.className = "traj-peak-t";
         tSpan.textContent = `${pk.t.toFixed(1)}s`;
-        const eSpan = document.createElement("span");
-        const side = pk.dy_cm >= 0 ? "우" : "좌";
-        eSpan.style.color = Math.abs(pk.dy_cm) >= 50 ? "#fca5a5" : (Math.abs(pk.dy_cm) >= 25 ? "#fcd34d" : "#f7f5f3");
-        eSpan.textContent = `${pk.dy_cm >= 0 ? "+" : ""}${pk.dy_cm.toFixed(1)} cm (${side})`;
-        top.append(tSpan, eSpan);
-
-        const sub = document.createElement("div");
+        const sub = document.createElement("span");
         sub.className = "traj-peak-sub";
-        sub.textContent = `${pk.v_kph.toFixed(1)} km/h · 조향 ${pk.steer_deg.toFixed(1)}°${pk.sat ? " · 포화" : ""}`;
-        btn.append(top, sub);
+        sub.textContent = `${pk.v_kph.toFixed(0)} km/h · ${pk.steer_deg.toFixed(0)}°${pk.sat ? " · 포화" : ""}`;
+        const eSpan = document.createElement("span");
+        eSpan.className = "traj-peak-err";
+        const side = pk.dy_cm >= 0 ? "우" : "좌";
+        eSpan.style.color = Math.abs(pk.dy_cm) >= 50 ? "#fca5a5" : (Math.abs(pk.dy_cm) >= 25 ? "#fcd34d" : "#f4f5f6");
+        eSpan.textContent = `${pk.dy_cm >= 0 ? "+" : ""}${pk.dy_cm.toFixed(1)} ${side}`;
+        btn.append(tSpan, sub, eSpan);
         btn.addEventListener("click", () => {
           stopTrajPlayback();
           setTrajFrame(pk.idx);
@@ -7875,47 +8621,35 @@
       const pr = !!f.pr[i];
       const sat = !!f.sat[i];
       const bl = f.bl[i] || 0;
-      const blTxt = bl === 1 ? " ◀깜빡이" : (bl === 2 ? " 깜빡이▶" : "");
+      const blTxt = bl === 1 ? " ◀" : (bl === 2 ? " ▶" : "");
       const statusLabel = !en ? "해제" : (pr ? "운전자 개입" : (sat ? "조향 포화" : "자율주행"));
-      const statusColor = !en ? "#9a9895" : (pr ? "#fcd34d" : (sat ? "#fca5a5" : "#86efac"));
+      const statusColor = !en ? "#8b8f98" : (pr ? "#fcd34d" : (sat ? "#fca5a5" : "#86efac"));
 
+      // Single minimal canvas line — full curvature telemetry sits cleanly in side panel
       ctx.save();
       ctx.font = "11.5px ui-monospace, Consolas, monospace";
-      const leftLines = [
-        `${f.t[i].toFixed(2)}s · ${(f.v[i] * 3.6).toFixed(1)} km/h · 조향 ${f.steer[i].toFixed(1)}°${blTxt}`,
-        `${statusLabel} · ${liveErrText}`,
-      ];
-      ctx.fillStyle = "rgba(16,15,14,0.82)";
-      ctx.strokeStyle = "rgba(66,65,63,0.9)";
-      ctx.lineWidth = 1;
+      const line = `${f.t[i].toFixed(2)}s · ${(f.v[i] * 3.6).toFixed(1)} km/h · ${f.steer[i].toFixed(1)}°${blTxt} · ${liveErrText}`;
+      const tw = Math.min(w - 24, ctx.measureText(line).width + 18);
+      ctx.fillStyle = "rgba(8,9,10,0.72)";
       ctx.beginPath();
-      ctx.roundRect(10, 10, Math.min(w - 20, 290), 42, 7);
+      ctx.roundRect(10, 10, tw, 26, 6);
       ctx.fill();
-      ctx.stroke();
       ctx.textAlign = "left";
-      ctx.fillStyle = "#f7f5f3";
-      ctx.fillText(leftLines[0], 18, 27);
-      ctx.fillStyle = statusColor;
-      ctx.fillText(leftLines[1], 18, 43);
-
-      if (w >= 540) {
-        const bias = (f.dc_ctrl[i] - f.dc_model[i]) * 1000;
-        const r1 = `model ${f.dc_model[i].toFixed(4)} · ctrl ${f.dc_ctrl[i].toFixed(4)}`;
-        const r2 = `actual ${f.curv[i].toFixed(4)} · Δbias ${bias >= 0 ? "+" : ""}${bias.toFixed(2)}e-3`;
-        const boxW = 248;
-        ctx.fillStyle = "rgba(16,15,14,0.82)";
-        ctx.strokeStyle = "rgba(66,65,63,0.9)";
-        ctx.beginPath();
-        ctx.roundRect(w - boxW - 10, 10, boxW, 42, 7);
-        ctx.fill();
-        ctx.stroke();
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#cccac8";
-        ctx.fillText(r1, w - 18, 27);
-        ctx.fillStyle = "#c084fc";
-        ctx.fillText(r2, w - 18, 43);
-      }
+      ctx.fillStyle = "#e4e6eb";
+      ctx.fillText(line, 18, 27);
       ctx.restore();
+
+      const stEl = document.getElementById("traj-live-state");
+      if (stEl) { stEl.textContent = statusLabel; stEl.style.color = statusColor; }
+      const dmEl = document.getElementById("traj-live-dc-model");
+      const dcEl = document.getElementById("traj-live-dc-ctrl");
+      const acEl = document.getElementById("traj-live-curv");
+      const biEl = document.getElementById("traj-live-bias");
+      const bias = (f.dc_ctrl[i] - f.dc_model[i]) * 1000;
+      if (dmEl) dmEl.textContent = f.dc_model[i].toFixed(4);
+      if (dcEl) dcEl.textContent = f.dc_ctrl[i].toFixed(4);
+      if (acEl) acEl.textContent = f.curv[i].toFixed(4);
+      if (biEl) biEl.textContent = `${bias >= 0 ? "+" : ""}${bias.toFixed(2)}e-3`;
     }
 
     function renderTrajChart() {
