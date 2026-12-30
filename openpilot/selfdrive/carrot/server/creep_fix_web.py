@@ -23,6 +23,7 @@ _ROOT_DIR = os.path.dirname(_THIS_DIR)
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
+import agent_gateway
 from tailscale_manager import TailscaleManager
 import wifi_metered
 
@@ -741,8 +742,8 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       ip = ip.ipv4_mapped
     return any(ip in net for net in _LAN_BYPASS_NETS)
 
-  def _require_bearer_auth(self) -> bool:
-    if self._is_direct_lan_request():
+  def _require_bearer_auth(self, allow_lan_bypass: bool = True) -> bool:
+    if allow_lan_bypass and self._is_direct_lan_request():
       return True
     expected = _load_api_token()
     if not expected:
@@ -780,8 +781,48 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(body)
 
+  def _handle_proxy_if_matched(self) -> bool:
+    parsed = agent_gateway.parse_proxy_path(self.path)
+    if parsed is None:
+      return False
+    if not self._require_bearer_auth(allow_lan_bypass=False):
+      return True
+    port, upstream_path, query = parsed
+    agent_gateway.proxy_http_request(
+      self,
+      port=port,
+      upstream_path=upstream_path,
+      query=query,
+      self_port=self.server.server_port,
+    )
+    return True
+
+  def _handle_proxy_only_method(self) -> None:
+    if not self._handle_proxy_if_matched():
+      if not self._require_bearer_auth(allow_lan_bypass=False):
+        return
+      self.send_error(404, "Not Found")
+
+  def do_PUT(self) -> None:
+    self._handle_proxy_only_method()
+
+  def do_PATCH(self) -> None:
+    self._handle_proxy_only_method()
+
+  def do_DELETE(self) -> None:
+    self._handle_proxy_only_method()
+
+  def do_OPTIONS(self) -> None:
+    self._handle_proxy_only_method()
+
+  def do_HEAD(self) -> None:
+    self._handle_proxy_only_method()
+
   def do_GET(self) -> None:
-    path = urllib.parse.urlsplit(self.path).path
+    if self._handle_proxy_if_matched():
+      return
+    parsed_url = urllib.parse.urlsplit(self.path)
+    path = parsed_url.path
     if path in ("/creep_fix", "/creep_fix/"):
       self.send_response(302)
       self.send_header("Location", "/grt_config")
@@ -790,6 +831,20 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       return
     if path in ("/", "/grt_config", "/grt_config/"):
       self._send_html()
+      return
+    if path in ("/api/ports", "/api/tunnel"):
+      if not self._require_bearer_auth(allow_lan_bypass=False):
+        return
+      if path == "/api/ports":
+        ports = agent_gateway.list_listening_ports(self_port=self.server.server_port)
+        self._send_json({"ok": True, "self_port": self.server.server_port, "ports": ports})
+        return
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      raw_port = (qs.get("port") or [""])[0].strip()
+      if not raw_port.isdigit():
+        self._send_json({"ok": False, "error": "valid port query param required"}, status=400)
+        return
+      agent_gateway.tunnel_tcp_socket(self, port=int(raw_port), self_port=self.server.server_port)
       return
     if path.startswith("/api/") and not self._require_bearer_auth():
       return
@@ -923,7 +978,18 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     return body
 
   def do_POST(self) -> None:
+    if self._handle_proxy_if_matched():
+      return
     path = urllib.parse.urlsplit(self.path).path
+    if path == "/api/exec":
+      if not self._require_bearer_auth(allow_lan_bypass=False):
+        return
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = agent_gateway.exec_command(body)
+      self._send_json(payload, status=status)
+      return
     if not self._require_bearer_auth():
       return
     if path == "/api/creep_fix/reset":

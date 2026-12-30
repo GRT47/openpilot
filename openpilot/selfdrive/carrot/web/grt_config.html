@@ -2076,7 +2076,7 @@
                   <span class="ts-step__title">외부 HTTPS 주소(Funnel) 열기</span>
                   <span class="ts-step__badge" id="ts-step-2-badge">대기 중</span>
                 </div>
-                <p class="row-desc" id="ts-step-2-desc">7001 포트를 HTTPS Funnel로 엽니다. (Bearer 키로 보호됨)</p>
+                <p class="row-desc" id="ts-step-2-desc">7001 · <code>/proxy/&lt;포트&gt;</code> · 원격 제어(<code>/api/exec</code>)를 HTTPS Funnel로 엽니다. (Bearer 필수)</p>
                 <div class="ts-step__url" id="ts-step-2-url" hidden></div>
                 <div class="ts-step__actions">
                   <button type="button" class="btn btn-primary btn-sm" id="btn-agent-funnel-on">Funnel 켜기 (7001)</button>
@@ -5095,7 +5095,7 @@
       if (funnelOn) {
         setStepState(2, "done", "열림");
         document.getElementById("ts-step-2-desc").textContent =
-          "외부 HTTPS 주소가 열려 있으며 모든 API 요청은 Bearer 키로 보호됩니다.";
+          "7001 · /proxy/<포트> · /api/exec 가 열려 있으며 모두 Bearer 키로 보호됩니다.";
         if (urlEl) {
           urlEl.textContent = `${funnelUrl}  →  http://127.0.0.1:7001`;
           urlEl.hidden = false;
@@ -5269,11 +5269,19 @@
         `   - \`GET ${baseUrl}/api/wifi_metered\``,
         "",
         "## 3. 사용 가능한 전체 API 목록",
-        "- GET: `/api/creep_fix`, `/api/lane_bias`, `/api/steer`, `/api/steer_delta`, `/api/turn_limit`, `/api/cutin`, `/api/tailscale`, `/api/wifi_metered`, `/api/agent_token`",
-        "- POST (JSON body): `/api/creep_fix`, `/api/creep_fix/reset`, `/api/lane_bias`, `/api/lane_bias/reset`, `/api/lane_bias/clear`, `/api/steer`, `/api/steer/reset`, `/api/steer_delta`, `/api/steer_delta/reset`, `/api/turn_limit`, `/api/turn_limit/reset`, `/api/cutin`, `/api/cutin/reset`, `/api/tailscale/install`, `/api/tailscale/up`, `/api/tailscale/down`, `/api/tailscale/logout`, `/api/wifi_metered`, `/api/agent_token/rotate`",
+        "- GRT Config GET: `/api/creep_fix`, `/api/lane_bias`, `/api/steer`, `/api/steer_delta`, `/api/turn_limit`, `/api/cutin`, `/api/tailscale`, `/api/wifi_metered`, `/api/agent_token`",
+        "- GRT Config POST (JSON body): `/api/creep_fix`, `/api/creep_fix/reset`, `/api/lane_bias`, `/api/lane_bias/reset`, `/api/lane_bias/clear`, `/api/steer`, `/api/steer/reset`, `/api/steer_delta`, `/api/steer_delta/reset`, `/api/turn_limit`, `/api/turn_limit/reset`, `/api/cutin`, `/api/cutin/reset`, `/api/tailscale/install`, `/api/tailscale/up`, `/api/tailscale/down`, `/api/tailscale/logout`, `/api/tailscale/funnel`, `/api/wifi_metered`, `/api/agent_token/rotate`",
         "",
-        "## 4. 안전 수칙",
-        "- 주행·조향·네트워크·Tailscale 설정을 바꾸는 `POST` 요청이나 `/api/agent_token/rotate`는 실행 전에 반드시 사용자에게 변경 내용 확인을 받으세요.",
+        "## 4. 전체 로컬 포트 프록시 · 원격 제어 (내부망에서도 Bearer 필수)",
+        `- 열린 포트 조회: \`GET ${baseUrl}/api/ports\``,
+        `- HTTP 리버스 프록시 (GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS): \`${baseUrl}/proxy/<포트>/<경로>\``,
+        `  - 예: Carrot Web -> \`${baseUrl}/proxy/7000/\`, 내부 서비스 -> \`${baseUrl}/proxy/6999/\``,
+        `- 원격 셸 명령 실행 (SSH 대체): \`POST ${baseUrl}/api/exec\``,
+        '  - JSON body: `{"cmd": "명령", "timeout": 30, "cwd": "/data/openpilot"}` (timeout 1~120초)',
+        `- Raw TCP 터널 (SSH 클라이언트 등, Upgrade: grt-tcp): \`GET ${baseUrl}/api/tunnel?port=22\``,
+        "",
+        "## 5. 안전 수칙",
+        "- 주행·조향·네트워크·Tailscale 설정을 바꾸는 `POST`, `/api/exec`, `/proxy/<포트>` 쓰기 요청, `/api/agent_token/rotate`는 실행 전에 반드시 사용자에게 변경 내용 확인을 받으세요.",
         "- HTTP 401이면 키 오류/교체 여부를, 503이면 기기 토큰 파일 누락을, TLS/연결 오류면 Tailscale Funnel 상태를 바로 알려 주세요.",
       ].join("\n");
     }
