@@ -799,6 +799,71 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(body)
 
+  def _send_file_range(self, file_path: str, content_type: str) -> None:
+    try:
+      file_size = os.path.getsize(file_path)
+    except OSError:
+      self._send_json({"ok": False, "error": "video file not found"}, status=404)
+      return
+
+    range_hdr = (self.headers.get("Range") or "").strip()
+    start = 0
+    end = file_size - 1
+    status = 200
+    if range_hdr and file_size > 0:
+      m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr)
+      if not m:
+        self.send_response(416)
+        self.send_header("Content-Range", f"bytes */{file_size}")
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        return
+      s_raw, e_raw = m.group(1), m.group(2)
+      if s_raw == "" and e_raw == "":
+        self.send_response(416)
+        self.send_header("Content-Range", f"bytes */{file_size}")
+        self.end_headers()
+        return
+      if s_raw == "":
+        suffix = int(e_raw)
+        start = max(0, file_size - suffix)
+        end = file_size - 1
+      else:
+        start = int(s_raw)
+        end = int(e_raw) if e_raw != "" else file_size - 1
+      if start >= file_size or start > end:
+        self.send_response(416)
+        self.send_header("Content-Range", f"bytes */{file_size}")
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        return
+      end = min(end, file_size - 1)
+      status = 206
+
+    length = max(0, end - start + 1) if file_size > 0 else 0
+    self.send_response(status)
+    self.send_header("Content-Type", content_type)
+    self.send_header("Accept-Ranges", "bytes")
+    self.send_header("Content-Length", str(length))
+    self.send_header("Cache-Control", "no-store")
+    if status == 206:
+      self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+    self.end_headers()
+
+    try:
+      with open(file_path, "rb") as f:
+        if start > 0:
+          f.seek(start)
+        remaining = length
+        while remaining > 0:
+          chunk = f.read(min(65536, remaining))
+          if not chunk:
+            break
+          self.wfile.write(chunk)
+          remaining -= len(chunk)
+    except (BrokenPipeError, ConnectionResetError):
+      pass
+
   def _is_direct_lan_request(self) -> bool:
     for hdr in _PROXY_HEADERS:
       if self.headers.get(hdr):
@@ -1086,6 +1151,30 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json_bytes(raw, gz, status=200)
+      return
+    if path == "/api/trajectory/video":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      seg = (qs.get("name") or [""])[0].strip()
+      if not seg:
+        self._send_json({"ok": False, "error": "세그먼트 이름(name)이 필요합니다."}, status=400)
+        return
+      try:
+        mp4_path = trajectory_compare.ensure_video_mp4(seg)
+      except ValueError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=400)
+        return
+      except FileNotFoundError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=404)
+        return
+      except RuntimeError as exc:
+        msg = str(exc)
+        status = 409 if "녹화 중" in msg else 500
+        self._send_json({"ok": False, "error": msg}, status=status)
+        return
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_file_range(mp4_path, "video/mp4")
       return
     if path.startswith("/api/sound/file/"):
       fname = urllib.parse.unquote(path[len("/api/sound/file/"):])

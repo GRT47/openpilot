@@ -2368,8 +2368,70 @@
 
     .traj-workspace {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+    }
+    .traj-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px;
+      align-items: stretch;
+    }
+    .traj-stage.no-video {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .traj-stage.no-video .traj-video-pane {
+      display: none;
+    }
+    .traj-video-pane {
+      position: relative;
+      display: grid;
+      place-items: center;
+      background: #050607;
+      border-radius: 8px;
+      overflow: hidden;
+      height: 360px;
+    }
+    .traj-video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      background: #050607;
+    }
+    .traj-video-overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 14px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--cw-fg-subtle);
+      background: rgba(5, 6, 7, 0.78);
+      pointer-events: none;
+    }
+    .traj-video-overlay[hidden] { display: none !important; }
+    .traj-video-badge {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(8, 9, 10, 0.72);
+      font-family: var(--cw-mono);
+      font-size: 11px;
+      color: #e4e6eb;
+      pointer-events: none;
+    }
+    .traj-canvas-pane {
+      min-width: 0;
+    }
+    .traj-bottom-row {
+      display: grid;
       grid-template-columns: minmax(0, 1.5fr) minmax(290px, 0.85fr);
-      gap: 16px;
+      gap: 14px;
       align-items: stretch;
     }
     .traj-card {
@@ -2435,8 +2497,8 @@
       border-radius: 8px;
       background: #07080a;
     }
-    #traj-main-canvas { height: 390px; }
-    #traj-chart-canvas { height: 210px; }
+    #traj-main-canvas { height: 360px; }
+    #traj-chart-canvas { height: 220px; }
     .traj-playback {
       padding: 10px 14px 12px;
       gap: 8px;
@@ -2581,12 +2643,15 @@
         gap: 18px;
       }
       .traj-workspace { grid-template-columns: minmax(0, 1fr); }
+      .traj-stage { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 10px; }
+      .traj-video-pane { height: auto; aspect-ratio: 526 / 330; max-height: 280px; }
+      .traj-bottom-row { grid-template-columns: minmax(0, 1fr); }
       .traj-topbar-actions { width: 100%; justify-content: flex-end; }
       .traj-kpis-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .traj-kpi:nth-child(2) { border-right: 0; }
       .traj-kpi:nth-child(1), .traj-kpi:nth-child(2) { border-bottom: 1px solid var(--cw-border-subtle); }
       .meta-cell { border-bottom: 1px solid var(--cw-border-subtle); }
-      #traj-main-canvas { height: 320px; }
+      #traj-main-canvas { height: 300px; }
       #traj-chart-canvas { height: 190px; }
     }
   </style>
@@ -3331,7 +3396,7 @@
         </div>
       </div>
 
-      <!-- 3. 2-column Hero Workspace: Ego/Map Canvas + Top-8 Peaks -->
+      <!-- 3. Side-by-side Video + Ego/Map Canvas with shared playback bar -->
       <div class="traj-workspace">
         <section class="traj-card">
           <div class="traj-toolbar">
@@ -3345,6 +3410,7 @@
                 <button type="button" class="active" data-traj-horizon="1.5">1.5s</button>
                 <button type="button" data-traj-horizon="2.0">2.0s</button>
               </div>
+              <button type="button" class="btn btn-sm" id="btn-traj-video-toggle" style="height:28px;font-size:11.5px;">영상 숨기기</button>
             </div>
             <div class="traj-seg" id="traj-range-group" role="group" aria-label="표시 거리">
               <button type="button" data-traj-range="40">40m</button>
@@ -3359,8 +3425,15 @@
             <button type="button" class="traj-chip" data-traj-layer="ctrlActual"><span class="traj-swatch" style="border-top:2px dotted #86efac;background:transparent;height:0;"></span>조향 곡률</button>
             <button type="button" class="traj-chip active" data-traj-layer="lanes"><span class="traj-swatch" style="background:rgba(247,245,243,0.65);"></span>차선</button>
           </div>
-          <div class="traj-canvas-wrap">
-            <canvas id="traj-main-canvas" class="traj-canvas"></canvas>
+          <div class="traj-stage" id="traj-stage">
+            <div class="traj-video-pane" id="traj-video-pane">
+              <video id="traj-video" class="traj-video" muted playsinline preload="auto"></video>
+              <span class="traj-video-badge" id="traj-video-badge">전방 카메라 (qcamera)</span>
+              <div class="traj-video-overlay" id="traj-video-overlay">로그를 불러오면 주행 영상이 함께 표시됩니다.</div>
+            </div>
+            <div class="traj-canvas-pane">
+              <canvas id="traj-main-canvas" class="traj-canvas"></canvas>
+            </div>
           </div>
           <div class="traj-playback">
             <div style="display:flex;gap:4px;align-items:center;">
@@ -3381,14 +3454,31 @@
             </div>
           </div>
         </section>
+      </div>
+
+      <!-- 4. Bottom Row: Time-series chart + Top-8 Peaks -->
+      <div class="traj-bottom-row">
+        <section class="traj-card">
+          <div class="traj-toolbar">
+            <div class="traj-seg" role="group" aria-label="그래프 종류">
+              <button type="button" class="active" data-traj-chart="error">횡방향 오차 Δy</button>
+              <button type="button" data-traj-chart="curv">곡률 비교</button>
+              <button type="button" data-traj-chart="steer">조향각 · 속도</button>
+            </div>
+            <span class="section__hint">클릭/드래그 시점 이동 · Space 재생 · ←/→ 프레임</span>
+          </div>
+          <div class="traj-canvas-wrap" style="flex:1 1 auto;">
+            <canvas id="traj-chart-canvas" class="traj-canvas"></canvas>
+          </div>
+        </section>
 
         <aside class="traj-card">
           <div class="traj-side-head">
             <h3>오차 피크 Top 8</h3>
             <span class="section__hint">1.5s · 클릭 이동</span>
           </div>
-          <div class="traj-peaks" id="traj-peaks">
-            <div style="padding:18px 16px;font-size:12px;color:var(--cw-fg-subtle);">로그를 불러오면 최대 오차 지점이 표시됩니다.</div>
+          <div class="traj-peaks" id="traj-peaks" style="max-height:190px;">
+            <div style="padding:16px;font-size:12px;color:var(--cw-fg-subtle);">로그를 불러오면 최대 오차 지점이 표시됩니다.</div>
           </div>
           <div class="traj-live-panel">
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
@@ -3404,21 +3494,6 @@
           </div>
         </aside>
       </div>
-
-      <!-- 4. Full-width time-series chart -->
-      <section class="traj-card">
-        <div class="traj-toolbar">
-          <div class="traj-seg" role="group" aria-label="그래프 종류">
-            <button type="button" class="active" data-traj-chart="error">횡방향 오차 Δy</button>
-            <button type="button" data-traj-chart="curv">곡률 비교</button>
-            <button type="button" data-traj-chart="steer">조향각 · 속도</button>
-          </div>
-          <span class="section__hint">클릭/드래그 시점 이동 · Space 재생 · ←/→ 프레임</span>
-        </div>
-        <div class="traj-canvas-wrap">
-          <canvas id="traj-chart-canvas" class="traj-canvas"></canvas>
-        </div>
-      </section>
     </div>
 
     <div id="panel-tailscale" class="tab-panel" hidden style="display:grid; gap:18px;">
@@ -7957,6 +8032,10 @@
       playStartWall: 0,
       playStartLogT: 0,
       draggingChart: false,
+      videoVisible: true,
+      videoReady: false,
+      videoBlobUrl: null,
+      videoLoadSeq: 0,
       layers: {
         model: true,
         actual: true,
@@ -8033,11 +8112,122 @@
       return Math.abs(times[best] - targetT) <= maxGap ? best : -1;
     }
 
+    function trajVideoTimes() {
+      const f = trajState.data?.frames;
+      if (!f) return [];
+      return (Array.isArray(f.vt) && f.vt.length === f.t.length) ? f.vt : f.t;
+    }
+
+    function trajVideoTimeAt(idx) {
+      const vt = trajVideoTimes();
+      if (!vt.length) return 0;
+      const safe = Math.max(0, Math.min(vt.length - 1, idx | 0));
+      return Number(vt[safe]) || 0;
+    }
+
+    function setTrajVideoOverlay(msg) {
+      const ov = document.getElementById("traj-video-overlay");
+      if (!ov) return;
+      if (!msg) {
+        ov.hidden = true;
+        ov.textContent = "";
+      } else {
+        ov.hidden = false;
+        ov.textContent = msg;
+      }
+    }
+
+    function clearTrajVideo() {
+      const vid = document.getElementById("traj-video");
+      trajState.videoReady = false;
+      trajState.videoLoadSeq += 1;
+      if (vid) {
+        try { vid.pause(); } catch (_) {}
+        vid.removeAttribute("src");
+        try { vid.load(); } catch (_) {}
+      }
+      if (trajState.videoBlobUrl) {
+        try { URL.revokeObjectURL(trajState.videoBlobUrl); } catch (_) {}
+        trajState.videoBlobUrl = null;
+      }
+    }
+
+    function syncVideoToFrame(idx, force = false) {
+      if (!trajState.videoReady || !trajState.videoVisible) return;
+      const vid = document.getElementById("traj-video");
+      if (!vid || vid.readyState < 1) return;
+      const target = trajVideoTimeAt(idx);
+      const maxDur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : target;
+      const clamped = Math.max(0, Math.min(maxDur, target));
+      if (force || Math.abs((vid.currentTime || 0) - clamped) > 0.03) {
+        try { vid.currentTime = clamped; } catch (_) {}
+      }
+    }
+
+    async function loadTrajVideo(segName, hasVideo) {
+      clearTrajVideo();
+      const seq = trajState.videoLoadSeq;
+      const vid = document.getElementById("traj-video");
+      const badge = document.getElementById("traj-video-badge");
+      if (!vid) return;
+      if (!hasVideo) {
+        setTrajVideoOverlay("주행 영상 없음 (qcamera.ts)");
+        if (badge) badge.textContent = "영상 없음";
+        return;
+      }
+      if (badge) badge.textContent = "전방 카메라 (qcamera)";
+      setTrajVideoOverlay("주행 영상 준비 중...");
+      const url = `/api/trajectory/video?name=${encodeURIComponent(segName)}`;
+      const needsAuthBlob = window.location.hostname.endsWith(".ts.net") || !!getSavedApiKey();
+
+      const onReady = () => {
+        if (seq !== trajState.videoLoadSeq) return;
+        trajState.videoReady = true;
+        setTrajVideoOverlay("");
+        vid.playbackRate = trajState.speed;
+        syncVideoToFrame(trajState.idx, true);
+        if (trajState.playing && trajState.videoVisible) {
+          vid.play().catch(() => {});
+        }
+      };
+      const onError = () => {
+        if (seq !== trajState.videoLoadSeq) return;
+        trajState.videoReady = false;
+        setTrajVideoOverlay("주행 영상을 불러오지 못했습니다.");
+      };
+      vid.onloadedmetadata = onReady;
+      vid.oncanplay = onReady;
+      vid.onerror = onError;
+
+      if (needsAuthBlob) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (seq !== trajState.videoLoadSeq) return;
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          if (seq !== trajState.videoLoadSeq) return;
+          const bUrl = URL.createObjectURL(blob);
+          trajState.videoBlobUrl = bUrl;
+          vid.src = bUrl;
+          vid.load();
+        } catch (_err) {
+          onError();
+        }
+      } else {
+        vid.src = url;
+        vid.load();
+      }
+    }
+
     function stopTrajPlayback() {
       trajState.playing = false;
       if (trajState.rafId) {
         cancelAnimationFrame(trajState.rafId);
         trajState.rafId = 0;
+      }
+      const vid = document.getElementById("traj-video");
+      if (vid) {
+        try { vid.pause(); } catch (_) {}
       }
       const btn = document.getElementById("btn-traj-play");
       if (btn) btn.textContent = "재생";
@@ -8046,27 +8236,45 @@
     function startTrajPlayback() {
       if (!trajState.data || !trajState.data.frames.t.length) return;
       const times = trajState.data.frames.t;
-      if (trajState.idx >= times.length - 1) trajState.idx = 0;
+      if (trajState.idx >= times.length - 1) {
+        trajState.idx = 0;
+        syncVideoToFrame(0, true);
+      }
       trajState.playing = true;
       trajState.playStartWall = performance.now();
       trajState.playStartLogT = times[trajState.idx];
+      const vid = document.getElementById("traj-video");
+      if (vid && trajState.videoReady && trajState.videoVisible) {
+        vid.playbackRate = trajState.speed;
+        syncVideoToFrame(trajState.idx, true);
+        vid.play().catch(() => {});
+      }
       const btn = document.getElementById("btn-traj-play");
       if (btn) btn.textContent = "일시정지";
       const tick = (now) => {
         if (!trajState.playing || !trajState.data) return;
         const ts = trajState.data.frames.t;
-        const targetT = trajState.playStartLogT + ((now - trajState.playStartWall) / 1000) * trajState.speed;
-        if (targetT >= ts[ts.length - 1]) {
+        const vt = trajVideoTimes();
+        const useVideoClock = Boolean(vid && trajState.videoReady && trajState.videoVisible && vid.readyState >= 2 && !vid.paused && !vid.ended);
+        let targetArr = ts;
+        let targetT;
+        if (useVideoClock) {
+          targetArr = vt;
+          targetT = vid.currentTime;
+        } else {
+          targetT = trajState.playStartLogT + ((now - trajState.playStartWall) / 1000) * trajState.speed;
+        }
+        if (targetT >= targetArr[targetArr.length - 1] - 0.01) {
           trajState.idx = ts.length - 1;
           stopTrajPlayback();
           renderTrajAll();
           return;
         }
-        let lo = trajState.idx;
-        let hi = ts.length - 1;
+        let lo = 0;
+        let hi = targetArr.length - 1;
         while (lo < hi) {
           const mid = (lo + hi) >> 1;
-          if (ts[mid] < targetT) lo = mid + 1;
+          if (targetArr[mid] < targetT) lo = mid + 1;
           else hi = mid;
         }
         trajState.idx = lo;
@@ -8081,6 +8289,7 @@
       const n = trajState.data.frames.t.length;
       if (!n) return;
       trajState.idx = Math.max(0, Math.min(n - 1, idx | 0));
+      syncVideoToFrame(trajState.idx, true);
       if (trajState.playing) {
         trajState.playStartWall = performance.now();
         trajState.playStartLogT = trajState.data.frames.t[trajState.idx];
@@ -8180,6 +8389,7 @@
         setTrajBanner("");
         renderTrajMetaAndSummary();
         renderTrajAll();
+        loadTrajVideo(data.segment, data.meta?.has_video !== false);
       } catch (err) {
         setTrajStatus("offline", "분석 실패");
         setTrajBanner(`세그먼트 분석 실패: ${err.message}`, true);
@@ -8643,8 +8853,10 @@
       // Single minimal canvas line — full curvature telemetry sits cleanly in side panel
       ctx.save();
       ctx.font = "11.5px ui-monospace, Consolas, monospace";
-      const line = `${f.t[i].toFixed(2)}s · ${(f.v[i] * 3.6).toFixed(1)} km/h · ${f.steer[i].toFixed(1)}°${blTxt} · ${liveErrText}`;
-      const tw = Math.min(w - 24, ctx.measureText(line).width + 18);
+      const line = w < 390
+        ? `${f.t[i].toFixed(1)}s · ${(f.v[i] * 3.6).toFixed(0)}km/h · ${liveErrText.split(" @")[0]}`
+        : `${f.t[i].toFixed(2)}s · ${(f.v[i] * 3.6).toFixed(1)} km/h · ${f.steer[i].toFixed(1)}°${blTxt} · ${liveErrText}`;
+      const tw = Math.min(w - 20, ctx.measureText(line).width + 16);
       ctx.fillStyle = "rgba(8,9,10,0.72)";
       ctx.beginPath();
       ctx.roundRect(10, 10, tw, 26, 6);
@@ -8936,11 +9148,34 @@
       btn.addEventListener("click", () => {
         trajState.speed = Number(btn.dataset.trajSpeed);
         document.querySelectorAll("[data-traj-speed]").forEach((b) => b.classList.toggle("active", b === btn));
+        const vid = document.getElementById("traj-video");
+        if (vid) vid.playbackRate = trajState.speed;
         if (trajState.playing && trajState.data) {
           trajState.playStartWall = performance.now();
           trajState.playStartLogT = trajState.data.frames.t[trajState.idx];
         }
       });
+    });
+    document.getElementById("btn-traj-video-toggle").addEventListener("click", () => {
+      trajState.videoVisible = !trajState.videoVisible;
+      const stage = document.getElementById("traj-stage");
+      const btn = document.getElementById("btn-traj-video-toggle");
+      if (stage) stage.classList.toggle("no-video", !trajState.videoVisible);
+      if (btn) btn.textContent = trajState.videoVisible ? "영상 숨기기" : "영상 보기";
+      const vid = document.getElementById("traj-video");
+      if (vid) {
+        if (!trajState.videoVisible) {
+          try { vid.pause(); } catch (_) {}
+          if (trajState.playing && trajState.data) {
+            trajState.playStartWall = performance.now();
+            trajState.playStartLogT = trajState.data.frames.t[trajState.idx];
+          }
+        } else if (trajState.videoReady) {
+          syncVideoToFrame(trajState.idx, true);
+          if (trajState.playing) vid.play().catch(() => {});
+        }
+      }
+      requestAnimationFrame(() => renderTrajMain());
     });
     document.getElementById("btn-traj-play").addEventListener("click", () => {
       if (trajState.playing) stopTrajPlayback();

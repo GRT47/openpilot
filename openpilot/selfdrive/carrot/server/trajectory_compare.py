@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import gzip
+import hashlib
 import json
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any
@@ -25,6 +29,9 @@ _HORIZONS = (("1.0", 1.0), ("1.5", 1.5), ("2.0", 2.0))
 _MIN_STATS_SPEED_MPS = 3.0
 _MIN_STATS_DIST_M = 3.0
 _MAX_CACHE_ITEMS = 4
+_MAX_VIDEO_CACHE_FILES = 12
+_VIDEO_CACHE_DIR = os.path.join(tempfile.gettempdir(), "grt_traj_video_cache")
+_VIDEO_LOCK = threading.Lock()
 
 _CACHE_LOCK = threading.Lock()
 _SEGMENT_CACHE: OrderedDict[tuple[str, str, int, int], tuple[dict[str, Any], bytes, bytes]] = OrderedDict()
@@ -114,6 +121,7 @@ def list_segments(limit: int = 160, root: str | None = None) -> dict[str, Any]:
           "index": idx,
           "mtime": int(st.st_mtime),
           "size_mb": round(st.st_size / (1024 * 1024), 1),
+          "has_video": os.path.isfile(os.path.join(seg_path, "qcamera.ts")),
         })
   except OSError as exc:
     return {
@@ -344,6 +352,10 @@ def _parse_rlog_file(segment: str, rlog_path: str, root: str | None = None) -> d
   sat_list: list[int] = []
   bl_list: list[int] = []
   lp_ok_list: list[int] = []
+  mv_frame_ids: list[int] = []
+  qroad_map: dict[int, int] = {}
+  qroad_fallback_map: dict[int, int] = {}
+  _, target_seg_idx = _route_and_index(segment)
 
   mpx_list: list[list[float]] = []
   mpy_list: list[list[float]] = []
@@ -466,6 +478,21 @@ def _parse_rlog_file(segment: str, rlog_path: str, root: str | None = None) -> d
       last_lp_t = t_mono
       continue
 
+    if w == "qRoadEncodeIdx":
+      try:
+        qi = ev.qRoadEncodeIdx
+        fid = int(qi.frameId)
+        sid = int(qi.segmentId)
+        snum = int(qi.segmentNum)
+        if sid >= 0:
+          if snum == target_seg_idx:
+            qroad_map[fid] = sid
+          else:
+            qroad_fallback_map[fid] = sid
+      except Exception:
+        pass
+      continue
+
     if w == "modelV2":
       if not has_cs:
         continue
@@ -540,6 +567,10 @@ def _parse_rlog_file(segment: str, rlog_path: str, root: str | None = None) -> d
       sat_list.append(1 if last_sat else 0)
       bl_list.append(last_blinker)
       lp_ok_list.append(1 if is_lp else 0)
+      try:
+        mv_frame_ids.append(int(m.frameId))
+      except Exception:
+        mv_frame_ids.append(-1)
 
       mpx_list.append(px)
       mpy_list.append(py)
@@ -672,6 +703,18 @@ def _parse_rlog_file(segment: str, rlog_path: str, root: str | None = None) -> d
   route, seg_idx = _route_and_index(segment)
   parse_ms = int((time.monotonic() - t_start_wall) * 1000)
 
+  active_qmap = qroad_map if qroad_map else qroad_fallback_map
+  video_matched = 0
+  vt_list: list[float] = []
+  for idx_f, fid in enumerate(mv_frame_ids):
+    if fid in active_qmap:
+      vt_list.append(round(active_qmap[fid] / 20.0, 3))
+      video_matched += 1
+    else:
+      vt_list.append(frames_t[idx_f])
+  seg_dir = os.path.dirname(rlog_path)
+  has_video = os.path.isfile(os.path.join(seg_dir, "qcamera.ts"))
+
   summary = {
     "duration_s": round(frames_t[-1], 2),
     "distance_m": round(total_dist_m, 1),
@@ -703,11 +746,14 @@ def _parse_rlog_file(segment: str, rlog_path: str, root: str | None = None) -> d
       **car_meta,
       "parse_ms": parse_ms,
       "raw_events": raw_event_count,
+      "has_video": has_video,
+      "video_matched_frames": video_matched,
     },
     "model_t": model_t or [],
     "summary": summary,
     "frames": {
       "t": frames_t,
+      "vt": vt_list,
       "ox": ox,
       "oy": oy,
       "opsi": opsi,
@@ -771,3 +817,101 @@ def load_trajectory_segment_encoded(segment: str, root: str | None = None) -> tu
 def load_trajectory_segment(segment: str, root: str | None = None) -> dict[str, Any]:
   raw, _ = load_trajectory_segment_encoded(segment, root=root)
   return json.loads(raw.decode("utf-8"))
+
+
+def _find_ffmpeg() -> str | None:
+  found = shutil.which("ffmpeg")
+  if found:
+    return found
+  for cand in ("/usr/local/venv/bin/ffmpeg", "/usr/bin/ffmpeg"):
+    if os.path.isfile(cand) and os.access(cand, os.X_OK):
+      return cand
+  return None
+
+
+def _prune_video_cache() -> None:
+  try:
+    entries = []
+    for entry in os.scandir(_VIDEO_CACHE_DIR):
+      if entry.is_file() and entry.name.endswith(".mp4"):
+        try:
+          entries.append((entry.stat().st_mtime, entry.path))
+        except OSError:
+          pass
+    if len(entries) <= _MAX_VIDEO_CACHE_FILES:
+      return
+    entries.sort(key=lambda item: item[0])
+    for _, p in entries[: len(entries) - _MAX_VIDEO_CACHE_FILES]:
+      try:
+        os.unlink(p)
+      except OSError:
+        pass
+  except OSError:
+    pass
+
+
+def ensure_video_mp4(segment: str, root: str | None = None) -> str:
+  """Remux qcamera.ts into a cached faststart MP4 for smooth browser playback/seeking."""
+  seg = (segment or "").strip()
+  if not is_valid_segment_name(seg):
+    raise ValueError("잘못된 세그먼트 이름입니다.")
+  base = _realdata_root(root)
+  seg_dir = os.path.realpath(os.path.join(base, seg))
+  if not seg_dir.startswith(base + os.sep):
+    raise ValueError("허용되지 않은 경로입니다.")
+  if not os.path.isdir(seg_dir):
+    raise FileNotFoundError(f"세그먼트를 찾을 수 없습니다: {seg}")
+  if os.path.isfile(os.path.join(seg_dir, "rlog.lock")):
+    raise RuntimeError(f"현재 녹화 중인 세그먼트입니다: {seg}")
+  src_path = os.path.join(seg_dir, "qcamera.ts")
+  if not os.path.isfile(src_path):
+    raise FileNotFoundError(f"qcamera.ts 파일이 없습니다: {seg}")
+
+  st = os.stat(src_path)
+  digest = hashlib.sha1(f"{base}|{seg}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")).hexdigest()[:20]
+  out_path = os.path.join(_VIDEO_CACHE_DIR, f"{digest}.mp4")
+
+  with _VIDEO_LOCK:
+    if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+      try:
+        os.utime(out_path, None)
+      except OSError:
+        pass
+      return out_path
+
+    ffmpeg_bin = _find_ffmpeg()
+    if not ffmpeg_bin:
+      raise RuntimeError("기기에 ffmpeg가 없어 영상을 변환할 수 없습니다.")
+
+    os.makedirs(_VIDEO_CACHE_DIR, exist_ok=True)
+    tmp_path = f"{out_path}.tmp.{os.getpid()}.{threading.get_ident()}.mp4"
+    try:
+      for extra in ([], ["-an"]):
+        cmd = [
+          ffmpeg_bin,
+          "-hide_banner",
+          "-loglevel", "error",
+          "-y",
+          "-i", src_path,
+          "-c", "copy",
+          *extra,
+          "-movflags", "+faststart",
+          tmp_path,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60.0)
+        if res.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+          os.replace(tmp_path, out_path)
+          _prune_video_cache()
+          return out_path
+        try:
+          if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        except OSError:
+          pass
+      raise RuntimeError("qcamera.ts -> MP4 변환에 실패했습니다.")
+    finally:
+      try:
+        if os.path.exists(tmp_path):
+          os.unlink(tmp_path)
+      except OSError:
+        pass
