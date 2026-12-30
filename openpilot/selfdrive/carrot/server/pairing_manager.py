@@ -65,9 +65,18 @@ def _ipv4_to_hex8(ip_str: str) -> str:
   return "00000000"
 
 
-def encode_compact_qr(lan_ip: str, ts_ip: str, code: str) -> str:
-  """Encode v1 compact 25-char pure QR Alphanumeric payload (fits QR Version 1 EC=L)."""
+def encode_compact_qr(lan_ip: str, ts_ip: str, code: str, ts_dns: str = "") -> str:
+  """Encode compact pure QR Alphanumeric payload.
+
+  When Funnel DNS (*.ts.net) is present, uses v2 (~41 chars -> QR Version 2 EC=L, 8.1px/dot)
+  so standalone phones work from any network WITHOUT installing Tailscale.
+  Otherwise falls back to v1 (25 chars -> QR Version 1 EC=L, 9.4px/dot).
+  """
   norm_code = _normalize_pairing_code(code)
+  dns_clean = (ts_dns or "").strip().lower().rstrip(".")
+  if dns_clean.endswith(".ts.net"):
+    short_dns = dns_clean[:-len(".ts.net")].upper()
+    return f"2:{_ipv4_to_hex8(lan_ip)}:{short_dns}:{norm_code}"
   return f"1{_ipv4_to_hex8(lan_ip)}{_ipv4_to_hex8(ts_ip)}{norm_code}"
 
 
@@ -299,7 +308,7 @@ def create_pairing_session(
   with _FileLock(lock_path):
     _write_json_atomic(path, record)
 
-  qr_text = encode_compact_qr(lan_ip, ts_ip, code)
+  qr_text = encode_compact_qr(lan_ip, ts_ip, code, ts_dns=ts_dns)
   return {
     "qr_text": qr_text,
     "display_code": format_display_code(code),

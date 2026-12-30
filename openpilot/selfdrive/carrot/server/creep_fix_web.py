@@ -1593,6 +1593,7 @@ def main() -> None:
 
   cellular_status.start_background_sampler(30.0)
   ts_proxy = tailscale_web_proxy.start_background_proxy(target_port=7000, self_port=args.port)
+  funnel_proxy = tailscale_web_proxy.start_background_funnel_proxy(listen_port=7002, target_port=7000, self_port=args.port)
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
   print(f"[grt_config] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
   try:
@@ -1601,6 +1602,8 @@ def main() -> None:
     pass
   finally:
     server.server_close()
+    if funnel_proxy is not None:
+      funnel_proxy.stop()
     if ts_proxy is not None:
       ts_proxy.stop()
 

@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Private Tailscale-only HTTP + WebSocket reverse proxy for Carrot Web (:7000).
+"""Private Tailscale-only + auth-gated Funnel HTTP/WebSocket proxies for Carrot Web (:7000).
 
-Binds strictly to the tailscale0 IPv4 address (100.64.0.0/10), never 0.0.0.0 or Funnel,
-and rewrites Host/Origin/Referer/CSP/Location headers so carrot-web's strict origin and
-Content-Security-Policy checks pass seamlessly over Tailscale.
+1. Tailscale-only proxy: binds strictly to tailscale0 IPv4 (100.64.0.0/10):7000.
+2. Funnel proxy: binds strictly to 127.0.0.1:7002 (exposed via `tailscale funnel --https=8443`),
+   requiring either `Authorization: Bearer <agent_api_token>` or an HMAC-signed `HttpOnly; Secure`
+   session cookie (`grt_cw_session`) minted via `POST /__grt_auth`.
 """
 
 from __future__ import annotations
 
+try:
+  import fcntl
+except ImportError:  # pragma: no cover - Windows unit tests
+  fcntl = None  # type: ignore[assignment]
+import hashlib
+import hmac
 import ipaddress
 import os
 import re
@@ -41,6 +48,85 @@ _MAX_REQ_BODY = 32 * 1024 * 1024
 _WS_IDLE_TIMEOUT_S = 300.0
 _UPSTREAM_TIMEOUT_S = 30.0
 _POLL_INTERVAL_S = 5.0
+_SESSION_COOKIE_NAME = "grt_cw_session"
+_SESSION_TTL_S = 30 * 24 * 3600
+_KEY_FILE_PATH = os.environ.get(
+  "CARROT_API_TOKEN_PATH",
+  os.path.join(os.environ.get("CARROT_DATA_DIR", "/data/carrot"), "state", "agent_api_token"),
+)
+_MIN_KEY_LEN = 24
+_KEY_CACHE_LOCK = threading.Lock()
+_KEY_CACHE: dict[str, object] = {"mtime": None, "size": None, "val": ""}
+
+
+def _load_device_key() -> str:
+  with _KEY_CACHE_LOCK:
+    try:
+      st = os.stat(_KEY_FILE_PATH)
+    except OSError:
+      _KEY_CACHE.update({"mtime": None, "size": None, "val": ""})
+      return ""
+    if _KEY_CACHE["mtime"] == st.st_mtime_ns and _KEY_CACHE["size"] == st.st_size:
+      return str(_KEY_CACHE["val"])
+    try:
+      with open(_KEY_FILE_PATH, "r", encoding="utf-8") as f:
+        val = f.read().strip()
+    except OSError:
+      return ""
+    if len(val) < _MIN_KEY_LEN:
+      val = ""
+    _KEY_CACHE.update({"mtime": st.st_mtime_ns, "size": st.st_size, "val": val})
+    return val
+
+
+def _sign_session(key_val: str, exp_ts: int) -> str:
+  msg = f"{_SESSION_COOKIE_NAME}:{exp_ts}".encode("utf-8")
+  sig = hmac.new(key_val.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+  return f"{exp_ts}.{sig}"
+
+
+def mint_session_cookie(key_val: str, now: float | None = None, ttl_s: int = _SESSION_TTL_S) -> str:
+  ts_now = int(time.time() if now is None else now)
+  exp_ts = ts_now + max(60, int(ttl_s))
+  signed = _sign_session(key_val, exp_ts)
+  return f"{_SESSION_COOKIE_NAME}={signed}; Path=/; Max-Age={int(ttl_s)}; HttpOnly; Secure; SameSite=Lax"
+
+
+def _extract_cookie(cookie_hdr: str, target_name: str) -> str:
+  if not cookie_hdr:
+    return ""
+  for chunk in cookie_hdr.split(";"):
+    part = chunk.strip()
+    if "=" not in part:
+      continue
+    k, v = part.split("=", 1)
+    if k.strip() == target_name:
+      return v.strip()
+  return ""
+
+
+def verify_auth(headers: list[tuple[str, str]], key_val: str, now: float | None = None) -> tuple[bool, bool]:
+  """Return (authorized, bearer_matched) checking Bearer header or signed session cookie."""
+  if not key_val:
+    return False, False
+  auth_hdr = _get_header(headers, "authorization").strip()
+  if auth_hdr:
+    parts = auth_hdr.split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+      provided = parts[1].strip()
+      if provided and hmac.compare_digest(provided.encode("utf-8"), key_val.encode("utf-8")):
+        return True, True
+  cookie_val = _extract_cookie(_get_header(headers, "cookie"), _SESSION_COOKIE_NAME)
+  if cookie_val and "." in cookie_val:
+    exp_s, sig = cookie_val.split(".", 1)
+    if exp_s.isdigit() and sig:
+      ts_now = int(time.time() if now is None else now)
+      exp_ts = int(exp_s)
+      if exp_ts > ts_now:
+        expected = _sign_session(key_val, exp_ts)
+        if hmac.compare_digest(cookie_val.encode("utf-8"), expected.encode("utf-8")):
+          return True, False
+  return False, False
 
 
 def _is_tailscale_ipv4(ip_str: str) -> bool:
@@ -53,11 +139,8 @@ def _is_tailscale_ipv4(ip_str: str) -> bool:
 
 def detect_tailscale_ipv4(interface: str = "tailscale0") -> str | None:
   """Return the IPv4 address assigned to tailscale0 (within 100.64.0.0/10), or None."""
-  # Fast path via SIOCGIFADDR on Linux
-  if sys.platform.startswith("linux"):
+  if sys.platform.startswith("linux") and fcntl is not None:
     try:
-      import fcntl
-
       s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
       try:
         ifreq = struct.pack("256s", interface[:15].encode("ascii"))
@@ -70,7 +153,6 @@ def detect_tailscale_ipv4(interface: str = "tailscale0") -> str | None:
     except OSError:
       pass
 
-  # Fallback via `ip` CLI
   try:
     proc = subprocess.run(
       ["ip", "-4", "-o", "addr", "show", "dev", interface],
@@ -138,12 +220,14 @@ def _split_host_port(host_hdr: str) -> tuple[str, str]:
   return raw.lower(), ""
 
 
-def is_allowed_client_host(host_hdr: str, ts_ip: str) -> bool:
+def is_allowed_client_host(host_hdr: str, ts_ip: str, allow_loopback: bool = False) -> bool:
   host, port = _split_host_port(host_hdr)
   if not host or not _SAFE_HOST_RE.match(host):
     return False
   if port and not port.isdigit():
     return False
+  if allow_loopback and host in ("127.0.0.1", "localhost"):
+    return True
   return host == ts_ip or host.endswith(".ts.net")
 
 
@@ -157,10 +241,22 @@ def _origin_matches_host(origin_val: str, client_host_hdr: str) -> bool:
   c_host, c_port = _split_host_port(client_host_hdr)
   if o_host != c_host:
     return False
-  # Allow exact port match, or omitted default port matching scheme
   eff_o_port = o_port or ("443" if parsed.scheme == "https" else "80")
   eff_c_port = c_port or eff_o_port
   return eff_o_port == eff_c_port
+
+
+def _strip_session_cookie(cookie_hdr: str) -> str:
+  kept = []
+  for chunk in cookie_hdr.split(";"):
+    part = chunk.strip()
+    if not part:
+      continue
+    k = part.split("=", 1)[0].strip() if "=" in part else part
+    if k == _SESSION_COOKIE_NAME:
+      continue
+    kept.append(part)
+  return "; ".join(kept)
 
 
 def rewrite_request_headers(
@@ -169,9 +265,11 @@ def rewrite_request_headers(
   client_host: str,
   ts_ip: str,
   is_upgrade: bool,
+  allow_loopback: bool = False,
+  strip_auth_cookie: bool = False,
 ) -> list[tuple[str, str]]:
   """Validate Host/Origin and rewrite them to upstream_host for carrot-web."""
-  if not is_allowed_client_host(client_host, ts_ip):
+  if not is_allowed_client_host(client_host, ts_ip, allow_loopback=allow_loopback):
     raise PermissionError(f"disallowed host header: {client_host!r}")
 
   out: list[tuple[str, str]] = []
@@ -179,6 +277,13 @@ def rewrite_request_headers(
   for name, value in headers:
     lname = name.lower()
     if lname in _STRIP_FORWARD_HEADERS:
+      continue
+    if strip_auth_cookie and lname == "authorization":
+      continue
+    if strip_auth_cookie and lname == "cookie":
+      cleaned = _strip_session_cookie(value)
+      if cleaned:
+        out.append(("Cookie", cleaned))
       continue
     if lname == "host":
       out.append(("Host", upstream_host))
@@ -211,23 +316,26 @@ def rewrite_response_headers(
   upstream_host: str,
   client_host: str,
   is_upgrade: bool,
+  is_https: bool = False,
 ) -> list[tuple[str, str]]:
   """Rewrite CSP ws://.../http://... and Location headers back to client_host."""
   up_esc = re.escape(upstream_host)
   csp_re = re.compile(rf"(wss?|https?)://{up_esc}(?=[;\s,'\"/]|$)", re.IGNORECASE)
+  ws_scheme = "wss" if is_https else "ws"
+  http_scheme = "https" if is_https else "http"
   out: list[tuple[str, str]] = []
   for name, value in headers:
     lname = name.lower()
     if lname in ("content-security-policy", "content-security-policy-report-only"):
       def _repl(match: re.Match[str]) -> str:
         scheme = match.group(1).lower()
-        new_scheme = "ws" if scheme in ("ws", "wss") else "http"
+        new_scheme = ws_scheme if scheme in ("ws", "wss") else http_scheme
         return f"{new_scheme}://{client_host}"
       value = csp_re.sub(_repl, value)
     elif lname == "location":
       parsed = urllib.parse.urlsplit(value.strip())
       if parsed.scheme in ("http", "https") and parsed.netloc.lower() == upstream_host.lower():
-        value = urllib.parse.urlunsplit(("http", client_host, parsed.path, parsed.query, parsed.fragment))
+        value = urllib.parse.urlunsplit((http_scheme, client_host, parsed.path, parsed.query, parsed.fragment))
     elif not is_upgrade and lname in ("connection", "keep-alive", "proxy-connection"):
       continue
     out.append((name, value))
@@ -273,18 +381,33 @@ def _get_header(headers: list[tuple[str, str]], target: str) -> str:
   return ""
 
 
-def _send_simple_error(sock: socket.socket, status: int, reason: str, message: str) -> None:
-  body = (message + "\n").encode("utf-8")
-  resp = (
-    f"HTTP/1.1 {status} {reason}\r\n"
-    f"Content-Type: text/plain; charset=utf-8\r\n"
-    f"Content-Length: {len(body)}\r\n"
-    f"Connection: close\r\n\r\n"
-  ).encode("ascii") + body
+def _send_simple_response(
+  sock: socket.socket,
+  status: int,
+  reason: str,
+  body_bytes: bytes,
+  content_type: str = "text/plain; charset=utf-8",
+  extra_headers: list[tuple[str, str]] | None = None,
+) -> None:
+  lines = [
+    f"HTTP/1.1 {status} {reason}",
+    f"Content-Type: {content_type}",
+    f"Content-Length: {len(body_bytes)}",
+    "Cache-Control: no-store",
+    "Connection: close",
+  ]
+  for k, v in extra_headers or ():
+    lines.append(f"{k}: {v}")
+  raw = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body_bytes
   try:
-    sock.sendall(resp)
+    sock.sendall(raw)
   except OSError:
     pass
+
+
+def _send_simple_error(sock: socket.socket, status: int, reason: str, message: str) -> None:
+  extra = [("WWW-Authenticate", "Bearer")] if status == 401 else None
+  _send_simple_response(sock, status, reason, (message + "\n").encode("utf-8"), extra_headers=extra)
 
 
 def _relay_bidirectional(client: socket.socket, upstream: socket.socket, timeout_s: float = _WS_IDLE_TIMEOUT_S) -> None:
@@ -351,7 +474,6 @@ def _forward_request_body(
           return False
         buf.extend(chunk)
       if chunk_len == 0:
-        # Drain trailing CRLF / trailers through empty line
         if buf[line_end + 2:line_end + 4] == b"\r\n":
           upstream.sendall(bytes(buf[:line_end + 4]))
           return True
@@ -394,10 +516,20 @@ class _TailscaleProxyServer(socketserver.ThreadingTCPServer):
   allow_reuse_address = True
   daemon_threads = True
 
-  def __init__(self, server_address: tuple[str, int], target_port: int, self_port: int):
+  def __init__(
+    self,
+    server_address: tuple[str, int],
+    target_port: int,
+    self_port: int,
+    require_auth: bool = False,
+    force_https: bool = False,
+  ):
+    self.bind_ip = server_address[0]
     self.ts_ip = server_address[0]
     self.target_port = target_port
     self.self_port = self_port
+    self.require_auth = require_auth
+    self.force_https = force_https
     super().__init__(server_address, _TailscaleProxyHandler)
 
 
@@ -418,9 +550,42 @@ class _TailscaleProxyHandler(socketserver.BaseRequestHandler):
         _send_simple_error(client, 400, "Bad Request", "Malformed HTTP request line")
         return
       method, path, version = parts
-      client_host = _get_header(req_headers, "host").strip()
-      if not client_host:
-        client_host = f"{srv.ts_ip}:{srv.target_port}"
+      req_path_only = urllib.parse.urlsplit(path).path
+      client_host = _get_header(req_headers, "host").strip() or f"{srv.bind_ip}:{srv.target_port}"
+
+      is_https = srv.force_https or _get_header(req_headers, "x-forwarded-proto").strip().lower() == "https" or bool(
+        _get_header(req_headers, "tailscale-funnel-request").strip()
+      )
+
+      if srv.require_auth:
+        if not is_allowed_client_host(client_host, srv.ts_ip, allow_loopback=True):
+          _send_simple_error(client, 403, "Forbidden", "disallowed host header")
+          return
+        key_val = _load_device_key()
+        if not key_val:
+          _send_simple_error(client, 503, "Service Unavailable", "device auth key not configured")
+          return
+        ok_auth, bearer_ok = verify_auth(req_headers, key_val)
+        if req_path_only == "/__grt_auth":
+          if method.upper() != "POST":
+            _send_simple_error(client, 405, "Method Not Allowed", "POST required")
+            return
+          if not bearer_ok:
+            _send_simple_error(client, 401, "Unauthorized", "valid Bearer authentication required")
+            return
+          cookie_hdr = mint_session_cookie(key_val)
+          _send_simple_response(
+            client,
+            200,
+            "OK",
+            b'{"ok":true}\n',
+            content_type="application/json; charset=utf-8",
+            extra_headers=[("Set-Cookie", cookie_hdr)],
+          )
+          return
+        if not ok_auth:
+          _send_simple_error(client, 401, "Unauthorized", "authentication required")
+          return
 
       upgrade_hdr = _get_header(req_headers, "upgrade").strip().lower()
       conn_hdr = _get_header(req_headers, "connection").strip().lower()
@@ -429,7 +594,7 @@ class _TailscaleProxyHandler(socketserver.BaseRequestHandler):
       target = resolve_upstream_target(
         port=srv.target_port,
         self_port=srv.self_port,
-        exclude_ips={srv.ts_ip},
+        exclude_ips={srv.bind_ip},
       )
       if target is None:
         _send_simple_error(client, 502, "Bad Gateway", f"Upstream :{srv.target_port} is not listening")
@@ -444,6 +609,8 @@ class _TailscaleProxyHandler(socketserver.BaseRequestHandler):
           client_host=client_host,
           ts_ip=srv.ts_ip,
           is_upgrade=is_ws_req,
+          allow_loopback=srv.require_auth,
+          strip_auth_cookie=srv.require_auth,
         )
       except PermissionError as exc:
         _send_simple_error(client, 403, "Forbidden", str(exc))
@@ -480,6 +647,7 @@ class _TailscaleProxyHandler(socketserver.BaseRequestHandler):
         upstream_host=upstream_host,
         client_host=client_host,
         is_upgrade=is_switching,
+        is_https=is_https,
       )
       resp_out = [status_line]
       for k, v in rewritten_resp:
@@ -495,13 +663,11 @@ class _TailscaleProxyHandler(socketserver.BaseRequestHandler):
       if method.upper() == "HEAD" or status_code in (204, 304):
         return
 
-      # Stream remaining response verbatim (bounded by Content-Length when upstream kept alive after WS rejection)
       expected_len: int | None = None
       if is_ws_req:
         cl_resp = _get_header(resp_headers, "content-length").strip()
         if cl_resp.isdigit():
           expected_len = int(cl_resp)
-      sent_body = 0
       if expected_len is not None:
         sent_body = len(resp_extra)
         while sent_body < expected_len:
@@ -599,7 +765,53 @@ class TailscaleWebProxySupervisor:
     self._stop_server()
 
 
+class FunnelAuthProxy:
+  """Loopback-only authenticated HTTP/WS reverse proxy for Tailscale Funnel (:8443 -> :7002 -> :7000)."""
+
+  def __init__(self, listen_host: str = "127.0.0.1", listen_port: int = 7002, target_port: int = 7000, self_port: int = 7001):
+    self.listen_host = listen_host
+    self.listen_port = listen_port
+    self.target_port = target_port
+    self.self_port = self_port
+    self._server: _TailscaleProxyServer | None = None
+    self._thread: threading.Thread | None = None
+
+  def start(self) -> None:
+    if self._server is not None:
+      return
+    srv = _TailscaleProxyServer(
+      (self.listen_host, self.listen_port),
+      target_port=self.target_port,
+      self_port=self.self_port,
+      require_auth=True,
+      force_https=True,
+    )
+    thr = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
+    thr.start()
+    self._server = srv
+    self._thread = thr
+    print(f"[funnel_web_proxy] listening strictly on {self.listen_host}:{self.listen_port} (auth+cookie) -> dynamic :{self.target_port}", flush=True)
+
+  def stop(self) -> None:
+    srv = self._server
+    thr = self._thread
+    self._server = None
+    self._thread = None
+    if srv is not None:
+      try:
+        srv.shutdown()
+      except Exception:
+        pass
+      try:
+        srv.server_close()
+      except Exception:
+        pass
+    if thr is not None and thr.is_alive():
+      thr.join(timeout=2.0)
+
+
 _GLOBAL_SUPERVISOR: TailscaleWebProxySupervisor | None = None
+_GLOBAL_FUNNEL_PROXY: FunnelAuthProxy | None = None
 
 
 def start_background_proxy(target_port: int = 7000, self_port: int = 7001) -> TailscaleWebProxySupervisor | None:
@@ -612,3 +824,19 @@ def start_background_proxy(target_port: int = 7000, self_port: int = 7001) -> Ta
   sup.start()
   _GLOBAL_SUPERVISOR = sup
   return sup
+
+
+def start_background_funnel_proxy(listen_port: int = 7002, target_port: int = 7000, self_port: int = 7001) -> FunnelAuthProxy | None:
+  global _GLOBAL_FUNNEL_PROXY
+  if os.environ.get("GRT_FUNNEL_WEB_PROXY", "1").strip().lower() in ("0", "false", "no", "off"):
+    return None
+  if _GLOBAL_FUNNEL_PROXY is not None:
+    return _GLOBAL_FUNNEL_PROXY
+  proxy = FunnelAuthProxy(listen_host="127.0.0.1", listen_port=listen_port, target_port=target_port, self_port=self_port)
+  try:
+    proxy.start()
+  except OSError as exc:
+    print(f"[funnel_web_proxy] WARN: failed to bind 127.0.0.1:{listen_port}: {exc}", flush=True)
+    return None
+  _GLOBAL_FUNNEL_PROXY = proxy
+  return proxy
