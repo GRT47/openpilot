@@ -24,6 +24,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
+import cellular_status
 import sound_preview
 from tailscale_manager import TailscaleManager
 import wifi_metered
@@ -960,6 +961,12 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
+    if path == "/api/cellular":
+      try:
+        self._send_json({"ok": True, **cellular_status.get_cellular_state()})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
     if path.startswith("/api/sound/file/"):
       fname = urllib.parse.unquote(path[len("/api/sound/file/"):])
       wav_path = sound_preview.resolve_wav_path(fname)
@@ -1271,6 +1278,31 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_json({"ok": True})
       return
 
+    if path == "/api/cellular/config":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        ok, msg, state = cellular_status.update_cellular_config(body)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
+      return
+
+    if path == "/api/cellular/reset":
+      body = self._read_json_body()
+      if body is None:
+        return
+      scope = str(body.get("scope") or "cycle")
+      try:
+        ok, msg, state = cellular_status.reset_cellular_usage(scope)
+      except OSError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        return
+      self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
+      return
+
     self.send_error(404, "Not Found")
 
 
@@ -1288,6 +1320,7 @@ def main() -> None:
     except OSError as exc:
       print(f"[grt_config] WARNING: failed to auto-issue api token: {exc}", flush=True)
 
+  cellular_status.start_background_sampler(30.0)
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
   print(f"[grt_config] serving {_WEB_HTML_PATH} on {args.host}:{args.port}", flush=True)
   try:
