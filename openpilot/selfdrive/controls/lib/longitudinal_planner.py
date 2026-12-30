@@ -108,6 +108,7 @@ class LongitudinalPlanner:
     self._tesla_traffic_status = None
     self._tesla_traffic_log_ns = 0
     self.turn_limit = TurnLimitSpeedLimiter()
+    self._turn_limit_cap_kph = None
 
   def update_tesla_traffic_stop(self, sm, carrot, reset_state, now=None):
     if self.tesla_traffic_stop is None:
@@ -231,6 +232,8 @@ class LongitudinalPlanner:
       steering_pressed=bool(sm['carState'].steeringPressed),
       dt=self.dt,
     )
+    turn_limit_cap = v_cruise if self.turn_limit.active else None
+    self._turn_limit_cap_kph = (turn_limit_cap * CV.MS_TO_KPH) if turn_limit_cap is not None else None
     if tl_event == "enter":
       cloudlog.info(f"TurnLimit enter: v_ego={v_ego * 3.6:.1f}kph cap={v_cruise * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg out={tl_out:.2f} sat={tl_sat}")
     elif tl_event == "exit":
@@ -359,6 +362,7 @@ class LongitudinalPlanner:
       ),
       lead_track_frames=lead_track_frames,
       measured_a_ego=sm['carState'].aEgo,
+      v_cruise_cap=turn_limit_cap,
       tesla_stop_distance=(
         max(0.0, self.tesla_traffic_decision.distance - STOP_BUFFER)
         if self.tesla_traffic_decision is not None and self.tesla_traffic_decision.active else None
@@ -640,7 +644,11 @@ class LongitudinalPlanner:
     longitudinalPlan.signalAssistAction = (1 if carrot.start_decision and carrot.start_decision.hold else
                                           2 if carrot.prepare_control_active or self._model_course_active else
                                           3 if carrot.signal_green_active else 0)
-    longitudinalPlan.cruiseTarget = self.v_cruise_kph
+    longitudinalPlan.cruiseTarget = (
+      min(self.v_cruise_kph, self._turn_limit_cap_kph)
+      if self._turn_limit_cap_kph is not None
+      else self.v_cruise_kph
+    )
     longitudinalPlan.cruiseCoastingTarget = self.coasting_target
     longitudinalPlan.cruiseCoastingPercent = self.coasting_percent
     longitudinalPlan.tFollow = float(self.mpc.t_follow)

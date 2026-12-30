@@ -419,7 +419,8 @@ class LongitudinalMpc:
              measured_a_ego=0.0,
              cutout_relief_enabled=False,
              tesla_stop_distance=None,
-             rolling_relief=0.0):
+             rolling_relief=0.0,
+             v_cruise_cap=None):
     tesla_stop_active = (tesla_stop_distance is not None and not reset_state
                          and math.isfinite(tesla_stop_distance) and 0 <= tesla_stop_distance < 255)
     if tesla_stop_active:
@@ -446,6 +447,8 @@ class LongitudinalMpc:
     else:
       v_cruise, stop_x = carrot.v_cruise, carrot.stop_dist
       mode = 'acc' if tesla_stop_active else carrot.mode
+    if v_cruise_cap is not None and math.isfinite(v_cruise_cap):
+      v_cruise = min(v_cruise, max(0.0, float(v_cruise_cap)))
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
