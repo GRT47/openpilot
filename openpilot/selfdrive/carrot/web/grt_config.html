@@ -840,15 +840,15 @@
 
     .top-tabs {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 4px;
       padding: 4px;
       background: var(--cw-bg-surface);
       border: 1px solid var(--cw-border-subtle);
       border-radius: var(--cw-radius-lg);
     }
-    @media (max-width: 520px) {
-      .top-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 600px) {
+      .top-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     .top-tab {
       height: 40px;
@@ -957,6 +957,7 @@
       <button type="button" class="top-tab" id="tab-btn-lane" role="tab" aria-selected="false">차선 보정</button>
       <button type="button" class="top-tab" id="tab-btn-steer" role="tab" aria-selected="false">조향 · 회전</button>
       <button type="button" class="top-tab" id="tab-btn-cutin" role="tab" aria-selected="false">끼어들기</button>
+      <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">Tailscale</button>
     </nav>
 
     <div id="panel-creep" class="tab-panel" style="display:grid; gap:22px;">
@@ -1500,6 +1501,129 @@
         </div>
       </section>
     </div>
+
+    <div id="panel-tailscale" class="tab-panel" hidden style="display:grid; gap:22px;">
+      <section class="section">
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <div class="meta-cell__label">연결 상태</div>
+            <div class="meta-cell__value" id="ts-state">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">Tailscale IP</div>
+            <div class="meta-cell__value" id="ts-ip">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">호스트명</div>
+            <div class="meta-cell__value" id="ts-hostname-val">-</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-cell__label">버전</div>
+            <div class="meta-cell__value" id="ts-version">-</div>
+          </div>
+        </div>
+        <div class="banner" id="ts-message-banner" hidden></div>
+        <div class="banner warn" id="ts-error-banner" hidden></div>
+        <div class="banner" id="ts-auth-banner" hidden>
+          <strong>브라우저 인증 대기 중:</strong> 아래 버튼을 눌러 Tailscale에서 이 기기를 승인하면 자동으로 연결됩니다.<br />
+          <div class="util-row" style="margin-top:10px;">
+            <a class="btn btn-primary" id="ts-auth-link" href="#" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;text-decoration:none;">Tailscale 로그인 열기 ↗</a>
+            <button type="button" class="btn" id="btn-ts-copy-auth">링크 복사</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="lb-group lb-group--auto" id="ts-install-card">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">1. Tailscale 설치</h2>
+            <span class="lb-group__tag lb-group__tag--auto">/data/tailscale</span>
+          </div>
+          <span class="section__hint">OS 업데이트 후에도 유지됨</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <p class="row-desc">
+              기기 루트(<code>/</code>) 공간이 부족하므로 공식 ARM64 바이너리를 <strong><code>/data/tailscale/bin</code></strong>에 SHA-256 무결성 검증 후 설치합니다.
+              로그인 상태도 <code>/data/tailscale/state</code>에 영구 저장됩니다.
+            </p>
+            <div class="util-row" style="margin-top:12px;">
+              <button type="button" class="btn btn-primary" id="btn-ts-install">Tailscale 설치</button>
+              <button type="button" class="btn" id="btn-ts-refresh-top">상태 새로고침</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="lb-group lb-group--single" id="ts-control-card" hidden>
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">Tailscale 연결 관리</h2>
+            <span class="lb-group__tag lb-group__tag--single">LTE · Wi-Fi 자동 전환</span>
+          </div>
+          <span class="section__hint" id="ts-auto-hint">재부팅 자동 시작: -</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <label class="row-title" for="ts-input-hostname">기기 이름 (호스트명, 선택)</label>
+            <p class="row-desc">Tailscale 관리 화면에 표시될 이름입니다. 영문·숫자·하이픈(<code>-</code>)만 사용하세요.</p>
+            <input type="text" id="ts-input-hostname" maxlength="63" placeholder="예: grt-niro-ev" style="margin-top:8px;width:100%;max-width:340px;height:40px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13.5px;" />
+          </div>
+          <div class="setting-row">
+            <label class="row-title" for="ts-input-authkey">Auth Key (선택 · 비우면 브라우저 로그인)</label>
+            <p class="row-desc">
+              비워두고 <strong>연결 / 로그인 링크 받기</strong>를 누르면 브라우저 승인 링크가 표시됩니다. (권장)<br />
+              Auth Key를 입력한 경우에도 디스크·로그·화면에 저장되지 않고 1회 연결에만 사용됩니다.
+            </p>
+            <input type="password" id="ts-input-authkey" autocomplete="off" spellcheck="false" placeholder="tskey-auth-... (선택)" style="margin-top:8px;width:100%;max-width:420px;height:40px;padding:0 12px;border-radius:var(--cw-radius-md);border:1px solid var(--cw-border-default);background:var(--cw-bg-inset);color:var(--cw-fg-default);font-family:var(--cw-mono);font-size:13.5px;" />
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">Tailscale SSH 허용<span class="row-key">--ssh</span></div>
+              <p class="row-desc">Tailscale ACL을 통해 별도 키 없이 SSH 접속을 허용합니다.</p>
+            </div>
+            <label class="switch" aria-label="Tailscale SSH 허용">
+              <input type="checkbox" id="sw-ts-ssh" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">Subnet 경로 수락<span class="row-key">--accept-routes</span></div>
+              <p class="row-desc">다른 Tailscale 기기가 광고하는 내부 네트워크 경로를 받아옵니다.</p>
+            </div>
+            <label class="switch" aria-label="Subnet 경로 수락">
+              <input type="checkbox" id="sw-ts-routes" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div class="util-row">
+              <button type="button" class="btn btn-primary" id="btn-ts-up">연결 / 로그인 링크 받기</button>
+              <button type="button" class="btn" id="btn-ts-down">연결 끊기</button>
+              <button type="button" class="btn btn-danger" id="btn-ts-logout">로그아웃</button>
+              <button type="button" class="btn" id="btn-ts-refresh">상태 새로고침</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="ts-access-card" hidden>
+        <div class="section__header">
+          <h2 class="section__title">원격 접속 주소</h2>
+          <span class="section__hint" id="ts-dns-val">-</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <p class="row-desc" id="ts-access-summary">-</p>
+            <div class="util-row" style="margin-top:10px;">
+              <button type="button" class="btn" id="btn-ts-copy-ip">IP 복사</button>
+              <button type="button" class="btn" id="btn-ts-copy-ssh">SSH 명령 복사</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <div class="savebar">
@@ -1711,6 +1835,7 @@
       if (tab === "lane") return ["lane"];
       if (tab === "steer") return ["steer", "steer_delta", "turn_limit"];
       if (tab === "cutin") return ["cutin"];
+      if (tab === "tailscale") return [];
       return ["creep"];
     }
 
@@ -2692,6 +2817,12 @@
     updateDirtyUi = function () {
       const el = document.getElementById("dirty-label");
       const saveBtn = document.getElementById("btn-save");
+      if (activeTab === "tailscale") {
+        el.className = "dirty-label ok";
+        el.textContent = "Tailscale 상태 제어 · 즉시 실행";
+        if (saveBtn) saveBtn.hidden = true;
+        return;
+      }
       const names = channelNamesForTab(activeTab);
       const states = names.map((n) => autoSaveState[n]);
       const errEntry = states.find((s) => s.error);
@@ -2729,25 +2860,34 @@
     };
 
     function switchTab(tab) {
-      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin") ? tab : "creep";
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "tailscale") ? tab : "creep";
       const isLane = activeTab === "lane";
       const isSteer = activeTab === "steer";
       const isCutin = activeTab === "cutin";
+      const isTailscale = activeTab === "tailscale";
       const isCreep = activeTab === "creep";
       document.getElementById("panel-creep").hidden = !isCreep;
       document.getElementById("panel-lane").hidden = !isLane;
       document.getElementById("panel-steer").hidden = !isSteer;
       document.getElementById("panel-cutin").hidden = !isCutin;
+      document.getElementById("panel-tailscale").hidden = !isTailscale;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
       document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
       document.getElementById("tab-btn-cutin").classList.toggle("active", isCutin);
+      document.getElementById("tab-btn-tailscale").classList.toggle("active", isTailscale);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
       document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
       document.getElementById("tab-btn-cutin").setAttribute("aria-selected", String(isCutin));
+      document.getElementById("tab-btn-tailscale").setAttribute("aria-selected", String(isTailscale));
       try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
+      if (isTailscale) {
+        loadTailscale();
+      } else {
+        stopTsPoll();
+      }
     }
 
     function lbFmtVal(spec, raw) {
@@ -3631,6 +3771,199 @@
     document.getElementById("tab-btn-lane").addEventListener("click", () => switchTab("lane"));
     document.getElementById("tab-btn-steer").addEventListener("click", () => switchTab("steer"));
     document.getElementById("tab-btn-cutin").addEventListener("click", () => switchTab("cutin"));
+    document.getElementById("tab-btn-tailscale").addEventListener("click", () => switchTab("tailscale"));
+
+    // --- Tailscale tab ---
+    let tsState = null;
+    let tsPollTimer = null;
+
+    const TS_STATE_LABEL = {
+      NotInstalled: "미설치",
+      NotRunning: "데몬 꺼짐",
+      NoState: "준비 중",
+      NeedsLogin: "로그인 필요",
+      NeedsMachineAuth: "승인 대기",
+      Starting: "연결 중...",
+      Running: "연결됨",
+      Stopped: "연결 끊김",
+    };
+
+    function stopTsPoll() {
+      if (tsPollTimer) {
+        clearTimeout(tsPollTimer);
+        tsPollTimer = null;
+      }
+    }
+
+    function scheduleTsPoll(ms = 2000) {
+      stopTsPoll();
+      if (activeTab !== "tailscale") return;
+      tsPollTimer = setTimeout(() => loadTailscale(true), ms);
+    }
+
+    async function copyPlainText(text, label) {
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {}
+      }
+      if (!ok) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+      showToast(ok ? `${label} 복사 완료` : "복사 실패", !ok);
+    }
+
+    function renderTailscale(data) {
+      tsState = data;
+      const installed = !!data.installed;
+      const busy = !!data.busy;
+      const stateKey = data.backend_state || "Unknown";
+      const ips = Array.isArray(data.tailscale_ips) ? data.tailscale_ips : [];
+      const ip4 = ips.find((x) => !x.includes(":")) || ips[0] || "";
+
+      document.getElementById("ts-state").textContent = busy
+        ? `작업 중 (${data.action || "..."})`
+        : (TS_STATE_LABEL[stateKey] || stateKey);
+      document.getElementById("ts-ip").textContent = ip4 || "-";
+      document.getElementById("ts-hostname-val").textContent = data.hostname || "-";
+      document.getElementById("ts-version").textContent = data.version || "-";
+      document.getElementById("ts-auto-hint").textContent = `재부팅 자동 시작: ${data.auto_start ? "켜짐" : "꺼짐"}`;
+
+      const hnInput = document.getElementById("ts-input-hostname");
+      if (hnInput && !hnInput.dataset.touched && data.hostname) {
+        hnInput.value = data.hostname;
+      }
+
+      document.getElementById("ts-install-card").hidden = installed;
+      document.getElementById("ts-control-card").hidden = !installed;
+
+      const msgBanner = document.getElementById("ts-message-banner");
+      if (data.message) {
+        msgBanner.textContent = data.message;
+        msgBanner.hidden = false;
+      } else {
+        msgBanner.hidden = true;
+      }
+
+      const errBanner = document.getElementById("ts-error-banner");
+      if (data.error) {
+        errBanner.textContent = data.error;
+        errBanner.hidden = false;
+      } else {
+        errBanner.hidden = true;
+      }
+
+      const authBanner = document.getElementById("ts-auth-banner");
+      const authLink = document.getElementById("ts-auth-link");
+      if (data.auth_url) {
+        authLink.href = data.auth_url;
+        authBanner.hidden = false;
+      } else {
+        authBanner.hidden = true;
+      }
+
+      const accessCard = document.getElementById("ts-access-card");
+      if (stateKey === "Running" && ip4) {
+        document.getElementById("ts-dns-val").textContent = data.dns_name || data.tailnet || "-";
+        document.getElementById("ts-access-summary").textContent =
+          `Carrot Web: http://${ip4}:7000  |  GRT Config: http://${ip4}:7001  |  SSH: ssh comma@${ip4}`;
+        accessCard.hidden = false;
+      } else {
+        accessCard.hidden = true;
+      }
+
+      ["btn-ts-install", "btn-ts-up", "btn-ts-down", "btn-ts-logout"].forEach((id) => {
+        const b = document.getElementById(id);
+        if (b) b.disabled = busy;
+      });
+      const downBtn = document.getElementById("btn-ts-down");
+      if (downBtn) downBtn.disabled = busy || stateKey !== "Running";
+
+      const needPoll = busy || !!data.auth_url || stateKey === "Starting" || stateKey === "NoState";
+      if (needPoll) scheduleTsPoll(2000);
+      else stopTsPoll();
+    }
+
+    async function loadTailscale(silent = false) {
+      try {
+        const res = await fetch("/api/tailscale", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        renderTailscale(data);
+      } catch (err) {
+        if (!silent) showToast(`Tailscale 상태 조회 실패: ${err.message}`, true);
+        stopTsPoll();
+      }
+    }
+
+    async function postTailscale(endpoint, body = null, okMsg = "") {
+      try {
+        const opts = { method: "POST" };
+        if (body !== null) {
+          opts.headers = { "Content-Type": "application/json" };
+          opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(endpoint, opts);
+        const data = await res.json();
+        if (data && typeof data.installed === "boolean") renderTailscale(data);
+        if (!res.ok || !data.ok) {
+          showToast(data.notice || data.error || `HTTP ${res.status}`, true);
+          return;
+        }
+        if (okMsg || data.notice) showToast(okMsg || data.notice);
+      } catch (err) {
+        showToast(`요청 실패: ${err.message}`, true);
+      }
+    }
+
+    document.getElementById("ts-input-hostname").addEventListener("input", (e) => {
+      e.target.dataset.touched = "1";
+    });
+    document.getElementById("btn-ts-install").addEventListener("click", () => {
+      postTailscale("/api/tailscale/install", {}, "Tailscale 설치를 시작했습니다.");
+    });
+    document.getElementById("btn-ts-up").addEventListener("click", () => {
+      const keyInput = document.getElementById("ts-input-authkey");
+      const body = {
+        hostname: document.getElementById("ts-input-hostname").value.trim(),
+        auth_key: keyInput.value.trim(),
+        ssh: document.getElementById("sw-ts-ssh").checked,
+        accept_routes: document.getElementById("sw-ts-routes").checked,
+      };
+      keyInput.value = "";
+      postTailscale("/api/tailscale/up", body, "Tailscale 연결을 시작했습니다.");
+    });
+    document.getElementById("btn-ts-down").addEventListener("click", () => {
+      postTailscale("/api/tailscale/down", {}, "Tailscale 연결을 끊었습니다.");
+    });
+    document.getElementById("btn-ts-logout").addEventListener("click", () => {
+      if (!window.confirm("Tailscale에서 로그아웃할까요? 다시 연결하려면 재로그인이 필요합니다.")) return;
+      postTailscale("/api/tailscale/logout", {}, "Tailscale에서 로그아웃했습니다.");
+    });
+    document.getElementById("btn-ts-refresh").addEventListener("click", () => loadTailscale());
+    document.getElementById("btn-ts-refresh-top").addEventListener("click", () => loadTailscale());
+    document.getElementById("btn-ts-copy-auth").addEventListener("click", () => {
+      if (tsState && tsState.auth_url) copyPlainText(tsState.auth_url, "로그인 링크");
+    });
+    document.getElementById("btn-ts-copy-ip").addEventListener("click", () => {
+      const ip4 = tsState && Array.isArray(tsState.tailscale_ips)
+        ? (tsState.tailscale_ips.find((x) => !x.includes(":")) || tsState.tailscale_ips[0] || "")
+        : "";
+      if (ip4) copyPlainText(ip4, "Tailscale IP");
+    });
+    document.getElementById("btn-ts-copy-ssh").addEventListener("click", () => {
+      const ip4 = tsState && Array.isArray(tsState.tailscale_ips)
+        ? (tsState.tailscale_ips.find((x) => !x.includes(":")) || tsState.tailscale_ips[0] || "")
+        : "";
+      if (ip4) copyPlainText(`ssh comma@${ip4}`, "SSH 명령");
+    });
     document.getElementById("sw-ci-enabled").addEventListener("change", (e) => {
       ciState.config.enabled = e.target.checked;
       renderCiMeta();
@@ -3785,6 +4118,7 @@
       if (activeTab === "lane") await loadLaneBias();
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
+      else if (activeTab === "tailscale") await loadTailscale();
       else await loadFromDevice();
       updateDirtyUi();
     });
@@ -3797,10 +4131,12 @@
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
+    else if (window.location.hash === "#tailscale") switchTab("tailscale");
     loadFromDevice();
     loadLaneBias();
     reloadSteerTab();
     loadCutIn();
+    loadTailscale(true);
   </script>
 </body>
 </html>

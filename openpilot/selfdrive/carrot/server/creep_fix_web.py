@@ -17,6 +17,11 @@ import urllib.parse
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_THIS_DIR)
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
+if _THIS_DIR not in sys.path:
+  sys.path.insert(0, _THIS_DIR)
+from tailscale_manager import TailscaleManager
+
+_TAILSCALE = TailscaleManager()
 _WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
 _PARAMS_PATH = os.path.join(
   os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
@@ -702,6 +707,9 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/tailscale":
+      self._send_json({"ok": True, **_TAILSCALE.get_status()})
+      return
     self.send_error(404, "Not Found")
 
   def _read_json_body(self) -> dict | None:
@@ -886,6 +894,30 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "config": cfg, "config_path": _TURN_LIMIT_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/tailscale/install":
+      ok, msg = _TAILSCALE.start_install()
+      self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 409)
+      return
+
+    if path == "/api/tailscale/up":
+      body = self._read_json_body()
+      if body is None:
+        return
+      ok, msg = _TAILSCALE.start_up(body)
+      status = 200 if ok else (409 if "진행 중" in msg else 400)
+      self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=status)
+      return
+
+    if path == "/api/tailscale/down":
+      ok, msg = _TAILSCALE.down()
+      self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 500)
+      return
+
+    if path == "/api/tailscale/logout":
+      ok, msg = _TAILSCALE.logout()
+      self._send_json({"ok": ok, "notice": msg, **_TAILSCALE.get_status()}, status=200 if ok else 500)
       return
 
     self.send_error(404, "Not Found")

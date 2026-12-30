@@ -8,6 +8,17 @@ LOCK_FILE="${CARROT_WEB_LOCK_FILE:-/tmp/carrot_web_watchdog.lock}"
 PORT="${CARROT_WEB_PORT:-7000}"
 RESTART_DELAY="${CARROT_WEB_RESTART_DELAY:-2}"
 
+# Auto-start Tailscale daemon stored under /data/tailscale if the user enabled it.
+if [ -x /data/tailscale/bin/tailscaled ] && [ -f /data/tailscale/enabled ] && [ -f /data/tailscale/state/tailscaled.state ]; then
+  if ! pgrep -f '/data/tailscale/bin/tailscaled' >/dev/null 2>&1; then
+    if command -v flock >/dev/null 2>&1; then
+      nohup flock -n /tmp/carrot_tailscaled.lock sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
+    else
+      nohup sudo -n /data/tailscale/bin/tailscaled --state=/data/tailscale/state/tailscaled.state --socket=/data/tailscale/tailscaled.sock --port=41641 </dev/null >>/tmp/carrot_tailscaled.log 2>&1 9>&- &
+    fi
+  fi
+fi
+
 # Start the zero-dependency creep_fix live tuning sidecar (port 7001) so
 # /creep_fix works on every boot alongside Modern (Rust :7000) Carrot Web.
 CREEP_FIX_WEB_PORT="${CREEP_FIX_WEB_PORT:-7001}"
