@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -54,6 +55,31 @@ _TURN_LIMIT_CONFIG_PATH = os.path.join(
   "state",
   "turn_limit_config.json",
 )
+_API_TOKEN_PATH = os.environ.get(
+  "CARROT_API_TOKEN_PATH",
+  os.path.join(os.environ.get("CARROT_DATA_DIR", "/data/carrot"), "state", "agent_api_token"),
+)
+_MIN_API_TOKEN_LEN = 24
+_TOKEN_CACHE: dict[str, object] = {"mtime": None, "size": None, "token": ""}
+
+
+def _load_api_token() -> str:
+  try:
+    st = os.stat(_API_TOKEN_PATH)
+  except OSError:
+    _TOKEN_CACHE.update({"mtime": None, "size": None, "token": ""})
+    return ""
+  if _TOKEN_CACHE["mtime"] == st.st_mtime_ns and _TOKEN_CACHE["size"] == st.st_size:
+    return str(_TOKEN_CACHE["token"])
+  try:
+    with open(_API_TOKEN_PATH, "r", encoding="utf-8") as f:
+      tok = f.read().strip()
+  except OSError:
+    return ""
+  if len(tok) < _MIN_API_TOKEN_LEN:
+    tok = ""
+  _TOKEN_CACHE.update({"mtime": st.st_mtime_ns, "size": st.st_size, "token": tok})
+  return tok
 _MODELS_DIR = os.environ.get(
   "CARROT_BIG_MODEL_DIR",
   "/data/media/0/carrot/models" if os.path.exists("/TICI") else os.path.expanduser("~/.comma/models"),
@@ -589,14 +615,41 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
   def log_message(self, format, *args):
     pass
 
-  def _send_json(self, obj: dict, status: int = 200) -> None:
+  def _send_json(self, obj: dict, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
     self.send_response(status)
     self.send_header("Content-Type", "application/json; charset=utf-8")
     self.send_header("Content-Length", str(len(body)))
     self.send_header("Cache-Control", "no-store")
+    if extra_headers:
+      for k, v in extra_headers.items():
+        self.send_header(k, v)
     self.end_headers()
     self.wfile.write(body)
+
+  def _require_bearer_auth(self) -> bool:
+    expected = _load_api_token()
+    if not expected:
+      self._send_json({"ok": False, "error": "api token not configured"}, status=503)
+      return False
+    auth = self.headers.get("Authorization", "")
+    parts = auth.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+      self._send_json(
+        {"ok": False, "error": "unauthorized"},
+        status=401,
+        extra_headers={"WWW-Authenticate": "Bearer"},
+      )
+      return False
+    provided = parts[1].strip()
+    if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+      self._send_json(
+        {"ok": False, "error": "unauthorized"},
+        status=401,
+        extra_headers={"WWW-Authenticate": "Bearer"},
+      )
+      return False
+    return True
 
   def _send_html(self) -> None:
     if not os.path.isfile(_WEB_HTML_PATH):
@@ -621,6 +674,8 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       return
     if path in ("/", "/grt_config", "/grt_config/"):
       self._send_html()
+      return
+    if path.startswith("/api/") and not self._require_bearer_auth():
       return
     if path == "/api/creep_fix":
       saved, mtime = _read_saved()
@@ -743,6 +798,8 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
 
   def do_POST(self) -> None:
     path = urllib.parse.urlsplit(self.path).path
+    if not self._require_bearer_auth():
+      return
     if path == "/api/creep_fix/reset":
       params = normalize_params(DEFAULT_PARAMS)
       try:

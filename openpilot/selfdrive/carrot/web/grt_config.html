@@ -116,6 +116,12 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .appbar__right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
     .conn-badge {
       display: inline-flex;
       align-items: center;
@@ -1127,6 +1133,74 @@
       .model-row { grid-template-columns: 1fr; }
       .model-ctl { justify-content: flex-start; }
     }
+    .auth-modal[hidden] { display: none !important; }
+    .auth-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: rgba(8, 10, 14, 0.78);
+      backdrop-filter: blur(6px);
+    }
+    .auth-card {
+      width: min(440px, 100%);
+      padding: 20px;
+      border-radius: 14px;
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-surface);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      display: grid;
+      gap: 12px;
+    }
+    .auth-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--cw-fg-default);
+    }
+    .auth-desc {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--cw-fg-subtle);
+    }
+    .auth-cmd {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+      color: var(--cw-fg-default);
+      word-break: break-all;
+      user-select: all;
+    }
+    .auth-input {
+      width: 100%;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-default);
+      background: var(--cw-bg-inset);
+      color: var(--cw-fg-default);
+      font-family: var(--cw-mono);
+      font-size: 13px;
+      box-sizing: border-box;
+    }
+    .auth-err {
+      min-height: 16px;
+      font-size: 12px;
+      color: var(--cw-danger-fg);
+    }
+    .auth-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
@@ -1136,9 +1210,12 @@
         <a class="back-btn" id="home-link" href="/">← Carrot Web</a>
         <h1 class="appbar__title">GRT Config</h1>
       </div>
-      <div class="conn-badge" id="status-badge">
-        <span class="conn-dot"></span>
-        <span id="status-text">연결 중...</span>
+      <div class="appbar__right">
+        <button type="button" class="btn btn-sm" id="btn-api-key">API 키</button>
+        <div class="conn-badge" id="status-badge">
+          <span class="conn-dot"></span>
+          <span id="status-text">연결 중...</span>
+        </div>
       </div>
     </div>
   </header>
@@ -1889,7 +1966,98 @@
 
   <div class="toast" id="toast"></div>
 
+  <div class="auth-modal" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" hidden>
+    <form class="auth-card" id="auth-form">
+      <h2 class="auth-title" id="auth-modal-title">API 키 인증</h2>
+      <p class="auth-desc">
+        GRT Config API는 <code>Authorization: Bearer</code> 인증이 필요합니다. 기기에서 아래 명령으로 키를 확인해 입력해 주세요. (브라우저의 <code>localStorage</code>에 저장됩니다.)
+      </p>
+      <p class="auth-cmd">ssh comma@192.168.1.124 'cat /data/carrot/state/agent_api_token'</p>
+      <input
+        type="password"
+        id="auth-key-input"
+        class="auth-input"
+        placeholder="Bearer API 키 붙여넣기"
+        autocomplete="off"
+        spellcheck="false"
+      >
+      <div class="auth-err" id="auth-err"></div>
+      <div class="auth-actions">
+        <button type="button" class="btn btn-sm" id="btn-auth-clear">키 지우기</button>
+        <button type="submit" class="btn btn-primary btn-sm" id="btn-auth-submit">확인 및 연결</button>
+      </div>
+    </form>
+  </div>
+
   <script>
+    const API_KEY_STORAGE = "grt_api_key";
+    const _origFetch = window.fetch.bind(window);
+    function getSavedApiKey() {
+      try {
+        return (localStorage.getItem(API_KEY_STORAGE) || "").trim();
+      } catch (_err) {
+        return "";
+      }
+    }
+    function setSavedApiKey(val) {
+      try {
+        const clean = (val || "").trim();
+        if (clean) localStorage.setItem(API_KEY_STORAGE, clean);
+        else localStorage.removeItem(API_KEY_STORAGE);
+      } catch (_err) {}
+    }
+    function isApiRequestUrl(rawUrl) {
+      try {
+        const parsed = new URL(String(rawUrl), window.location.href);
+        return parsed.origin === window.location.origin && parsed.pathname.startsWith("/api/");
+      } catch (_err) {
+        return String(rawUrl).startsWith("/api/");
+      }
+    }
+    function openAuthModal(message = "", focusInput = true) {
+      const modal = document.getElementById("auth-modal");
+      const errEl = document.getElementById("auth-err");
+      const input = document.getElementById("auth-key-input");
+      const badge = document.getElementById("status-badge");
+      const statusText = document.getElementById("status-text");
+      if (errEl) errEl.textContent = message || "";
+      if (badge) badge.className = "conn-badge err";
+      if (statusText) statusText.textContent = "인증 필요";
+      if (!modal) return;
+      const wasHidden = modal.hidden;
+      modal.hidden = false;
+      if (wasHidden && input) {
+        input.value = "";
+        if (focusInput) setTimeout(() => input.focus(), 20);
+      }
+    }
+    function closeAuthModal() {
+      const modal = document.getElementById("auth-modal");
+      const errEl = document.getElementById("auth-err");
+      if (errEl) errEl.textContent = "";
+      if (modal) modal.hidden = true;
+    }
+    window.fetch = async function (input, init) {
+      const rawUrl = (input && typeof input === "object" && "url" in input) ? input.url : input;
+      if (!isApiRequestUrl(rawUrl)) return _origFetch(input, init);
+      const key = getSavedApiKey();
+      let nextInit = init ? { ...init } : undefined;
+      if (key) {
+        const headers = new Headers(
+          (init && init.headers) || (input && typeof input === "object" && input.headers) || undefined
+        );
+        if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${key}`);
+        nextInit = { ...(nextInit || {}), headers };
+      }
+      const res = await _origFetch(input, nextInit);
+      if (res.status === 401) {
+        openAuthModal("API 키가 없거나 올바르지 않습니다.");
+      } else if (res.status === 503) {
+        openAuthModal("기기에 API 키 파일이 설정되지 않았습니다.");
+      }
+      return res;
+    };
+
     const CB_KEYS = new Set(["cb_split_kph", "cb_low_pct", "cb_high_pct"]);
 
     const FALLBACK_SPECS = [
@@ -4601,16 +4769,72 @@
     });
     window.addEventListener("pagehide", flushAllPendingKeepalive);
 
+    function loadAllTabs() {
+      loadFromDevice();
+      loadLaneBias();
+      reloadSteerTab();
+      loadCutIn();
+      loadTailscale(true);
+      loadWifiLocalOnly(true);
+    }
+
+    document.getElementById("btn-api-key").addEventListener("click", () => {
+      openAuthModal(getSavedApiKey() ? "저장된 API 키를 새 키로 교체할 수 있습니다." : "", true);
+    });
+    document.getElementById("btn-auth-clear").addEventListener("click", () => {
+      setSavedApiKey("");
+      const input = document.getElementById("auth-key-input");
+      if (input) input.value = "";
+      openAuthModal("저장된 API 키를 지웠습니다.", true);
+    });
+    document.getElementById("auth-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = document.getElementById("auth-key-input");
+      const errEl = document.getElementById("auth-err");
+      const submitBtn = document.getElementById("btn-auth-submit");
+      const candidate = (input ? input.value : "").trim();
+      if (!candidate) {
+        if (errEl) errEl.textContent = "API 키를 입력해 주세요.";
+        return;
+      }
+      if (submitBtn) submitBtn.disabled = true;
+      if (errEl) errEl.textContent = "";
+      try {
+        const res = await _origFetch("/api/tailscale", {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${candidate}` },
+        });
+        if (res.status === 401) {
+          if (errEl) errEl.textContent = "API 키가 올바르지 않습니다.";
+          return;
+        }
+        if (res.status === 503) {
+          if (errEl) errEl.textContent = "기기에 API 키 파일이 설정되지 않았습니다.";
+          return;
+        }
+        if (!res.ok) {
+          if (errEl) errEl.textContent = `연결 실패 (HTTP ${res.status})`;
+          return;
+        }
+        setSavedApiKey(candidate);
+        closeAuthModal();
+        loadAllTabs();
+      } catch (_err) {
+        if (errEl) errEl.textContent = "기기 연결에 실패했습니다.";
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
     if (window.location.hash === "#lane") switchTab("lane");
     else if (window.location.hash === "#steer") switchTab("steer");
     else if (window.location.hash === "#cutin") switchTab("cutin");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
-    loadFromDevice();
-    loadLaneBias();
-    reloadSteerTab();
-    loadCutIn();
-    loadTailscale(true);
-    loadWifiLocalOnly(true);
+    if (getSavedApiKey()) {
+      loadAllTabs();
+    } else {
+      openAuthModal("", true);
+    }
   </script>
 </body>
 </html>
