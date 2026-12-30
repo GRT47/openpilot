@@ -1371,12 +1371,40 @@
     }
     .cell-kpis {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      padding: 14px 16px 10px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      padding: 12px 16px;
+    }
+    .cell-kpis[hidden], .cell-bar-wrap[hidden], #cell-summary-body[hidden], .cell-sim-banner[hidden] {
+      display: none !important;
     }
     @media (max-width: 680px) {
-      .cell-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .cell-kpis { grid-template-columns: 1fr; }
+    }
+    .cell-sim-banner {
+      margin: 12px 16px;
+      padding: 10px 12px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid rgba(248, 113, 113, 0.42);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+      font-size: 13px;
+      font-weight: 650;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .cell-sim-banner[data-tone="warn"] {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fbbf24;
+    }
+    .cell-head-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
     .cell-kpi {
       padding: 10px 12px;
@@ -2245,68 +2273,96 @@
       <section class="lb-group lb-group--single" id="cellular-card">
         <div class="lb-group__head">
           <div class="lb-group__titlewrap">
-            <h2 class="lb-group__title">셀룰러 현황 (LTE)</h2>
+            <h2 class="lb-group__title">셀룰러 (LTE)</h2>
             <span class="ts-status-pill" id="cell-status-pill" data-tone="offline">
               <span class="ts-status-dot"></span>
               <span id="cell-status-text">확인 중...</span>
             </span>
           </div>
-          <span class="section__hint" id="cell-head-hint">-</span>
-        </div>
-        <div class="cell-kpis">
-          <div class="cell-kpi">
-            <div class="cell-kpi__label">전화번호</div>
-            <div class="cell-kpi__val">
-              <span id="cell-phone">-</span>
-              <button type="button" class="btn btn-sm" id="btn-cell-copy-phone" style="height:24px;padding:0 7px;font-size:11px;" hidden>복사</button>
-            </div>
-            <div class="cell-kpi__sub" id="cell-phone-src">-</div>
-          </div>
-          <div class="cell-kpi">
-            <div class="cell-kpi__label">데이터 잔여량</div>
-            <div class="cell-kpi__val" id="cell-remaining">-</div>
-            <div class="cell-kpi__sub" id="cell-remaining-sub">요금제 한도 미설정</div>
-          </div>
-          <div class="cell-kpi">
-            <div class="cell-kpi__label">이번 주기 누적</div>
-            <div class="cell-kpi__val" id="cell-cycle-used">-</div>
-            <div class="cell-kpi__sub" id="cell-cycle-sub">↓ - / ↑ -</div>
-          </div>
-          <div class="cell-kpi">
-            <div class="cell-kpi__label">신호 · 온도</div>
-            <div class="cell-kpi__val" id="cell-signal">-</div>
-            <div class="cell-kpi__sub" id="cell-signal-sub">-</div>
-          </div>
-        </div>
-        <div class="cell-bar-wrap">
-          <div class="cell-bar-head">
-            <span id="cell-cycle-range">주기: -</span>
-            <span id="cell-bar-pct">-</span>
-          </div>
-          <div class="cell-bar-track">
-            <div class="cell-bar-fill" id="cell-bar-fill" data-tone="unset"></div>
-          </div>
-        </div>
-        <div class="cell-counters">
-          <div>
-            <div class="cell-kpi__label">현재 세션 (ppp0)</div>
-            <div class="net-meta-line" id="cell-sess-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
-          </div>
-          <div>
-            <div class="cell-kpi__label">오늘 누적</div>
-            <div class="net-meta-line" id="cell-today-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
-          </div>
-          <div>
-            <div class="cell-kpi__label">전체 누적</div>
-            <div class="net-meta-line" id="cell-total-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:flex-end;">
+          <div class="cell-head-right">
+            <span class="section__hint" id="cell-head-hint">-</span>
             <button type="button" class="btn btn-sm" id="btn-cell-refresh">새로고침</button>
           </div>
         </div>
+        <div class="cell-sim-banner" id="cell-sim-banner" hidden>
+          <span id="cell-sim-banner-text">유심 미인식</span>
+        </div>
+        <div id="cell-summary-body">
+          <div class="cell-kpis">
+            <div class="cell-kpi">
+              <div class="cell-kpi__label">전화번호</div>
+              <div class="cell-kpi__val">
+                <span id="cell-phone">-</span>
+                <button type="button" class="btn btn-sm" id="btn-cell-copy-phone" style="height:22px;padding:0 6px;font-size:11px;" hidden>복사</button>
+              </div>
+              <div class="cell-kpi__sub" id="cell-phone-src" hidden>-</div>
+            </div>
+            <div class="cell-kpi">
+              <div class="cell-kpi__label">데이터 잔여량</div>
+              <div class="cell-kpi__val" id="cell-remaining">-</div>
+              <div class="cell-kpi__sub" id="cell-remaining-sub">한도 미설정</div>
+            </div>
+            <div class="cell-kpi">
+              <div class="cell-kpi__label">이번 주기 누적</div>
+              <div class="cell-kpi__val" id="cell-cycle-used">-</div>
+              <div class="cell-kpi__sub" id="cell-cycle-sub">오늘 - · ↓ - / ↑ -</div>
+            </div>
+          </div>
+          <div class="cell-bar-wrap" id="cell-bar-wrap" hidden>
+            <div class="cell-bar-head">
+              <span id="cell-cycle-range">주기: -</span>
+              <span id="cell-bar-pct">-</span>
+            </div>
+            <div class="cell-bar-track">
+              <div class="cell-bar-fill" id="cell-bar-fill" data-tone="unset"></div>
+            </div>
+          </div>
+        </div>
         <details class="net-details" id="cell-details">
-          <summary>요금제 설정 · 보정 · 모뎀 상세</summary>
+          <summary>요금제 설정 · 모뎀 상세</summary>
           <div class="net-details__body">
+            <div class="setting-row">
+              <div class="cell-counters" style="padding:0 0 12px;border-top:0;">
+                <div>
+                  <div class="cell-kpi__label">현재 세션 (ppp0)</div>
+                  <div class="net-meta-line" id="cell-sess-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">오늘 누적</div>
+                  <div class="net-meta-line" id="cell-today-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">전체 누적</div>
+                  <div class="net-meta-line" id="cell-total-val" style="font-weight:700;color:var(--cw-fg-default);">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">신호 · 온도</div>
+                  <div class="net-meta-line" id="cell-signal">-</div>
+                </div>
+              </div>
+              <div class="cell-counters" style="padding:0;border-top:0;">
+                <div>
+                  <div class="cell-kpi__label">RSRP / RSRQ</div>
+                  <div class="net-meta-line" id="cell-rf-rsrp">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">RSSI / SINR</div>
+                  <div class="net-meta-line" id="cell-rf-sinr">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">IP · 밴드</div>
+                  <div class="net-meta-line" id="cell-rf-ip">-</div>
+                </div>
+                <div>
+                  <div class="cell-kpi__label">모뎀 FW · SIM</div>
+                  <div class="net-meta-line" id="cell-rf-fw">-</div>
+                </div>
+              </div>
+              <div id="cell-history-wrap" style="margin-top:10px;" hidden>
+                <div class="cell-kpi__label" style="margin-bottom:4px;">최근 주기별 누적 기록</div>
+                <div class="net-meta-line" id="cell-history-list">-</div>
+              </div>
+            </div>
             <div class="setting-row">
               <p class="row-desc" style="margin-bottom:10px;">
                 통신사 실시간 잔여량은 SIM에서 제공되지 않아 <strong>요금제 한도 − (기기 누적 + 보정값)</strong>으로 계산합니다.
@@ -2333,30 +2389,6 @@
                 <button type="button" class="btn btn-primary btn-sm" id="btn-cell-save">요금제 저장</button>
                 <button type="button" class="btn btn-sm" id="btn-cell-reset-cycle">이번 주기 초기화</button>
                 <button type="button" class="btn btn-danger btn-sm" id="btn-cell-reset-total">전체 누적 초기화</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="cell-counters" style="padding:0;border-top:0;">
-                <div>
-                  <div class="cell-kpi__label">RSRP / RSRQ</div>
-                  <div class="net-meta-line" id="cell-rf-rsrp">-</div>
-                </div>
-                <div>
-                  <div class="cell-kpi__label">RSSI / SINR</div>
-                  <div class="net-meta-line" id="cell-rf-sinr">-</div>
-                </div>
-                <div>
-                  <div class="cell-kpi__label">IP · 밴드</div>
-                  <div class="net-meta-line" id="cell-rf-ip">-</div>
-                </div>
-                <div>
-                  <div class="cell-kpi__label">모뎀 FW · SIM</div>
-                  <div class="net-meta-line" id="cell-rf-fw">-</div>
-                </div>
-              </div>
-              <div id="cell-history-wrap" style="margin-top:10px;" hidden>
-                <div class="cell-kpi__label" style="margin-bottom:4px;">최근 주기별 누적 기록</div>
-                <div class="net-meta-line" id="cell-history-list">-</div>
               </div>
             </div>
           </div>
@@ -6170,60 +6202,103 @@
       cellState = data;
       const pill = document.getElementById("cell-status-pill");
       const statusText = document.getElementById("cell-status-text");
+      const simBanner = document.getElementById("cell-sim-banner");
+      const simBannerText = document.getElementById("cell-sim-banner-text");
+      const summaryBody = document.getElementById("cell-summary-body");
+
       const connected = !!data.connected;
-      const tone = connected ? "connected" : (data.modem_present ? "pending" : "offline");
+      const simStatus = data.sim_status || (data.modem_present ? (connected ? "ready" : "missing") : "no_modem");
+      const simMissing = simStatus === "missing" || simStatus === "no_modem" || simStatus === "pin";
+
+      let tone = "offline";
+      let badgeLabel = "연결 안 됨";
+      if (simStatus === "missing") {
+        tone = "offline";
+        badgeLabel = "유심 미인식";
+      } else if (simStatus === "no_modem") {
+        tone = "offline";
+        badgeLabel = "모뎀 없음";
+      } else if (simStatus === "pin") {
+        tone = "pending";
+        badgeLabel = "SIM PIN 잠금";
+      } else if (connected) {
+        tone = "connected";
+        badgeLabel = "연결됨";
+      } else if (data.modem_present) {
+        tone = "pending";
+        badgeLabel = data.state || "대기";
+      }
       if (pill) pill.dataset.tone = tone;
-      if (statusText) statusText.textContent = connected ? "연결됨" : (data.state || "연결 안 됨");
+      if (statusText) statusText.textContent = badgeLabel;
+
+      if (simBanner && simBannerText) {
+        if (simMissing) {
+          simBanner.hidden = false;
+          simBanner.dataset.tone = simStatus === "pin" ? "warn" : "offline";
+          simBannerText.textContent = data.sim_message || badgeLabel;
+        } else {
+          simBanner.hidden = true;
+        }
+      }
+      if (summaryBody) summaryBody.hidden = simMissing;
 
       const headParts = [];
-      if (data.operator) headParts.push(data.operator);
-      if (data.band) headParts.push(data.band);
+      if (!simMissing) {
+        if (data.operator) headParts.push(data.operator);
+        if (data.band) headParts.push(data.band);
+        if (typeof data.signal_quality === "number") headParts.push(`신호 ${data.signal_quality}%`);
+      }
       if (typeof data.temperature_c === "number") headParts.push(`${data.temperature_c}°C`);
       document.getElementById("cell-head-hint").textContent = headParts.join(" · ") || "-";
 
       const phoneEl = document.getElementById("cell-phone");
       const copyBtn = document.getElementById("btn-cell-copy-phone");
+      const phoneSrcEl = document.getElementById("cell-phone-src");
       phoneEl.textContent = data.phone_number || "미확인";
       copyBtn.hidden = !data.phone_number;
-      const srcMap = { sim: "SIM 자동 (+CNUM)", manual: "수동 지정", none: "SIM 미제공 · 아래 수동 입력" };
-      document.getElementById("cell-phone-src").textContent = srcMap[data.phone_source] || "-";
+      if (phoneSrcEl) {
+        const srcMap = { manual: "수동 지정", none: "모뎀 상세에서 수동 입력 가능" };
+        const srcLabel = srcMap[data.phone_source] || "";
+        phoneSrcEl.textContent = srcLabel;
+        phoneSrcEl.hidden = !srcLabel;
+      }
 
       const cyc = data.cycle || {};
       const hasLimit = Number(cyc.limit_bytes || 0) > 0;
       const remEl = document.getElementById("cell-remaining");
       const remSub = document.getElementById("cell-remaining-sub");
+      const barWrap = document.getElementById("cell-bar-wrap");
       const fill = document.getElementById("cell-bar-fill");
       const pctEl = document.getElementById("cell-bar-pct");
       if (hasLimit) {
         remEl.textContent = fmtBytes(cyc.remaining_bytes);
-        remSub.textContent = `한도 ${fmtBytes(cyc.limit_bytes)} · 남은 ${cyc.remaining_pct}%`;
+        remSub.textContent = `한도 ${fmtBytes(cyc.limit_bytes)} · D-${cyc.days_left ?? "-"}`;
+        if (barWrap) barWrap.hidden = false;
         fill.style.width = `${Math.max(0, Math.min(100, Number(cyc.remaining_pct || 0)))}%`;
         fill.dataset.tone = cyc.remaining_pct <= 10 ? "danger" : (cyc.remaining_pct <= 20 ? "warn" : "ok");
         pctEl.textContent = `잔여 ${cyc.remaining_pct}% (사용 ${cyc.used_pct}%)`;
       } else {
-        remEl.textContent = "한도 미설정";
-        remSub.textContent = "아래 '요금제 설정'에서 입력";
-        fill.style.width = "100%";
-        fill.dataset.tone = "unset";
-        pctEl.textContent = "한도 없음 (누적만 표시)";
+        remEl.textContent = "미설정";
+        remSub.textContent = "아래 설정에서 한도 입력";
+        if (barWrap) barWrap.hidden = true;
       }
 
+      const todayTotal = data.today ? data.today.total_bytes : 0;
       document.getElementById("cell-cycle-used").textContent = fmtBytes(cyc.used_bytes);
       const offNote = Number(cyc.offset_bytes || 0) > 0 ? ` · 보정 ${fmtBytes(cyc.offset_bytes)}` : "";
       document.getElementById("cell-cycle-sub").textContent =
-        `↓ ${fmtBytes(cyc.rx_bytes)} / ↑ ${fmtBytes(cyc.tx_bytes)}${offNote}`;
+        `오늘 ${fmtBytes(todayTotal)} · ↓ ${fmtBytes(cyc.rx_bytes)} ↑ ${fmtBytes(cyc.tx_bytes)}${offNote}`;
       document.getElementById("cell-cycle-range").textContent =
-        `주기: ${cyc.start || "-"} ~ ${cyc.end || "-"} (초기화 D-${cyc.days_left ?? "-"})`;
+        `${cyc.start || "-"} ~ ${cyc.end || "-"} (D-${cyc.days_left ?? "-"})`;
 
       const sq = typeof data.signal_quality === "number" ? `${data.signal_quality}%` : "-";
       const tc = typeof data.temperature_c === "number" ? `${data.temperature_c}°C` : "-";
-      document.getElementById("cell-signal").textContent = `${sq} · ${tc}`;
       const sv = data.serving || {};
-      const rsrpStr = sv.rsrp_dbm != null ? `RSRP ${sv.rsrp_dbm}dBm` : `CSQ ${data.signal_strength ?? "-"}`;
-      document.getElementById("cell-signal-sub").textContent = `${rsrpStr} · ${data.registration || "-"}`;
+      const sigEl = document.getElementById("cell-signal");
+      if (sigEl) sigEl.textContent = `${sq} · ${tc}`;
 
       document.getElementById("cell-sess-val").textContent = fmtBytes(data.session && data.session.total_bytes);
-      document.getElementById("cell-today-val").textContent = fmtBytes(data.today && data.today.total_bytes);
+      document.getElementById("cell-today-val").textContent = fmtBytes(todayTotal);
       document.getElementById("cell-total-val").textContent = fmtBytes(data.total && data.total.total_bytes);
 
       document.getElementById("cell-rf-rsrp").textContent =

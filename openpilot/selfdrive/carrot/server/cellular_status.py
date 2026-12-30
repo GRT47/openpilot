@@ -31,6 +31,7 @@ _FLUSH_DELTA_BYTES = 64 * 1024
 _CNUM_RE = re.compile(r'\+CNUM:\s*"[^"]*"\s*,\s*"([^"]+)"')
 _LOCK = threading.Lock()
 _PHONE_CACHE: dict[str, str] = {"iccid": "", "number": "", "queried_at": "0"}
+_SIM_CACHE: dict[str, object] = {"status": "unknown", "msg": "", "queried_at": 0.0}
 _LAST_FLUSH_TOTAL = 0
 _STATE_MEM: dict | None = None
 _SAMPLER_STARTED = False
@@ -292,6 +293,76 @@ def _query_sim_phone(iccid: str) -> str:
   return number
 
 
+def _detect_sim_status(modem: dict) -> tuple[str, str]:
+  """Return (sim_status, message): ready | missing | pin | no_modem | unknown."""
+  iccid = str(modem.get("iccid") or "").strip()
+  if iccid:
+    return "ready", ""
+  if not modem and not os.path.exists(_MODEM_AT_PORT):
+    return "no_modem", "모뎀 미감지 — LTE 모뎀 상태를 읽을 수 없습니다."
+  state = str(modem.get("state") or "").upper()
+  connected = bool(modem.get("connected", False))
+  if connected:
+    return "ready", ""
+
+  now = time.monotonic()
+  cached_at = float(_SIM_CACHE.get("queried_at") or 0.0)
+  if (now - cached_at) < 10.0 and _SIM_CACHE.get("status") != "unknown":
+    return str(_SIM_CACHE["status"]), str(_SIM_CACHE["msg"])
+
+  result: tuple[str, str] | None = None
+  if os.path.exists(_MODEM_AT_PORT) and fcntl is not None and termios is not None:
+    try:
+      with open(_MODEM_AT_LOCK, "a+") as lk:
+        fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd = os.open(_MODEM_AT_PORT, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+          attrs = termios.tcgetattr(fd)
+          attrs[0] = 0
+          attrs[1] = 0
+          attrs[3] = 0
+          attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+          termios.tcsetattr(fd, termios.TCSANOW, attrs)
+          termios.tcflush(fd, termios.TCIOFLUSH)
+          os.write(fd, b"AT+CPIN?\r")
+          buf = b""
+          end = time.monotonic() + 1.5
+          while time.monotonic() < end:
+            r, _, _ = select.select([fd], [], [], 0.08)
+            if r:
+              try:
+                chunk = os.read(fd, 512)
+                if chunk:
+                  buf += chunk
+                  if b"\r\nOK\r\n" in buf or b"ERROR" in buf:
+                    break
+              except BlockingIOError:
+                pass
+          resp = buf.decode("utf-8", errors="replace").upper()
+          if "+CPIN: READY" in resp:
+            result = ("ready", "")
+          elif "SIM PIN" in resp or "SIM PUK" in resp or "PH-SIM" in resp:
+            result = ("pin", "SIM PIN 잠금 — PIN 해제가 필요합니다.")
+          elif "+CME ERROR: 10" in resp or "+CME ERROR: 13" in resp or "+CME ERROR: 14" in resp or "+CME ERROR: 15" in resp or "ERROR" in resp:
+            result = ("missing", "유심 미인식 — SIM 카드가 장착되지 않았거나 인식되지 않습니다.")
+        finally:
+          os.close(fd)
+    except (OSError, BlockingIOError):
+      pass
+
+  if result is None:
+    if not modem:
+      result = ("no_modem", "모뎀 미감지 — LTE 모뎀 상태를 읽을 수 없습니다.")
+    elif state in ("INITIALIZING", "DISCONNECTING", "UNKNOWN", ""):
+      result = ("missing", "유심 미인식 — SIM 카드가 장착되지 않았거나 인식되지 않습니다.")
+    else:
+      result = ("unknown", "유심 상태 확인 중입니다.")
+
+  _SIM_CACHE["status"], _SIM_CACHE["msg"] = result
+  _SIM_CACHE["queried_at"] = now
+  return result
+
+
 def _parse_serving_cell(extra: str) -> dict[str, int | str | None]:
   out: dict[str, int | str | None] = {
     "rsrp_dbm": None,
@@ -330,7 +401,8 @@ def get_cellular_state() -> dict[str, object]:
   sess_rx, sess_tx, src = sample_usage(force_save=False)
   modem = _read_modem_shm()
   iccid = str(modem.get("iccid") or "")
-  sim_phone = _query_sim_phone(iccid)
+  sim_status, sim_message = _detect_sim_status(modem)
+  sim_phone = _query_sim_phone(iccid) if sim_status == "ready" else ""
   serving = _parse_serving_cell(str(modem.get("extra") or ""))
   temps = modem.get("temperatures")
   temp_c = int(temps[0]) if isinstance(temps, list) and temps and isinstance(temps[0], (int, float)) else None
@@ -365,6 +437,8 @@ def get_cellular_state() -> dict[str, object]:
     "modem_present": bool(modem),
     "connected": bool(modem.get("connected", False)),
     "state": str(modem.get("state") or "UNKNOWN"),
+    "sim_status": sim_status,
+    "sim_message": sim_message,
     "operator": str(modem.get("operator") or ""),
     "mcc_mnc": str(modem.get("mcc_mnc") or ""),
     "network_type": str(modem.get("network_type") or "unknown"),
