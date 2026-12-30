@@ -118,6 +118,8 @@ class TailscaleManager:
     self._message = ""
     self._error = ""
     self._auth_url = ""
+    self._progress = 0
+    self._progress_detail = ""
     self._version_cache = ""
 
   def _is_installed(self) -> bool:
@@ -180,6 +182,8 @@ class TailscaleManager:
     message: str | None = None,
     error: str | None = None,
     auth_url: str | None = None,
+    progress: int | None = None,
+    progress_detail: str | None = None,
   ) -> None:
     with self._lock:
       if busy is not None:
@@ -192,6 +196,10 @@ class TailscaleManager:
         self._error = error
       if auth_url is not None:
         self._auth_url = auth_url
+      if progress is not None:
+        self._progress = max(0, min(100, int(progress)))
+      if progress_detail is not None:
+        self._progress_detail = progress_detail
 
   def _try_begin(self, action: str, message: str) -> bool:
     with self._lock:
@@ -201,6 +209,8 @@ class TailscaleManager:
       self._action = action
       self._message = message
       self._error = ""
+      self._progress = 0
+      self._progress_detail = ""
       return True
 
   def _start_daemon_sync(self) -> None:
@@ -248,7 +258,7 @@ class TailscaleManager:
   def _install_worker(self) -> None:
     try:
       arch = _detect_ts_arch()
-      self._set_state(message="공식 Tailscale 최신 버전 정보를 조회하는 중...")
+      self._set_state(progress=3, progress_detail="버전 메타데이터 요청", message="공식 Tailscale 최신 버전 정보를 조회하는 중...")
       with urllib.request.urlopen(_PKGS_JSON_URL, timeout=15) as resp:
         meta = json.loads(resp.read().decode("utf-8"))
       tarball = str((meta.get("Tarballs") or {}).get(arch, ""))
@@ -258,7 +268,7 @@ class TailscaleManager:
       sha_url = f"{tgz_url}.sha256"
 
       with tempfile.TemporaryDirectory(prefix="ts_dl_") as tmp_dir:
-        self._set_state(message=f"{tarball} 다운로드 및 무결성 검증 중...")
+        self._set_state(progress=8, progress_detail=tarball, message=f"{tarball} 체크섬 확인 중...")
         with urllib.request.urlopen(sha_url, timeout=15) as resp:
           sha_text = resp.read().decode("utf-8").strip()
         m_sha = _SHA256_RE.search(sha_text)
@@ -267,29 +277,54 @@ class TailscaleManager:
         expected_sha = m_sha.group(1).lower()
 
         tgz_path = os.path.join(tmp_dir, tarball)
+        self._set_state(progress=10, progress_detail="다운로드 시작", message=f"{tarball} 다운로드 중...")
         with urllib.request.urlopen(tgz_url, timeout=120) as resp, open(tgz_path, "wb") as out:
-          shutil.copyfileobj(resp, out)
+          total_hdr = resp.headers.get("Content-Length")
+          total_bytes = int(total_hdr) if total_hdr and total_hdr.isdigit() else 0
+          downloaded = 0
+          last_update = 0.0
+          while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+              break
+            out.write(chunk)
+            downloaded += len(chunk)
+            now = time.monotonic()
+            if now - last_update >= 0.12 or (total_bytes and downloaded >= total_bytes):
+              last_update = now
+              dl_mb = downloaded / (1024 * 1024)
+              if total_bytes > 0:
+                tot_mb = total_bytes / (1024 * 1024)
+                pct = 10 + int(min(1.0, downloaded / total_bytes) * 70)
+                detail = f"{dl_mb:.1f} MB / {tot_mb:.1f} MB"
+              else:
+                pct = min(78, 10 + int(dl_mb * 2))
+                detail = f"{dl_mb:.1f} MB 수신"
+              self._set_state(progress=pct, progress_detail=detail)
 
+        self._set_state(progress=82, progress_detail="무결성 검사 중", message="SHA-256 체크섬 검증 중...")
         actual_sha = _sha256_file(tgz_path)
         if actual_sha != expected_sha:
           raise RuntimeError("SHA-256 체크섬 불일치로 설치를 중단했습니다.")
 
-        self._set_state(message="/data/tailscale/bin 에 압축 해제 및 설치 중...")
+        self._set_state(progress=88, progress_detail="/data/tailscale/bin", message="/data/tailscale/bin 에 압축 해제 및 설치 중...")
         os.makedirs(self.state_dir, mode=0o700, exist_ok=True)
         _safe_extract_tailscale_binaries(tgz_path, self.bin_dir)
 
       self._version_cache = ""
-      self._set_state(message="tailscaled 데몬을 시작하는 중...")
+      self._set_state(progress=95, progress_detail="데몬 기동 대기", message="tailscaled 데몬을 시작하는 중...")
       self._start_daemon_sync()
       ver = self._get_version()
       self._set_state(
         busy=False,
         action=None,
+        progress=100,
+        progress_detail=f"버전 {ver}" if ver else "완료",
         message=f"Tailscale {ver or ''} 설치 완료. 이제 연결/로그인을 진행해 주세요.".strip(),
         error="",
       )
     except Exception as exc:
-      self._set_state(busy=False, action=None, error=f"설치 실패: {exc}", message="")
+      self._set_state(busy=False, action=None, progress=0, progress_detail="", error=f"설치 실패: {exc}", message="")
 
   def start_install(self) -> tuple[bool, str]:
     if not self._try_begin("install", "Tailscale 설치 준비 중..."):
@@ -506,6 +541,8 @@ class TailscaleManager:
       message = self._message
       error = self._error
       cached_auth_url = self._auth_url
+      progress = self._progress
+      progress_detail = self._progress_detail
 
     auth_url = backend["auth_url"] or cached_auth_url
     if backend["backend_state"] == "Running":
@@ -526,6 +563,8 @@ class TailscaleManager:
       "action": action,
       "message": message,
       "error": error,
+      "progress": progress,
+      "progress_detail": progress_detail,
       "auto_start": os.path.exists(self.enabled_flag),
       "server_ts": round(time.time(), 3),
     }

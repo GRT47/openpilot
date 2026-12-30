@@ -870,7 +870,45 @@
     }
     .tab-panel[hidden],
     .lb-group[hidden],
-    .section[hidden] { display: none !important; }
+    .section[hidden],
+    .ts-progress-wrap[hidden] { display: none !important; }
+    .ts-progress-wrap {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: var(--cw-radius-md);
+      border: 1px solid var(--cw-border-subtle);
+      background: var(--cw-bg-inset);
+      display: grid;
+      gap: 8px;
+    }
+    .ts-progress-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .ts-progress-label { color: var(--cw-fg-default); font-weight: 700; }
+    .ts-progress-pct { color: var(--cw-ok-fg); font-family: var(--cw-mono); font-weight: 700; }
+    .ts-progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .ts-progress-bar {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--cw-accent), var(--cw-ok-fg));
+      transition: width 0.25s ease;
+    }
+    .ts-progress-detail {
+      color: var(--cw-fg-subtle);
+      font-family: var(--cw-mono);
+      font-size: 11.5px;
+    }
     .banner.warn {
       border-color: var(--cw-warn-border);
       background: var(--cw-warn-bg);
@@ -1552,6 +1590,16 @@
             <div class="util-row" style="margin-top:12px;">
               <button type="button" class="btn btn-primary" id="btn-ts-install">Tailscale 설치</button>
               <button type="button" class="btn" id="btn-ts-refresh-top">상태 새로고침</button>
+            </div>
+            <div class="ts-progress-wrap" id="ts-install-progress-wrap" hidden>
+              <div class="ts-progress-head">
+                <span class="ts-progress-label" id="ts-install-progress-label">설치 준비 중...</span>
+                <span class="ts-progress-pct" id="ts-install-progress-pct">0%</span>
+              </div>
+              <div class="ts-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="ts-install-progressbar">
+                <div class="ts-progress-bar" id="ts-install-progress-bar"></div>
+              </div>
+              <div class="ts-progress-detail" id="ts-install-progress-detail">-</div>
             </div>
           </div>
         </div>
@@ -3881,6 +3929,20 @@
       document.getElementById("ts-install-card").hidden = installed;
       document.getElementById("ts-control-card").hidden = !installed;
 
+      const progWrap = document.getElementById("ts-install-progress-wrap");
+      const installing = busy && data.action === "install";
+      if (progWrap) {
+        progWrap.hidden = !installing;
+        if (installing) {
+          const pct = Math.max(0, Math.min(100, Number(data.progress || 0)));
+          document.getElementById("ts-install-progress-pct").textContent = `${pct}%`;
+          document.getElementById("ts-install-progress-bar").style.width = `${pct}%`;
+          document.getElementById("ts-install-progressbar").setAttribute("aria-valuenow", String(pct));
+          document.getElementById("ts-install-progress-label").textContent = data.message || "설치 진행 중...";
+          document.getElementById("ts-install-progress-detail").textContent = data.progress_detail || "";
+        }
+      }
+
       const msgBanner = document.getElementById("ts-message-banner");
       if (data.message) {
         msgBanner.textContent = data.message;
@@ -3924,7 +3986,7 @@
       if (downBtn) downBtn.disabled = busy || stateKey !== "Running";
 
       const needPoll = busy || !!data.auth_url || stateKey === "Starting" || stateKey === "NoState";
-      if (needPoll) scheduleTsPoll(2000);
+      if (needPoll) scheduleTsPoll(busy && data.action === "install" ? 500 : 2000);
       else stopTsPoll();
     }
 
