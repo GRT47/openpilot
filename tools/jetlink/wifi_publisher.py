@@ -33,17 +33,60 @@ def direct_client_id(uid):
   return str(uuid.uuid5(uuid.UUID(uid), f'client:{boot}:{index}'))
 
 
-def collect():
+NM_CONNECTION_DIRS = (
+  '/run/NetworkManager/system-connections',
+  '/etc/NetworkManager/system-connections',
+  '/data/etc/NetworkManager/system-connections',
+)
+SECRET_SAFETY_REFRESH_S = 300
+
+
+def nm_connection_sig(nm_dirs=NM_CONNECTION_DIRS):
+  sig = []
+  for d in nm_dirs:
+    dir_items = []
+    try:
+      with os.scandir(d) as entries:
+        for entry in entries:
+          if not entry.name.endswith('.nmconnection'):
+            continue
+          try:
+            st = entry.stat()
+          except OSError:
+            continue
+          dir_items.append((entry.path, st.st_ino, st.st_mtime_ns, st.st_size))
+    except OSError:
+      continue
+    dir_items.sort()
+    sig.extend(dir_items)
+  return tuple(sig)
+
+
+def collect_signature(nm_dirs=NM_CONNECTION_DIRS):
   active = nm('-t', '-f', 'UUID', 'connection', 'show', '--active').splitlines()
   rows = nm('-t', '-f', 'UUID,TYPE', 'connection', 'show').splitlines()
-  ids = [row.split(':')[0] for row in rows if row.endswith(':802-11-wireless')]
-  ids.sort(key=lambda uid: uid not in active)
-  profiles = []
-  direct = None
   try:
     direct_id = direct_profile_id()
   except OSError:
     direct_id = None
+  sig = (tuple(active), tuple(rows), direct_id, nm_connection_sig(nm_dirs))
+  return sig, active, rows
+
+
+def collect(active=None, rows=None, direct_id=None):
+  if active is None:
+    active = nm('-t', '-f', 'UUID', 'connection', 'show', '--active').splitlines()
+  if rows is None:
+    rows = nm('-t', '-f', 'UUID,TYPE', 'connection', 'show').splitlines()
+  ids = [row.split(':')[0] for row in rows if row.endswith(':802-11-wireless')]
+  ids.sort(key=lambda uid: uid not in active)
+  profiles = []
+  direct = None
+  if direct_id is None:
+    try:
+      direct_id = direct_profile_id()
+    except OSError:
+      direct_id = None
   for uid in ids[:8]:
     if not re.fullmatch('[0-9a-f-]{36}', uid):
       continue
@@ -102,7 +145,9 @@ def main(fd):
   channel = socket.socket(fileno=fd)
   channel.setblocking(False)
   profiles = None
+  last_sig = None
   refresh = 0
+  force_refresh = 0
   next_ap = 0
   while True:
     now = time.monotonic()
@@ -115,11 +160,16 @@ def main(fd):
       next_ap = now + 30
     if now >= refresh:
       try:
-        profiles = collect()
+        sig, active, rows = collect_signature()
+        if profiles is None or sig != last_sig or now >= force_refresh:
+          profiles = collect(active=active, rows=rows, direct_id=sig[2])
+          last_sig = sig
+          force_refresh = now + SECRET_SAFETY_REFRESH_S
         refresh = now + 30
       except Exception:
         # Do not send an empty deletion set after an access/query failure.
         profiles = None
+        last_sig = None
         refresh = now + 5
     if profiles is not None:
       raw = params.get('IsOnroad')

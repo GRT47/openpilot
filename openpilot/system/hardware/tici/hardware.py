@@ -1,6 +1,7 @@
 import configparser
 import json
 import os
+import shlex
 import socket
 import subprocess
 import time
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from openpilot.cereal import log
 from openpilot.common.reboot import reboot_device
-from openpilot.common.utils import sudo_read, sudo_write
+from openpilot.common.utils import sudo_read
 from openpilot.common.gpio import gpio_set, gpio_init, get_irqs_for_action
 from openpilot.system.hardware.base import HardwareBase, LPABase, ThermalConfig, ThermalZone
 from openpilot.system.hardware.tici import iwlist
@@ -18,6 +19,11 @@ from openpilot.system.hardware.tici.pins import GPIO
 from openpilot.system.hardware.tici.amplifier import Amplifier
 
 MODEM_STATE_PATH = "/dev/shm/modem"
+_NM_CONNECTION_DIRS = (
+  "/run/NetworkManager/system-connections",
+  "/data/etc/NetworkManager/system-connections",
+)
+_WIFI_METERED_CACHE: dict[str, object] = {"key": None, "value": None}
 
 NetworkType = log.DeviceState.NetworkType
 NetworkStrength = log.DeviceState.NetworkStrength
@@ -28,14 +34,84 @@ def is_c3x_lite() -> bool:
   return Params().get_bool("HardwareC3xLite")
 
 
-def affine_irq(val, action):
+def _build_sudo_batch_script(
+  pairs: list[tuple[str, str]],
+  pre_cmds: list[str] | None = None,
+  post_cmds: list[str] | None = None,
+) -> str:
+  cmds: list[str] = []
+  if pre_cmds:
+    cmds.extend(pre_cmds)
+  for val, path in pairs:
+    qpath = shlex.quote(path)
+    qval = shlex.quote(str(val))
+    cmds.append(f"chmod a+w {qpath} 2>/dev/null || true; printf '%s' {qval} > {qpath}")
+  if post_cmds:
+    cmds.extend(post_cmds)
+  return "; ".join(cmds)
+
+
+def _sudo_batch_write(
+  pairs: list[tuple[str, str]],
+  pre_cmds: list[str] | None = None,
+  post_cmds: list[str] | None = None,
+) -> None:
+  pending: list[tuple[str, str]] = []
+  for idx, (val, path) in enumerate(pairs):
+    sval = str(val)
+    try:
+      with open(path, 'w') as f:
+        f.write(sval)
+    except PermissionError:
+      # Preserve write ordering once sudo is needed (e.g. cpu4 online before policy4 cpufreq).
+      pending = [(str(v), p) for v, p in pairs[idx:]]
+      break
+  if not pending and not pre_cmds and not post_cmds:
+    return
+  script = _build_sudo_batch_script(pending, pre_cmds=pre_cmds, post_cmds=post_cmds)
+  subprocess.run(["sudo", "sh", "-c", script], check=False)
+
+
+def _collect_irq_writes(val, action) -> list[tuple[str, str]]:
   irqs = get_irqs_for_action(action)
   if len(irqs) == 0:
     print(f"No IRQs found for '{action}'")
-    return
+    return []
+  sval = str(val)
+  return [(sval, f"/proc/irq/{i}/smp_affinity_list") for i in irqs]
 
-  for i in irqs:
-    sudo_write(str(val), f"/proc/irq/{i}/smp_affinity_list")
+
+def affine_irq(val, action):
+  writes = _collect_irq_writes(val, action)
+  if writes:
+    _sudo_batch_write(writes)
+
+
+def _nm_connection_stat_sig(
+  nm_dirs: tuple[str, ...] | None = None,
+) -> tuple[tuple[str, ...], tuple[tuple[str, int, int, int], ...]]:
+  dirs = _NM_CONNECTION_DIRS if nm_dirs is None else nm_dirs
+  paths: list[str] = []
+  sig: list[tuple[str, int, int, int]] = []
+  for d in dirs:
+    dir_entries: list[tuple[str, int, int, int]] = []
+    try:
+      with os.scandir(d) as entries:
+        for entry in entries:
+          if not entry.name.endswith(".nmconnection"):
+            continue
+          try:
+            st = entry.stat()
+          except OSError:
+            continue
+          dir_entries.append((entry.path, st.st_ino, st.st_mtime_ns, st.st_size))
+    except OSError:
+      continue
+    dir_entries.sort()
+    for item in dir_entries:
+      paths.append(item[0])
+      sig.append(item)
+  return tuple(paths), tuple(sig)
 
 @lru_cache
 def get_device_type():
@@ -271,14 +347,26 @@ class Tici(HardwareBase):
       if network_type == NetworkType.wifi:
         ssid = wpa_supplicant_cmd("STATUS").get("ssid", "")
         if ssid:
+          paths, file_sig = _nm_connection_stat_sig()
+          cache_key = (ssid, file_sig)
+          if _WIFI_METERED_CACHE["key"] == cache_key:
+            cached = _WIFI_METERED_CACHE["value"]
+            if cached is not None:
+              return bool(cached)
+            return super().get_network_metered(network_type)
+
           # wpa_supplicant escapes non-printable bytes as \xNN; NM keyfile stores ASCII SSIDs as a literal and others as a byte;byte; list
           ssid_bytes = ssid.encode().decode('unicode_escape').encode('latin-1')
           ssid_keyfile_list = ';'.join(str(b) for b in ssid_bytes) + ';'
+          size_by_path = {p: sz for p, _ino, _mtime, sz in file_sig}
+          resolved: bool | None = None
+          read_incomplete = False
 
-          nm_dirs = ("/run/NetworkManager/system-connections", "/data/etc/NetworkManager/system-connections")
-          for fpath in (p for d in nm_dirs for p in Path(d).glob("*.nmconnection")):
-            raw = sudo_read(str(fpath))
+          for fpath in paths:
+            raw = sudo_read(fpath)
             if not raw:
+              if size_by_path.get(fpath, 0) > 0:
+                read_incomplete = True
               continue
             cp = configparser.ConfigParser(interpolation=None)
             try:
@@ -290,10 +378,16 @@ class Tici(HardwareBase):
             except (configparser.Error, ValueError):
               continue
             if metered == 1:  # NM_METERED_YES
-              return True
-            if metered == 2:  # NM_METERED_NO
-              return False
+              resolved = True
+            elif metered == 2:  # NM_METERED_NO
+              resolved = False
             break
+
+          if resolved is not None or not read_incomplete:
+            _WIFI_METERED_CACHE["key"] = cache_key
+            _WIFI_METERED_CACHE["value"] = resolved
+          if resolved is not None:
+            return resolved
     except Exception:
       pass
 
@@ -369,29 +463,32 @@ class Tici(HardwareBase):
 
     # *** CPU config ***
 
+    pairs: list[tuple[str, str]] = []
     # offline big cluster
     for i in range(4, 8):
       val = '0' if powersave_enabled else '1'
-      sudo_write(val, f'/sys/devices/system/cpu/cpu{i}/online')
+      pairs.append((val, f'/sys/devices/system/cpu/cpu{i}/online'))
 
     for n in ('0', '4'):
       if powersave_enabled and n == '4':
         continue
       gov = 'ondemand' if powersave_enabled else 'performance'
-      sudo_write(gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor')
+      pairs.append((gov, f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_governor'))
       if not powersave_enabled:
         # cap max core freq to 1689 Mhz
-        sudo_write('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq')
+        pairs.append(('1689600', f'/sys/devices/system/cpu/cpufreq/policy{n}/scaling_max_freq'))
 
     # *** IRQ config ***
 
     # GPU, modeld core
-    affine_irq(7, "kgsl-3d0")
+    pairs.extend(_collect_irq_writes(7, "kgsl-3d0"))
 
     # Match camerad/main.cc: restore the AGNOS-isolated camera core.
     camera_irqs = ("a5", "cci", "cpas_camnoc", "cpas-cdm", "csid", "ife", "csid-lite", "ife-lite")
     for n in camera_irqs:
-      affine_irq(6, n)
+      pairs.extend(_collect_irq_writes(6, n))
+
+    _sudo_batch_write(pairs)
 
   def get_gpu_usage_percent(self):
     try:
@@ -405,9 +502,6 @@ class Tici(HardwareBase):
     if self.amplifier is not None:
       self.amplifier.initialize_configuration(self.get_device_type())
 
-    # Allow hardwared to write engagement status to kmsg
-    os.system("sudo chmod a+w /dev/kmsg")
-
     # Ensure fan gpio is enabled so fan runs until shutdown, also turned on at boot by the ABL
     gpio_init(GPIO.SOM_ST_IO, True)
     gpio_set(GPIO.SOM_ST_IO, 1)
@@ -415,43 +509,50 @@ class Tici(HardwareBase):
     # *** IRQ config ***
 
     # mask off big cluster from default affinity
-    sudo_write("f", "/proc/irq/default_smp_affinity")
+    pairs: list[tuple[str, str]] = [("f", "/proc/irq/default_smp_affinity")]
 
     # move these off the default core
-    affine_irq(1, "msm_vidc")  # encoders
-    affine_irq(1, "i2c_geni")  # sensors
+    pairs.extend(_collect_irq_writes(1, "msm_vidc"))  # encoders
+    pairs.extend(_collect_irq_writes(1, "i2c_geni"))  # sensors
 
     # *** GPU config ***
     # https://github.com/commaai/agnos-kernel-sdm845/blob/master/arch/arm64/boot/dts/qcom/sdm845-gpu.dtsi#L216
     # Keep touch and display IRQs off card's CPU, including after power save.
-    affine_irq(2, "fts_ts")    # touch
-    affine_irq(2, "msm_drm")   # display
-    sudo_write("1", "/sys/class/kgsl/kgsl-3d0/min_pwrlevel")
-    sudo_write("1", "/sys/class/kgsl/kgsl-3d0/max_pwrlevel")
-    sudo_write("1", "/sys/class/kgsl/kgsl-3d0/force_bus_on")
-    sudo_write("1", "/sys/class/kgsl/kgsl-3d0/force_clk_on")
-    sudo_write("1", "/sys/class/kgsl/kgsl-3d0/force_rail_on")
-    sudo_write("1000", "/sys/class/kgsl/kgsl-3d0/idle_timer")
-    sudo_write("performance", "/sys/class/kgsl/kgsl-3d0/devfreq/governor")
-    sudo_write("710", "/sys/class/kgsl/kgsl-3d0/max_clock_mhz")
+    pairs.extend(_collect_irq_writes(2, "fts_ts"))    # touch
+    pairs.extend(_collect_irq_writes(2, "msm_drm"))   # display
+    pairs.extend([
+      ("1", "/sys/class/kgsl/kgsl-3d0/min_pwrlevel"),
+      ("1", "/sys/class/kgsl/kgsl-3d0/max_pwrlevel"),
+      ("1", "/sys/class/kgsl/kgsl-3d0/force_bus_on"),
+      ("1", "/sys/class/kgsl/kgsl-3d0/force_clk_on"),
+      ("1", "/sys/class/kgsl/kgsl-3d0/force_rail_on"),
+      ("1000", "/sys/class/kgsl/kgsl-3d0/idle_timer"),
+      ("performance", "/sys/class/kgsl/kgsl-3d0/devfreq/governor"),
+      ("710", "/sys/class/kgsl/kgsl-3d0/max_clock_mhz"),
 
-    # setup governors
-    sudo_write("performance", "/sys/class/devfreq/soc:qcom,cpubw/governor")
-    sudo_write("performance", "/sys/class/devfreq/soc:qcom,memlat-cpu0/governor")
-    sudo_write("performance", "/sys/class/devfreq/soc:qcom,memlat-cpu4/governor")
+      # setup governors
+      ("performance", "/sys/class/devfreq/soc:qcom,cpubw/governor"),
+      ("performance", "/sys/class/devfreq/soc:qcom,memlat-cpu0/governor"),
+      ("performance", "/sys/class/devfreq/soc:qcom,memlat-cpu4/governor"),
 
-    # *** VIDC (encoder) config ***
-    sudo_write("N", "/sys/kernel/debug/msm_vidc/clock_scaling")
-    sudo_write("Y", "/sys/kernel/debug/msm_vidc/disable_thermal_mitigation")
+      # *** VIDC (encoder) config ***
+      ("N", "/sys/kernel/debug/msm_vidc/clock_scaling"),
+      ("Y", "/sys/kernel/debug/msm_vidc/disable_thermal_mitigation"),
+    ])
 
     # pandad core
-    affine_irq(3, "spi_geni")         # SPI
+    pairs.extend(_collect_irq_writes(3, "spi_geni"))         # SPI
+    # Allow hardwared to write engagement status to kmsg
+    pre_cmds = ["chmod a+w /dev/kmsg"]
+    post_cmds: list[str] = []
     try:
       pid = subprocess.check_output(["pgrep", "-f", "spi0"], encoding='utf8').strip()
-      subprocess.call(["sudo", "chrt", "-f", "-p", "1", pid])
-      subprocess.call(["sudo", "taskset", "-pc", "3", pid])
+      if pid:
+        qpid = shlex.quote(pid)
+        post_cmds.append(f"chrt -f -p 1 {qpid}; taskset -pc 3 {qpid}")
     except subprocess.CalledProcessError as e:
       print(str(e))
+    _sudo_batch_write(pairs, pre_cmds=pre_cmds, post_cmds=post_cmds)
 
   def get_networks(self):
     r = {}

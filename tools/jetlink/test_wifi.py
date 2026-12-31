@@ -239,3 +239,29 @@ def test_server_accepts_provisioning_without_engine(tmp_path, monkeypatch):
   # Replaying an earlier USB sequence cannot overwrite the current owner.
   session.handle(SimpleNamespace(msg_type=protocol.MESSAGE, seq=1, payload=memoryview(json.dumps(config('b')).encode())))
   assert protocol.read_packet()[1]['owner'] == 'a' * 64
+
+
+def test_collect_signature_tracks_nmconnection_changes_without_secrets(tmp_path, monkeypatch):
+  uid = config()['profiles'][0]['id']
+  p = tmp_path / 'wifi.nmconnection'
+  p.write_text('v1', encoding='utf-8')
+  calls = []
+
+  def nm(*args):
+    calls.append(args)
+    assert '--show-secrets' not in args
+    if args[-1] == '--active':
+      return uid
+    return f'{uid}:802-11-wireless'
+
+  monkeypatch.setattr(sender, 'nm', nm)
+  monkeypatch.setattr(sender, 'direct_profile_id', lambda: None)
+  sig1, active1, rows1 = sender.collect_signature((str(tmp_path),))
+  sig2, _, _ = sender.collect_signature((str(tmp_path),))
+  assert sig1 == sig2 and active1 == [uid] and rows1 == [f'{uid}:802-11-wireless']
+
+  p.write_text('v2-modified', encoding='utf-8')
+  sig3, _, _ = sender.collect_signature((str(tmp_path),))
+  assert sig3 != sig1
+  assert all('--show-secrets' not in args for args in calls)
+

@@ -676,7 +676,17 @@ function show_startup_failure {
   done
 }
 
+function boot_mark {
+  local up=""
+  read -r up _ < /proc/uptime 2>/dev/null || return 0
+  printf '%s %s\n' "$up" "$1" >> /tmp/carrot_boot_timing.log 2>/dev/null || true
+}
+
 function launch {
+  if [ -z "${CARROT_UPDATE_FINISHED:-}" ]; then
+    : > /tmp/carrot_boot_timing.log 2>/dev/null || true
+  fi
+  boot_mark launch_start
   # Protect the checkout throughout bootstrap, SCons and manager initialization.
   # The manager releases this inherited flock after init; background web/recovery
   # servers must not inherit it. Never delete the lock file itself.
@@ -781,9 +791,11 @@ function launch {
   # AGNOS must be current before installing its matching offline wheels. SCons
   # imports native dependency modules while building Params, so bootstrap them
   # before the first SCons invocation.
+  boot_mark before_bootstrap_deps
   if ! run_startup_command bootstrap_runtime_dependencies; then
     show_startup_failure "Runtime dependency installation failed"
   fi
+  boot_mark after_bootstrap_deps
 
   # A Rebuild All request and an unusable SCons cache must be handled before the
   # Params build, which shares /data/scons_cache; otherwise a failure there would
@@ -792,16 +804,19 @@ function launch {
     show_startup_failure "SCons cache is unusable and could not be removed: /data/scons_cache"
     return 1
   fi
+  boot_mark after_heal_scons_cache
   if ! consume_rebuild_request; then
     show_startup_failure "Rebuild All cleanup failed; see /data/rebuild_all.last.log"
     return 1
   fi
+  boot_mark after_consume_rebuild
 
   # Build Params before any long-running carrot service imports it.
   if ! run_startup_command bash "$DIR/scripts/ensure_params_build.sh"; then
     echo "Params registry build failed, not starting openpilot."
     show_startup_failure "Params registry build failed"
   fi
+  boot_mark after_ensure_params_build
 
   # Manager runs too late to change the web version on the first upgraded boot.
   local display_marker=/data/carrot/state/modern-display-v1.done
@@ -819,6 +834,7 @@ function launch {
     unset CARROT_BOOT_LOCK_FD
     start_carrot_web
   )
+  boot_mark after_start_carrot_web
 
 
   FORCE_REBUILD=0
@@ -826,9 +842,12 @@ function launch {
   [ "$BUILD_STATE_RESET" = "1" ] && FORCE_REBUILD=1
   # Freeze both model choices before preparing either backend.
   flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || exit 1
+  boot_mark after_big_model_catalog
   prepare_big_model_if_needed
+  boot_mark after_prepare_big_model
   invalidate_modeld_build_if_needed
   invalidate_native_build_if_needed
+  boot_mark after_invalidate_builds
 
 
   rm -f openpilot/selfdrive/pandad/*.so
@@ -854,14 +873,18 @@ function launch {
       fi
     fi
   fi
+  boot_mark after_build_step
   finish_build_marker
   # Never start driving services if a rebuild left the Params registry stale.
   if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
     echo "Native Params still do not match this checkout; not starting manager."
     show_startup_failure "Native Params do not match this checkout"
   fi
+  boot_mark after_params_check
   python3 -m openpilot.selfdrive.modeld.internal_model || show_startup_failure "Internal model selection failed"
+  boot_mark after_internal_model
   start_big_model_update
+  boot_mark before_start_manager
   if ! run_startup_command start_manager; then
     show_startup_failure "Manager failed to start"
   fi
