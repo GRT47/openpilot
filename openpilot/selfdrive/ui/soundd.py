@@ -497,8 +497,8 @@ class Soundd:
       return
 
     try:
-      vol = max(0.0, min(200.0, float(req.get("volume", 100))))
-      eng = max(0.0, min(200.0, float(req.get("engage_volume", 10))))
+      vol = max(0.0, min(300.0, float(req.get("volume", 100))))
+      eng = max(0.0, min(300.0, float(req.get("engage_volume", 10))))
       use_live = bool(req.get("use_live_ambient", True))
       amb_vol = float(self.ambient_volume) if use_live else max(0.05, min(1.0, float(req.get("ambient_scale", 1.0))))
     except (TypeError, ValueError):

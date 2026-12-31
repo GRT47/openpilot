@@ -3550,7 +3550,7 @@
               </div>
               <span class="snd-val-badge" id="snd-vol-val">—</span>
             </div>
-            <input type="range" id="snd-vol-range" min="5" max="200" step="5" value="100" disabled style="width:100%;margin-top:10px;" />
+            <input type="range" id="snd-vol-range" min="5" max="300" step="5" value="100" disabled style="width:100%;margin-top:10px;" />
           </div>
 
           <div class="setting-row">
@@ -3561,7 +3561,7 @@
               </div>
               <span class="snd-val-badge" id="snd-eng-val">—</span>
             </div>
-            <input type="range" id="snd-eng-range" min="5" max="200" step="5" value="10" disabled style="width:100%;margin-top:10px;" />
+            <input type="range" id="snd-eng-range" min="5" max="300" step="5" value="10" disabled style="width:100%;margin-top:10px;" />
           </div>
         </div>
       </section>
@@ -7761,7 +7761,7 @@
       const src = sndState.audioCtx.createBufferSource();
       const gainNode = sndState.audioCtx.createGain();
       src.buffer = buf;
-      gainNode.gain.value = Math.max(0, Math.min(4, gain));
+      gainNode.gain.value = Math.max(0, Math.min(9, gain));
       src.connect(gainNode);
       gainNode.connect(sndState.audioCtx.destination);
       src.onended = () => {

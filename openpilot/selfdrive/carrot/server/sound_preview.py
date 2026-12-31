@@ -98,7 +98,7 @@ def _read_param_int(key: str, default: int) -> int:
   if not raw:
     return default
   try:
-    return max(0, min(200, int(float(raw))))
+    return max(0, min(300, int(float(raw))))
   except (ValueError, OverflowError):
     return default
 
@@ -351,7 +351,7 @@ def update_sound_params(body: dict) -> tuple[bool, str, dict[str, object]]:
     value = body[field]
     if type(value) not in (int, float) or (isinstance(value, float) and not math.isfinite(value)):
       return False, "볼륨은 숫자로 입력해 주세요.", get_sound_state()
-    updates[key] = max(5, min(200, round(value)))
+    updates[key] = max(5, min(300, round(value)))
   if not updates:
     return False, "변경할 볼륨을 지정해 주세요.", get_sound_state()
 
@@ -363,7 +363,7 @@ def update_sound_params(body: dict) -> tuple[bool, str, dict[str, object]]:
 
 
 def scale_wav_to_temp(src_path: str, gain: float) -> tuple[str, dict[str, object]]:
-  gain = max(0.0, min(4.0, float(gain)))
+  gain = max(0.0, min(9.0, float(gain)))
   with wave.open(src_path, "rb") as w:
     channels = w.getnchannels()
     sampwidth = w.getsampwidth()
@@ -475,7 +475,7 @@ def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
   except (TypeError, ValueError, OverflowError):
     return 400, {"ok": False, "error": "볼륨 값을 확인해 주세요."}
 
-  vol, eng = (max(0.0, min(200.0, v)) for v in (vol, eng))
+  vol, eng = (max(0.0, min(300.0, v)) for v in (vol, eng))
 
   # Route through soundd whenever it owns the audio stream (onroad or driver view).
   if _is_soundd_running() or not is_offroad():

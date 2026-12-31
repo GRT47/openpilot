@@ -41,7 +41,7 @@ class TestSoundPreview(unittest.TestCase):
     state = preview.get_sound_state()
     for name, field, default in (("SoundVolumeAdjust", "volume", 100), ("SoundVolumeAdjustEngage", "engage_volume", 10)):
       item = settings[name]
-      self.assertEqual((item["min"], item["max"], item["default"]), (5, 200, default))
+      self.assertEqual((item["min"], item["max"], item["default"]), (5, 300, default))
       self.assertEqual(state[field], default)
 
   def test_save_updates_only_requested_volume_and_reads_back(self):
@@ -60,6 +60,10 @@ class TestSoundPreview(unittest.TestCase):
     _, _, state = preview.update_sound_params({"engage_volume": 0})
     self.assertEqual((state["volume"], state["engage_volume"]), (80, 5))
     self.assertEqual((self.root / "SoundVolumeAdjustEngage").read_text(), "5")
+    ok, _, state = preview.update_sound_params({"volume": 300, "engage_volume": 350})
+    self.assertTrue(ok)
+    self.assertEqual((state["volume"], state["engage_volume"]), (300, 300))
+    self.assertEqual(preview.play_on_device({"file": "engage.wav", "ambient_scale": 1.0})[1]["gain"], 9.0)
 
   def test_invalid_second_field_does_not_write_first(self):
     for value in (True, None, "bad", float("nan")):
