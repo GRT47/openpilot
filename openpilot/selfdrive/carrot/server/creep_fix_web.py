@@ -1111,6 +1111,25 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
+    if path == "/jetson_admin":
+      self.send_response(302)
+      self.send_header("Location", "/jetson_admin/")
+      self.end_headers()
+      return
+    if path.startswith("/jetson_admin/"):
+      sub = path[len("/jetson_admin"):] or "/"
+      if sub.startswith("/api/") and sub != "/api/health" and not self._require_bearer_auth():
+        return
+      status, ctype, data = jetson_admin_bridge.proxy_jetson_admin(
+        "GET", sub, parsed_url.query, is_direct_lan=self._is_direct_lan_request(),
+      )
+      self.send_response(status)
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(len(data)))
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      self.wfile.write(data)
+      return
     if path == "/api/jetson/status":
       qs = urllib.parse.parse_qs(parsed_url.query)
       check_admin = (qs.get("check_admin") or ["1"])[0] != "0"
@@ -1627,6 +1646,28 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         return
       status, payload = jetson_admin_bridge.deploy_admin_to_jetson(str(body.get("ip") or ""))
       self._send_json(payload, status=status)
+      return
+
+    if path.startswith("/jetson_admin/"):
+      sub = path[len("/jetson_admin"):] or "/"
+      try:
+        length = int(self.headers.get("Content-Length", "0"))
+      except ValueError:
+        self._send_json({"ok": False, "error": "invalid Content-Length"}, status=400)
+        return
+      if length < 0 or length > 16 * 1024:
+        self._send_json({"ok": False, "error": "request body too large"}, status=413)
+        return
+      raw_body = self.rfile.read(length) if length > 0 else b""
+      status, ctype, data = jetson_admin_bridge.proxy_jetson_admin(
+        "POST", sub, "", raw_body, is_direct_lan=self._is_direct_lan_request(),
+      )
+      self.send_response(status)
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(len(data)))
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      self.wfile.write(data)
       return
 
     if path == "/api/jetson/auto_deploy":

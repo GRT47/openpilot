@@ -208,6 +208,28 @@ class TestJetsonAdminBridge(unittest.TestCase):
     self.assertEqual(st["last_ip"], "172.29.77.67")
     self.assertEqual(bridge._load_auto_config()["last_mac"], "f0:68:e3:7e:b2:87")
 
+  def test_deploy_retries_health_probe_until_bound(self):
+    self._write_fake_key()
+    fake_proc = mock.Mock(returncode=0, stdout=b"ok", stderr=b"")
+    probes = [
+      {"reachable": False, "http_status": 0},
+      {"reachable": True, "http_status": 200, "url": "http://172.29.77.67:7011/"},
+    ]
+    with mock.patch.object(bridge, "_run", return_value=fake_proc), \
+         mock.patch.object(bridge, "_probe_admin_http", side_effect=probes) as probe_mock, \
+         mock.patch.object(bridge.time, "sleep"):
+      code, payload = bridge.deploy_admin_to_jetson("172.29.77.67")
+    self.assertEqual(code, 200)
+    self.assertTrue(payload["ok"])
+    self.assertTrue(payload["admin"]["reachable"])
+    self.assertEqual(probe_mock.call_count, 2)
+
+  def test_proxy_allowlist_and_lan_only_token(self):
+    code, _, _ = bridge.proxy_jetson_admin("GET", "/etc/passwd", is_direct_lan=True)
+    self.assertEqual(code, 404)
+    code, _, _ = bridge.proxy_jetson_admin("GET", "/api/token", is_direct_lan=False)
+    self.assertEqual(code, 403)
+
 
 if __name__ == "__main__":
   unittest.main()

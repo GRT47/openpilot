@@ -6753,16 +6753,17 @@
       const admTag = document.getElementById("jetson-admin-tag");
       const admLink = document.getElementById("jetson-admin-link");
       const admLinkTop = document.getElementById("jetson-admin-link-top");
-      if (adm.reachable && adm.url) {
-        admTag.textContent = ":7011 실행 중";
-        admLink.href = adm.url;
+      const proxyUrl = "/jetson_admin/";
+      if (adm.reachable) {
+        admTag.textContent = d.primary_ip ? `:7011 실행 중 (${d.primary_ip})` : ":7011 실행 중";
+        admLink.href = proxyUrl;
         admLink.hidden = false;
         if (admLinkTop) {
-          admLinkTop.href = adm.url;
+          admLinkTop.href = proxyUrl;
           admLinkTop.hidden = false;
         }
       } else {
-        admTag.textContent = d.primary_ip ? ":7011 미응답" : "IP 미감지";
+        admTag.textContent = d.primary_ip ? `:7011 미응답 (${d.primary_ip})` : "IP 미감지";
         admLink.hidden = true;
         if (admLinkTop) admLinkTop.hidden = true;
       }

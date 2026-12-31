@@ -665,7 +665,12 @@ def _deploy_admin_to_jetson_unlocked(raw_ip: str) -> tuple[int, dict]:
       "error": (stderr or stdout or "원격 설치 실패")[-400:],
       "stdout": stdout[-400:],
     }
-  admin = _probe_admin_http(ip, timeout_s=2.0)
+  admin = _probe_admin_http(ip, timeout_s=1.0)
+  for _ in range(5):
+    if admin.get("reachable"):
+      break
+    time.sleep(0.5)
+    admin = _probe_admin_http(ip, timeout_s=1.0)
   return 200, {
     "ok": True,
     "ip": ip,
@@ -836,6 +841,70 @@ def auto_deploy_step(now_mono: float | None = None, now_wall: float | None = Non
   finally:
     _SSH_OP_LOCK.release()
   return get_auto_deploy_state()
+
+
+_PROXY_GET_PATHS = frozenset({
+  "/",
+  "/admin",
+  "/index.html",
+  "/api/health",
+  "/api/status",
+  "/api/optimizations",
+  "/api/logs",
+  "/api/token",
+})
+_PROXY_POST_PATHS = frozenset({
+  "/api/optimizations/apply",
+  "/api/optimizations/restore",
+  "/api/baseline/save",
+  "/api/token/rotate",
+})
+
+
+def proxy_jetson_admin(
+  method: str,
+  subpath: str,
+  query: str = "",
+  body: bytes | None = None,
+  *,
+  is_direct_lan: bool = False,
+) -> tuple[int, str, bytes]:
+  """Reverse-proxy allowed Jetson :7011 paths via comma (works across wljetson0 & any Wi-Fi)."""
+  norm = subpath if subpath.startswith("/") else f"/{subpath}"
+  m = method.upper()
+  allowed = _PROXY_GET_PATHS if m == "GET" else (_PROXY_POST_PATHS if m == "POST" else frozenset())
+  if norm not in allowed:
+    return 404, "application/json; charset=utf-8", json.dumps({"ok": False, "error": "not found"}).encode("utf-8")
+  if norm.startswith("/api/token") and not is_direct_lan:
+    return 403, "application/json; charset=utf-8", json.dumps({"ok": False, "error": "direct LAN access required"}).encode("utf-8")
+
+  candidates = discover_jetson_candidates()
+  if not candidates:
+    return 503, "application/json; charset=utf-8", json.dumps({
+      "ok": False, "error": "Jetson IP 미감지 (잠시 후 새로고침해 주세요.)",
+    }, ensure_ascii=False).encode("utf-8")
+
+  suffix = f"{norm}?{query}" if query else norm
+  last_err = "URLError"
+  for cand in candidates[:3]:
+    url = f"http://{cand['ip']}:{_JETSON_ADMIN_PORT}{suffix}"
+    hdrs = {}
+    if m == "POST" and body is not None:
+      hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body if m == "POST" else None, headers=hdrs, method=m)
+    try:
+      with urllib.request.urlopen(req, timeout=8.0) as resp:
+        ctype = resp.headers.get("Content-Type") or "application/octet-stream"
+        return int(resp.status), ctype, resp.read()
+    except urllib.error.HTTPError as exc:
+      ctype = exc.headers.get("Content-Type") if exc.headers else "application/json; charset=utf-8"
+      return int(exc.code), ctype or "application/json; charset=utf-8", exc.read()
+    except Exception as exc:
+      last_err = type(exc).__name__
+      continue
+  return 502, "application/json; charset=utf-8", json.dumps({
+    "ok": False, "error": f"Jetson :{_JETSON_ADMIN_PORT} 응답 없음 ({last_err})",
+  }, ensure_ascii=False).encode("utf-8")
 
 
 def _auto_deploy_loop(interval_s: float) -> None:

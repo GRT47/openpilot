@@ -264,6 +264,7 @@
 
   <script>
     const KEY_STORAGE = "jetson_admin_api_key";
+    const API_BASE = window.location.pathname.startsWith("/jetson_admin") ? "/jetson_admin" : "";
     const _fetch = window.fetch.bind(window);
     let currentToken = "";
 
@@ -279,10 +280,11 @@
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
     async function api(url, init = {}) {
+      const target = (API_BASE && url.startsWith("/api/")) ? (API_BASE + url) : url;
       const headers = new Headers(init.headers || {});
       const k = getKey();
       if (k && !headers.has("Authorization")) headers.set("Authorization", "Bearer " + k);
-      const res = await _fetch(url, { cache: "no-store", ...init, headers });
+      const res = await _fetch(target, { cache: "no-store", ...init, headers });
       if (res.status === 401) {
         document.getElementById("auth-modal").hidden = false;
         document.getElementById("auth-err").textContent = k ? "키가 올바르지 않습니다." : "외부 접속은 Bearer 키가 필요합니다.";
