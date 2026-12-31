@@ -21,6 +21,8 @@ from pathlib import Path
 import re
 import subprocess
 import tarfile
+import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -73,6 +75,101 @@ def _custom_pub_path() -> Path:
 
 def _known_hosts_path() -> Path:
   return _SSH_DIR / "known_hosts"
+
+
+def _auto_deploy_config_path() -> Path:
+  return _SSH_DIR / "auto_deploy.json"
+
+
+_AUTO_LOCK = threading.Lock()
+_SSH_OP_LOCK = threading.Lock()
+_AUTO_STOP = threading.Event()
+_AUTO_WAKE = threading.Event()
+_AUTO_THREAD: threading.Thread | None = None
+_AUTO_STATE: dict = {
+  "phase": "idle",
+  "last_check_at": 0.0,
+  "last_deploy_at": 0.0,
+  "last_ip": "",
+  "last_error": "",
+  "last_notice": "",
+  "fail_count": 0,
+  "next_retry_mono": 0.0,
+  "last_ip_seen": "",
+  "last_jetlink_state": "",
+  "force_next": False,
+}
+
+
+def is_auto_deploy_enabled() -> bool:
+  p = _auto_deploy_config_path()
+  if not p.is_file():
+    return True
+  try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "enabled" in data:
+      return bool(data["enabled"])
+  except (OSError, ValueError):
+    pass
+  return True
+
+
+def _write_auto_deploy_enabled(enabled: bool) -> None:
+  _SSH_DIR.mkdir(parents=True, exist_ok=True)
+  try:
+    os.chmod(str(_SSH_DIR), 0o700)
+  except OSError:
+    pass
+  p = _auto_deploy_config_path()
+  tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
+  tmp.write_text(json.dumps({"enabled": bool(enabled)}, indent=2) + "\n", encoding="utf-8")
+  os.chmod(str(tmp), 0o600)
+  os.replace(str(tmp), str(p))
+
+
+def get_auto_deploy_state() -> dict:
+  enabled = is_auto_deploy_enabled()
+  with _AUTO_LOCK:
+    phase = _AUTO_STATE["phase"] if enabled else "disabled"
+    return {
+      "enabled": enabled,
+      "phase": phase,
+      "last_check_at": round(float(_AUTO_STATE["last_check_at"]), 1),
+      "last_deploy_at": round(float(_AUTO_STATE["last_deploy_at"]), 1),
+      "last_ip": str(_AUTO_STATE["last_ip"]),
+      "last_error": str(_AUTO_STATE["last_error"]),
+      "last_notice": str(_AUTO_STATE["last_notice"]),
+      "fail_count": int(_AUTO_STATE["fail_count"]),
+    }
+
+
+def trigger_auto_deploy_now() -> dict:
+  with _AUTO_LOCK:
+    _AUTO_STATE["fail_count"] = 0
+    _AUTO_STATE["next_retry_mono"] = 0.0
+    _AUTO_STATE["force_next"] = True
+  _AUTO_WAKE.set()
+  return get_auto_deploy_state()
+
+
+def set_auto_deploy_enabled(enabled: bool) -> tuple[int, dict]:
+  try:
+    _write_auto_deploy_enabled(bool(enabled))
+  except OSError as exc:
+    return 500, {"ok": False, "error": f"자동 배포 설정 저장 실패: {exc}"}
+  with _AUTO_LOCK:
+    if enabled:
+      _AUTO_STATE["fail_count"] = 0
+      _AUTO_STATE["next_retry_mono"] = 0.0
+      _AUTO_STATE["force_next"] = True
+      _AUTO_STATE["last_notice"] = "자동 감지/설치 대기 중"
+      if _AUTO_STATE["phase"] == "disabled":
+        _AUTO_STATE["phase"] = "idle"
+    else:
+      _AUTO_STATE["phase"] = "disabled"
+      _AUTO_STATE["last_notice"] = "자동 감지/설치 꺼짐"
+  _AUTO_WAKE.set()
+  return 200, {"ok": True, "auto_deploy": get_auto_deploy_state()}
 
 
 def _run(
@@ -202,6 +299,7 @@ def generate_ssh_key(overwrite: bool = False) -> tuple[int, dict]:
     os.chmod(str(pp), 0o644)
   except OSError:
     pass
+  trigger_auto_deploy_now()
   return 200, {"ok": True, "created": True, "notice": "새 Jetson SSH 키를 발급했습니다.", **get_ssh_key_info()}
 
 
@@ -299,18 +397,21 @@ def read_jetlink_summary() -> dict:
   }
 
 
-def get_status(check_admin: bool = True) -> dict:
-  summary = read_jetlink_summary()
-  ssh_info = get_ssh_key_info()
-  primary_ip = ""
+def _pick_primary_ip(summary: dict) -> str:
   for item in summary.get("addresses") or []:
     addr = item.get("address", "")
     try:
       validate_jetson_ip(addr)
-      primary_ip = addr
-      break
+      return addr
     except ValueError:
       continue
+  return ""
+
+
+def get_status(check_admin: bool = True) -> dict:
+  summary = read_jetlink_summary()
+  ssh_info = get_ssh_key_info()
+  primary_ip = _pick_primary_ip(summary)
   admin_info = _probe_admin_http(primary_ip) if (check_admin and primary_ip) else {
     "reachable": False,
     "http_status": 0,
@@ -323,6 +424,7 @@ def get_status(check_admin: bool = True) -> dict:
     "primary_ip": primary_ip,
     "admin": admin_info,
     "admin_port": _JETSON_ADMIN_PORT,
+    "auto_deploy": get_auto_deploy_state(),
     "fan_control_excluded": True,
   }
 
@@ -341,7 +443,7 @@ def _ssh_base_args(ip: str, timeout_s: int = 5) -> list[str]:
   ]
 
 
-def test_ssh_connection(raw_ip: str) -> tuple[int, dict]:
+def _test_ssh_connection_unlocked(raw_ip: str) -> tuple[int, dict]:
   try:
     ip = validate_jetson_ip(raw_ip)
   except ValueError as exc:
@@ -376,6 +478,11 @@ def test_ssh_connection(raw_ip: str) -> tuple[int, dict]:
   }
 
 
+def test_ssh_connection(raw_ip: str) -> tuple[int, dict]:
+  with _SSH_OP_LOCK:
+    return _test_ssh_connection_unlocked(raw_ip)
+
+
 def _build_deploy_tar() -> bytes:
   buf = io.BytesIO()
   with tarfile.open(fileobj=buf, mode="w") as tf:
@@ -390,7 +497,7 @@ def _build_deploy_tar() -> bytes:
   return buf.getvalue()
 
 
-def deploy_admin_to_jetson(raw_ip: str) -> tuple[int, dict]:
+def _deploy_admin_to_jetson_unlocked(raw_ip: str) -> tuple[int, dict]:
   try:
     ip = validate_jetson_ip(raw_ip)
   except ValueError as exc:
@@ -427,3 +534,174 @@ def deploy_admin_to_jetson(raw_ip: str) -> tuple[int, dict]:
     "admin": admin,
     "notice": "Jetson :7011 관리 페이지 설치 완료" if admin.get("reachable") else "설치 명령은 완료되었으나 :7011 응답 확인이 필요합니다.",
   }
+
+
+def deploy_admin_to_jetson(raw_ip: str) -> tuple[int, dict]:
+  with _SSH_OP_LOCK:
+    result = _deploy_admin_to_jetson_unlocked(raw_ip)
+    status, payload = result
+    if status == 200 and payload.get("ok") and (payload.get("admin") or {}).get("reachable"):
+      with _AUTO_LOCK:
+        _AUTO_STATE["phase"] = "running"
+        _AUTO_STATE["last_deploy_at"] = time.time()
+        _AUTO_STATE["last_ip"] = str(payload.get("ip") or "")
+        _AUTO_STATE["last_error"] = ""
+        _AUTO_STATE["last_notice"] = str(payload.get("notice") or "")
+        _AUTO_STATE["fail_count"] = 0
+        _AUTO_STATE["next_retry_mono"] = 0.0
+    return result
+
+
+def auto_deploy_step(now_mono: float | None = None, now_wall: float | None = None) -> dict:
+  """Run one non-blocking tick of the Jetson :7011 auto-deploy watcher.
+
+  Uses only the comma-generated key (`_key_path()`) and a validated IP reported
+  by jetlink telemetry. When `:7011` is already healthy, skips SSH completely.
+  """
+  t_mono = time.monotonic() if now_mono is None else float(now_mono)
+  t_wall = time.time() if now_wall is None else float(now_wall)
+  if not is_auto_deploy_enabled():
+    with _AUTO_LOCK:
+      _AUTO_STATE["phase"] = "disabled"
+    return get_auto_deploy_state()
+
+  if not _key_path().is_file():
+    with _AUTO_LOCK:
+      _AUTO_STATE["phase"] = "waiting_key"
+      _AUTO_STATE["last_check_at"] = t_wall
+      _AUTO_STATE["last_error"] = ""
+      _AUTO_STATE["last_notice"] = "발급된 SSH 키 없음 (1단계 키 발급 필요)"
+    return get_auto_deploy_state()
+
+  summary = read_jetlink_summary()
+  primary_ip = _pick_primary_ip(summary)
+  jl_state = str(summary.get("state") or "")
+  if not primary_ip:
+    with _AUTO_LOCK:
+      _AUTO_STATE["phase"] = "waiting_ip"
+      _AUTO_STATE["last_check_at"] = t_wall
+      _AUTO_STATE["last_ip"] = ""
+      _AUTO_STATE["last_ip_seen"] = ""
+      _AUTO_STATE["last_jetlink_state"] = jl_state
+      _AUTO_STATE["last_notice"] = "Jetson Wi-Fi IP 감지 대기 중"
+    return get_auto_deploy_state()
+
+  with _AUTO_LOCK:
+    reconnected = (
+      primary_ip != _AUTO_STATE["last_ip_seen"]
+      or (_AUTO_STATE["last_jetlink_state"] != "ready" and jl_state == "ready")
+    )
+    if reconnected:
+      _AUTO_STATE["fail_count"] = 0
+      _AUTO_STATE["next_retry_mono"] = 0.0
+    _AUTO_STATE["last_ip_seen"] = primary_ip
+    _AUTO_STATE["last_jetlink_state"] = jl_state
+    _AUTO_STATE["last_ip"] = primary_ip
+    _AUTO_STATE["last_check_at"] = t_wall
+
+  admin = _probe_admin_http(primary_ip, timeout_s=1.0)
+  if admin.get("reachable"):
+    with _AUTO_LOCK:
+      _AUTO_STATE["phase"] = "running"
+      _AUTO_STATE["last_error"] = ""
+      _AUTO_STATE["last_notice"] = f"{primary_ip}:{_JETSON_ADMIN_PORT} 실행 중"
+      _AUTO_STATE["fail_count"] = 0
+      _AUTO_STATE["next_retry_mono"] = 0.0
+      _AUTO_STATE["force_next"] = False
+    return get_auto_deploy_state()
+
+  with _AUTO_LOCK:
+    forced = bool(_AUTO_STATE["force_next"])
+    next_retry = float(_AUTO_STATE["next_retry_mono"])
+    in_backoff = not forced and t_mono < next_retry
+    if not in_backoff:
+      _AUTO_STATE["force_next"] = False
+  if in_backoff:
+    return get_auto_deploy_state()
+
+  if not _SSH_OP_LOCK.acquire(blocking=False):
+    return get_auto_deploy_state()
+  try:
+    t_code, t_payload = _test_ssh_connection_unlocked(primary_ip)
+    if t_code != 200 or not t_payload.get("connected"):
+      raw_err = str(t_payload.get("error") or "")
+      with _AUTO_LOCK:
+        fails = int(_AUTO_STATE["fail_count"]) + 1
+        backoff = min(120.0, 15.0 * (2 ** min(fails - 1, 3)))
+        _AUTO_STATE["fail_count"] = fails
+        _AUTO_STATE["next_retry_mono"] = t_mono + backoff
+        _AUTO_STATE["phase"] = "waiting_ssh"
+        if "Permission denied" in raw_err:
+          _AUTO_STATE["last_error"] = "SSH 공개키 미등록 (setup.json 복사 후 Jetson 재부팅 대기)"
+        else:
+          _AUTO_STATE["last_error"] = raw_err[:200] or "SSH 연결 대기 중"
+        _AUTO_STATE["last_notice"] = f"{int(backoff)}초 후 재확인"
+      return get_auto_deploy_state()
+
+    with _AUTO_LOCK:
+      _AUTO_STATE["phase"] = "deploying"
+      _AUTO_STATE["last_error"] = ""
+      _AUTO_STATE["last_notice"] = f"{primary_ip} SSH 감지 — :{_JETSON_ADMIN_PORT} 자동 설치 중..."
+
+    d_code, d_payload = _deploy_admin_to_jetson_unlocked(primary_ip)
+    d_admin = d_payload.get("admin") or {}
+    if d_code == 200 and d_payload.get("ok") and d_admin.get("reachable"):
+      with _AUTO_LOCK:
+        _AUTO_STATE["phase"] = "running"
+        _AUTO_STATE["last_deploy_at"] = t_wall
+        _AUTO_STATE["last_error"] = ""
+        _AUTO_STATE["last_notice"] = f"{primary_ip}:{_JETSON_ADMIN_PORT} 자동 설치/시작 완료"
+        _AUTO_STATE["fail_count"] = 0
+        _AUTO_STATE["next_retry_mono"] = 0.0
+      print(f"[jetson_auto_deploy] deployed :{ _JETSON_ADMIN_PORT } on {primary_ip}", flush=True)
+    else:
+      err_msg = str(d_payload.get("error") or d_payload.get("notice") or "자동 설치 실패")
+      with _AUTO_LOCK:
+        fails = int(_AUTO_STATE["fail_count"]) + 1
+        backoff = min(120.0, 30.0 * (2 ** min(fails - 1, 2)))
+        _AUTO_STATE["fail_count"] = fails
+        _AUTO_STATE["next_retry_mono"] = t_mono + backoff
+        _AUTO_STATE["phase"] = "error"
+        _AUTO_STATE["last_error"] = err_msg[:220]
+        _AUTO_STATE["last_notice"] = f"{int(backoff)}초 후 재시도"
+      print(f"[jetson_auto_deploy] failed on {primary_ip}: {err_msg[:160]}", flush=True)
+  finally:
+    _SSH_OP_LOCK.release()
+  return get_auto_deploy_state()
+
+
+def _auto_deploy_loop(interval_s: float) -> None:
+  while not _AUTO_STOP.is_set():
+    try:
+      auto_deploy_step()
+    except Exception as exc:  # pragma: no cover - defensive daemon guard
+      print(f"[jetson_auto_deploy] loop error: {exc}", flush=True)
+    _AUTO_WAKE.wait(timeout=max(2.0, float(interval_s)))
+    _AUTO_WAKE.clear()
+
+
+def start_auto_deploy_watcher(interval_s: float = 12.0) -> threading.Thread:
+  global _AUTO_THREAD
+  if _AUTO_THREAD is not None and _AUTO_THREAD.is_alive():
+    return _AUTO_THREAD
+  _AUTO_STOP.clear()
+  _AUTO_WAKE.clear()
+  t = threading.Thread(
+    target=_auto_deploy_loop,
+    args=(interval_s,),
+    name="jetson-auto-deploy",
+    daemon=True,
+  )
+  _AUTO_THREAD = t
+  t.start()
+  return t
+
+
+def stop_auto_deploy_watcher(timeout_s: float = 1.5) -> None:
+  global _AUTO_THREAD
+  _AUTO_STOP.set()
+  _AUTO_WAKE.set()
+  t = _AUTO_THREAD
+  if t is not None and t.is_alive():
+    t.join(timeout=timeout_s)
+  _AUTO_THREAD = None

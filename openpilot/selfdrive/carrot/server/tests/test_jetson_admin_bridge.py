@@ -24,6 +24,20 @@ class TestJetsonAdminBridge(unittest.TestCase):
     ]
     for p in self.patches:
       p.start()
+    with bridge._AUTO_LOCK:
+      bridge._AUTO_STATE.update({
+        "phase": "idle",
+        "last_check_at": 0.0,
+        "last_deploy_at": 0.0,
+        "last_ip": "",
+        "last_error": "",
+        "last_notice": "",
+        "fail_count": 0,
+        "next_retry_mono": 0.0,
+        "last_ip_seen": "",
+        "last_jetlink_state": "",
+        "force_next": False,
+      })
 
   def tearDown(self):
     for p in reversed(self.patches):
@@ -87,6 +101,71 @@ class TestJetsonAdminBridge(unittest.TestCase):
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r") as tf:
       names = sorted(tf.getnames())
     self.assertEqual(names, sorted(n for n, _ in bridge._DEPLOY_FILES))
+
+  def _write_status(self, state="ready", ip="192.168.1.14"):
+    addrs = [{"interface": "wlP1p1s0", "address": ip}] if ip else []
+    self.status_path.write_text(json.dumps({
+      "state": state,
+      "peer": {"protocol": 2, "telemetry": {"carrot_health": {"addresses": addrs}}},
+    }), encoding="utf-8")
+
+  def _write_fake_key(self):
+    self.ssh_dir.mkdir(parents=True, exist_ok=True)
+    (self.ssh_dir / "id_jetson").write_text("dummy", encoding="utf-8")
+    (self.ssh_dir / "id_jetson.pub").write_text(f"ssh-ed25519 {_VALID_KEY_B64} test\n", encoding="utf-8")
+
+  def test_auto_deploy_waits_for_key_ip_and_respects_disable(self):
+    self.assertTrue(bridge.is_auto_deploy_enabled())
+    st = bridge.auto_deploy_step(now_mono=10.0, now_wall=100.0)
+    self.assertEqual(st["phase"], "waiting_key")
+
+    self._write_fake_key()
+    self._write_status(ip="")
+    st = bridge.auto_deploy_step(now_mono=20.0, now_wall=110.0)
+    self.assertEqual(st["phase"], "waiting_ip")
+
+    code, res = bridge.set_auto_deploy_enabled(False)
+    self.assertEqual(code, 200)
+    self.assertFalse(res["auto_deploy"]["enabled"])
+    with mock.patch.object(bridge, "_probe_admin_http") as probe:
+      st = bridge.auto_deploy_step(now_mono=30.0, now_wall=120.0)
+      self.assertEqual(st["phase"], "disabled")
+      probe.assert_not_called()
+
+  def test_auto_deploy_skips_ssh_when_admin_already_running(self):
+    self._write_fake_key()
+    self._write_status()
+    with mock.patch.object(bridge, "_probe_admin_http", return_value={"reachable": True, "http_status": 200}), \
+         mock.patch.object(bridge, "_test_ssh_connection_unlocked") as ssh_test:
+      st = bridge.auto_deploy_step(now_mono=10.0, now_wall=100.0)
+      self.assertEqual(st["phase"], "running")
+      ssh_test.assert_not_called()
+
+  def test_auto_deploy_backoff_and_deploy_on_ssh_ready(self):
+    self._write_fake_key()
+    self._write_status()
+    # 1) Permission denied enters waiting_ssh with 15s backoff.
+    with mock.patch.object(bridge, "_probe_admin_http", return_value={"reachable": False, "http_status": 0}), \
+         mock.patch.object(bridge, "_test_ssh_connection_unlocked", return_value=(200, {"ok": False, "connected": False, "error": "jetlink@192.168.1.14: Permission denied (publickey)."})) as ssh_test:
+      st = bridge.auto_deploy_step(now_mono=10.0, now_wall=100.0)
+      self.assertEqual(st["phase"], "waiting_ssh")
+      self.assertIn("setup.json", st["last_error"])
+      self.assertEqual(ssh_test.call_count, 1)
+
+      # Inside backoff window: skips SSH probe.
+      bridge.auto_deploy_step(now_mono=15.0, now_wall=105.0)
+      self.assertEqual(ssh_test.call_count, 1)
+
+    # 2) Trigger reset or reboot transition lets SSH proceed and auto-deploy.
+    bridge.trigger_auto_deploy_now()
+    with mock.patch.object(bridge, "_probe_admin_http", return_value={"reachable": False, "http_status": 0}), \
+         mock.patch.object(bridge, "_test_ssh_connection_unlocked", return_value=(200, {"ok": True, "connected": True, "ip": "192.168.1.14"})) as ssh_test, \
+         mock.patch.object(bridge, "_deploy_admin_to_jetson_unlocked", return_value=(200, {"ok": True, "ip": "192.168.1.14", "admin": {"reachable": True}})) as deploy:
+      st = bridge.auto_deploy_step(now_mono=16.0, now_wall=106.0)
+      self.assertEqual(ssh_test.call_count, 1)
+      self.assertEqual(deploy.call_count, 1)
+      self.assertEqual(st["phase"], "running")
+      self.assertEqual(st["last_deploy_at"], 106.0)
 
 
 if __name__ == "__main__":

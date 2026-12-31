@@ -4250,10 +4250,23 @@
         </div>
         <div class="settings-list">
           <div class="setting-row">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+              <label style="display:flex;gap:8px;align-items:center;cursor:pointer;">
+                <input type="checkbox" id="jetson-auto-deploy-toggle" checked />
+                <span class="row-title" style="margin:0;">SSH 감지 시 :7011 자동 설치·유지</span>
+              </label>
+              <span class="lb-group__tag" id="jetson-auto-deploy-state">대기</span>
+            </div>
+            <p class="row-desc" style="margin:6px 0 4px;">
+              최초 1회 <code>setup.json</code>을 <code>CARROTSETUP</code>에 복사해 Jetson을 재부팅하면, 버튼을 누르지 않아도 SSH 접속을 감지해 <code>:7011</code>을 자동 설치합니다. 보호 모드 재부팅으로 내려간 경우에도 자동 복구됩니다. (발급 키 기준 · 쿨링팬 제외)
+            </p>
+            <div class="net-meta-line" id="jetson-auto-deploy-detail">상태 확인 중...</div>
+          </div>
+          <div class="setting-row">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
               <input type="text" id="jetson-ip-input" class="auth-input" style="width:180px;margin:0;padding:8px 10px;" placeholder="예: 192.168.1.14" autocomplete="off" />
               <button type="button" class="btn btn-sm" id="btn-jetson-ssh-test">SSH 연결 확인</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-jetson-deploy">:7011 원클릭 설치/업데이트</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-jetson-deploy">:7011 수동 설치/업데이트</button>
               <a class="btn btn-sm" id="jetson-admin-link" href="#" target="_blank" rel="noopener noreferrer" hidden>:7011 열기 ↗</a>
             </div>
             <pre class="net-meta-line" id="jetson-ssh-result" style="margin-top:10px;white-space:pre-wrap;font-family:var(--mono,monospace);"></pre>
@@ -5654,6 +5667,9 @@
       }
       if (isJetson) {
         loadJetsonAdmin();
+        startJetsonPoll();
+      } else {
+        stopJetsonPoll();
       }
       if (isTailscale) {
         loadCellular(true);
@@ -6665,12 +6681,39 @@
     document.getElementById("tab-btn-jetson").addEventListener("click", () => switchTab("jetson"));
 
     // --- Jetson Admin tab ---
+    let jetsonPollTimer = null;
+    const JETSON_AUTO_LABELS = {
+      idle: "대기",
+      disabled: "꺼짐",
+      waiting_key: "키 발급 대기",
+      waiting_ip: "IP 대기",
+      waiting_ssh: "SSH 대기",
+      deploying: "자동 설치 중",
+      running: "실행 중",
+      error: "오류",
+    };
+
+    function startJetsonPoll() {
+      if (jetsonPollTimer) return;
+      jetsonPollTimer = setInterval(() => {
+        if (activeTab === "jetson") loadJetsonAdmin();
+      }, 10000);
+    }
+
+    function stopJetsonPoll() {
+      if (jetsonPollTimer) {
+        clearInterval(jetsonPollTimer);
+        jetsonPollTimer = null;
+      }
+    }
+
     function renderJetsonAdmin(d) {
       const jl = d.jetlink || {};
       const ssh = d.ssh || {};
       const gen = ssh.generated || {};
       const cust = ssh.custom || {};
       const adm = d.admin || {};
+      const auto = d.auto_deploy || {};
       document.getElementById("jetson-state-tag").textContent = jl.state || "unavailable";
       document.getElementById("jetson-transport").textContent = jl.transport ? `${jl.transport} (설정: ${jl.configured_transport || "-"}) · p${jl.protocol ?? "-"}` : "-";
       document.getElementById("jetson-model").textContent = jl.model || "-";
@@ -6688,6 +6731,19 @@
       document.getElementById("jetson-custom-fp").textContent = cust.exists ? `외부 키: ${cust.fingerprint || cust.public_key.slice(0, 48)}` : "외부 키: 미등록";
       document.getElementById("btn-jetson-dl-gen").disabled = !gen.exists;
       document.getElementById("btn-jetson-dl-custom").disabled = !cust.exists;
+
+      const autoToggle = document.getElementById("jetson-auto-deploy-toggle");
+      if (autoToggle && typeof auto.enabled === "boolean") autoToggle.checked = auto.enabled;
+      const autoState = document.getElementById("jetson-auto-deploy-state");
+      if (autoState) autoState.textContent = JETSON_AUTO_LABELS[auto.phase] || auto.phase || "대기";
+      const autoDetail = document.getElementById("jetson-auto-deploy-detail");
+      if (autoDetail) {
+        const parts = [];
+        if (auto.last_error) parts.push(auto.last_error);
+        if (auto.last_notice) parts.push(auto.last_notice);
+        if (auto.last_deploy_at > 0) parts.push(`최근 자동 설치: ${new Date(auto.last_deploy_at * 1000).toLocaleTimeString()}`);
+        autoDetail.textContent = parts.length ? parts.join(" · ") : "상태 대기 중";
+      }
 
       const admTag = document.getElementById("jetson-admin-tag");
       const admLink = document.getElementById("jetson-admin-link");
@@ -6732,6 +6788,15 @@
     }
 
     document.getElementById("btn-jetson-refresh").addEventListener("click", loadJetsonAdmin);
+    document.getElementById("jetson-auto-deploy-toggle").addEventListener("change", async (ev) => {
+      const enabled = Boolean(ev.target.checked);
+      const res = await fetch("/api/jetson/auto_deploy", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
+      });
+      const d = await res.json().catch(() => ({}));
+      showToast(res.ok && d.ok ? (enabled ? "Jetson :7011 자동 설치·유지를 켰습니다." : "Jetson :7011 자동 설치·유지를 껐습니다.") : (d.error || "설정 변경 실패"), !res.ok || !d.ok);
+      loadJetsonAdmin();
+    });
     document.getElementById("btn-jetson-keygen").addEventListener("click", async () => {
       const res = await fetch("/api/jetson/ssh/generate", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ overwrite: false }),

@@ -1629,6 +1629,20 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       self._send_json(payload, status=status)
       return
 
+    if path == "/api/jetson/auto_deploy":
+      body = self._read_json_body()
+      if body is None:
+        return
+      if "enabled" in body:
+        status, payload = jetson_admin_bridge.set_auto_deploy_enabled(bool(body.get("enabled")))
+        self._send_json(payload, status=status)
+        return
+      if body.get("trigger_now"):
+        self._send_json({"ok": True, "auto_deploy": jetson_admin_bridge.trigger_auto_deploy_now()})
+        return
+      self._send_json({"ok": True, "auto_deploy": jetson_admin_bridge.get_auto_deploy_state()})
+      return
+
     self.send_error(404, "Not Found")
 
 
@@ -1647,6 +1661,7 @@ def main() -> None:
       print(f"[grt_config] WARNING: failed to auto-issue api token: {exc}", flush=True)
 
   cellular_status.start_background_sampler(30.0)
+  jetson_admin_bridge.start_auto_deploy_watcher(12.0)
   ts_proxy = tailscale_web_proxy.start_background_proxy(target_port=7000, self_port=args.port)
   funnel_proxy = tailscale_web_proxy.start_background_funnel_proxy(listen_port=7002, target_port=7000, self_port=args.port)
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
@@ -1656,6 +1671,7 @@ def main() -> None:
   except KeyboardInterrupt:
     pass
   finally:
+    jetson_admin_bridge.stop_auto_deploy_watcher()
     server.server_close()
     if funnel_proxy is not None:
       funnel_proxy.stop()
