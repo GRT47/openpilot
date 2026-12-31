@@ -81,3 +81,44 @@ test("a stale load cannot revert a save and a failed preview is visible", async 
   await tab.playSoundPreview("prompt.wav");
   assert.match(tab.get("snd-preview-info").textContent, /기기 스피커 재생 실패/);
 });
+
+test("master volume slider previews audio_stopping.wav when available", async () => {
+  const played = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const tab = vm.runInNewContext(script + "\n({ loadSoundState, onSoundSliderChanged, getSelected: () => sndState.selectedFile })", {
+    document: (() => {
+      const map = new Map();
+      const mk = () => ({
+        checked: true,
+        addEventListener(name, handler) { this[name] = handler; },
+        appendChild() {}, dataset: {}, style: {}, classList: { toggle() {} },
+      });
+      return {
+        getElementById(id) { if (!map.has(id)) map.set(id, mk()); return map.get(id); },
+        querySelectorAll: () => [],
+        createElement: mk,
+      };
+    })(),
+    fetch: async (url, opts) => {
+      if (url.endsWith("/play")) played.push(JSON.parse(opts.body).file);
+      return reply({
+        volume: 100,
+        engage_volume: 50,
+        files: [
+          { name: "engage.wav", group: "engage", uses_engage_volume: true },
+          { name: "audio_stopping.wav", group: "voice", uses_engage_volume: false },
+        ],
+      });
+    },
+    clearTimeout() {},
+    setTimeout(fn) { return fn(); },
+    showToast() {},
+  });
+  await tab.loadSoundState();
+  assert.equal(tab.getSelected(), "audio_stopping.wav");
+  tab.onSoundSliderChanged("engage_volume", 60);
+  tab.onSoundSliderChanged("volume", 120);
+  await new Promise((r) => origSetTimeout(r, 10));
+  assert.deepEqual(played, ["engage.wav", "audio_stopping.wav"]);
+  assert.equal(tab.getSelected(), "audio_stopping.wav");
+});

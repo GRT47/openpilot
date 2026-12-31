@@ -7553,7 +7553,7 @@
       sounddRunning: false,
       output: "device",
       is_offroad: true,
-      selectedFile: "audio_engage.wav",
+      selectedFile: "audio_stopping.wav",
       files: [],
       saveTimer: null,
       pending: {},
@@ -7839,7 +7839,10 @@
       sndState.previewTimer = setTimeout(() => {
         sndState.previewTimer = null;
         let target = sndState.selectedFile;
-        if (key === "engage_volume" && !sndIsEngageFile(target)) {
+        if (key === "volume") {
+          const voicePick = sndState.files.find((f) => f.name === "audio_stopping.wav");
+          if (voicePick) target = voicePick.name;
+        } else if (key === "engage_volume" && !sndIsEngageFile(target)) {
           const engPick = sndState.files.find((f) => f.name === "engage.wav") || sndState.files.find((f) => f.uses_engage_volume);
           if (engPick) target = engPick.name;
         }
