@@ -112,7 +112,108 @@ function ensure_python_package {
   return 0
 }
 
+function runtime_deps_stamp_helper {
+  local mode="$1"
+  local stamp_path="${CARROT_PYDEPS_STAMP:-/data/carrot/state/pydeps_verified.stamp}"
+  python3 - "$mode" "$DIR" "$PYDEPS" "$stamp_path" <<'PY'
+import importlib.metadata as md
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+
+mode, repo_dir, pydeps_dir, stamp_path = sys.argv[1:5]
+version = ""
+if os.path.isfile("/VERSION"):
+  version = Path("/VERSION").read_text(encoding="utf-8", errors="replace").strip()
+is_agnos = os.path.exists("/AGNOS")
+is_tici = os.path.exists("/TICI")
+has_gitattr = os.path.isfile(os.path.join(repo_dir, ".gitattributes"))
+try:
+  pydeps_mtime = os.stat(pydeps_dir).st_mtime_ns
+except OSError:
+  pydeps_mtime = 0
+wheels_dir = os.path.join(repo_dir, "third_party", "wheels")
+try:
+  wheels = sorted(e.name for e in os.scandir(wheels_dir) if e.name.endswith(".whl"))
+except OSError:
+  wheels = []
+
+expected = {
+  "version": version,
+  "is_agnos": is_agnos,
+  "is_tici": is_tici,
+  "has_gitattr": has_gitattr,
+  "py_exe": sys.executable,
+  "py_ver": sys.version,
+  "pydeps_dir": pydeps_dir,
+  "pydeps_mtime_ns": pydeps_mtime,
+  "wheels": wheels,
+}
+
+def specs_and_versions_ok() -> bool:
+  mods = [
+    "serial", "msgpack", "aiohttp", "aiortc", "av", "pylibsrtp",
+    "psutil", "crcmod", "jsonrpc", "qrcode", "brotli", "usb",
+    "cv2", "acados", "casadi", "json11", "shapely",
+  ]
+  if is_tici or is_agnos:
+    mods.extend(["eigen", "libjpeg"])
+  if has_gitattr:
+    mods.append("catch2")
+  if is_agnos and version == "20.8-carrot-bt1":
+    mods.append("raylib")
+  for m in mods:
+    if importlib.util.find_spec(m) is None:
+      return False
+  try:
+    if md.version("opencv-python-headless") != "4.13.0.92":
+      return False
+    if is_agnos and version == "20.8-carrot-bt1":
+      if md.version("comma-deps-raylib") != "6.0.0.1.post103":
+        return False
+  except md.PackageNotFoundError:
+    return False
+  return True
+
+if mode == "check":
+  if not os.path.isfile(stamp_path):
+    sys.exit(1)
+  try:
+    saved = json.loads(Path(stamp_path).read_text(encoding="utf-8"))
+  except Exception:
+    sys.exit(1)
+  if saved != expected:
+    sys.exit(1)
+  sys.exit(0 if specs_and_versions_ok() else 1)
+
+if mode == "write":
+  if not specs_and_versions_ok():
+    sys.exit(0)
+  parent = os.path.dirname(stamp_path)
+  if not parent or not os.path.isdir(parent):
+    sys.exit(0)
+  tmp = f"{stamp_path}.tmp.{os.getpid()}"
+  try:
+    Path(tmp).write_text(json.dumps(expected, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, stamp_path)
+  except OSError:
+    try:
+      os.unlink(tmp)
+    except OSError:
+      pass
+  sys.exit(0)
+sys.exit(1)
+PY
+}
+
 function bootstrap_runtime_dependencies {
+  if runtime_deps_stamp_helper check; then
+    echo "Runtime Python dependencies verified (fast cache hit)."
+    return 0
+  fi
+
   if ! ensure_python_package serial pyserial 1 || \
      ! ensure_python_package msgpack msgpack 1 || \
      ! ensure_python_package aiohttp aiohttp 1 1 || \
@@ -165,6 +266,7 @@ function bootstrap_runtime_dependencies {
   fi
 
   ensure_python_package shapely shapely 0
+  runtime_deps_stamp_helper write || true
 }
 
 function show_agnos_update_failure {
@@ -516,6 +618,7 @@ BUILD_OK_STAMP="/data/carrot_build.ok"
 # C4: the marker of an interrupted build, kept while recovering; its mtime dates the interruption.
 INTERRUPTED_MARKER="/data/carrot_build.interrupted"
 BUILD_INPUT_STAMP=""
+BUILD_OK_MATCH=0
 
 # Commit tree, tracked working-tree changes and AGNOS version. Untracked build outputs are excluded.
 function build_input_stamp {
@@ -610,8 +713,10 @@ function consume_rebuild_request {
   # Armed right before the Params build, unless the inputs match the last finished build.
   stamp="$(build_input_stamp)"
   BUILD_INPUT_STAMP="$stamp"
+  BUILD_OK_MATCH=0
   if [ -n "$stamp" ] && [ -f "$BUILD_OK_STAMP" ] && [ "$stamp" = "$(cat "$BUILD_OK_STAMP" 2>/dev/null)" ]; then
     echo "Build inputs match the last finished build; power-loss marker not armed"
+    BUILD_OK_MATCH=1
   else
     arm_build_marker
   fi
@@ -856,7 +961,9 @@ function launch {
 
   # start manager
   cd openpilot/system/manager
-  if [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
+  local ran_build=0
+  if [ "$FORCE_REBUILD" = "1" ] || { [ ! -f "$DIR/prebuilt" ] && [ "$BUILD_OK_MATCH" != "1" ]; }; then
+    ran_build=1
     # C4: missing binaries or a reset can force a real build even with unchanged inputs.
     if [ "$FORCE_REBUILD" = "1" ] && [ ! -f "$BUILD_MARKER" ]; then
       arm_build_marker
@@ -872,13 +979,20 @@ function launch {
         echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
       fi
     fi
+  else
+    echo "Build inputs match last finished build; skipping ./build.py."
   fi
   boot_mark after_build_step
-  finish_build_marker
+  if [ "$ran_build" = "1" ] || [ -f "$BUILD_MARKER" ]; then
+    finish_build_marker
+  fi
   # Never start driving services if a rebuild left the Params registry stale.
-  if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
-    echo "Native Params still do not match this checkout; not starting manager."
-    show_startup_failure "Native Params do not match this checkout"
+  # When build.py was skipped, invalidate_native_build_if_needed already ran params_check.py.
+  if [ "$ran_build" = "1" ]; then
+    if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then
+      echo "Native Params still do not match this checkout; not starting manager."
+      show_startup_failure "Native Params do not match this checkout"
+    fi
   fi
   boot_mark after_params_check
   python3 -m openpilot.selfdrive.modeld.internal_model || show_startup_failure "Internal model selection failed"
