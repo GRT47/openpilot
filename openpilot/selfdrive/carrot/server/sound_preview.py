@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import array
+import json
 import math
 import os
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from contextlib import suppress
 
@@ -19,6 +21,13 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _SELFDRIVE_DIR = os.path.dirname(os.path.dirname(_THIS_DIR))
 _ASSETS_DIR = os.path.join(_SELFDRIVE_DIR, "assets")
 _PARAMS_DIR = os.environ.get("PARAMS_ROOT", "/data/params/d")
+_PREVIEW_REQ_PATH = "/tmp/grt_sound_preview.json"
+_PREVIEW_ACK_PATH = "/tmp/grt_sound_preview_ack.json"
+_AMBIENT_CACHE_PATH = "/tmp/grt_sound_ambient.json"
+# Matches Niro EV measured cabin median (00000417--20a4997e0d--2, 526 samples)
+_DEFAULT_DRIVING_DB = 37.3
+_AMBIENT_CACHE_MAX_AGE_S = 300.0
+_SOUNDD_ACK_TIMEOUT_S = 1.6
 
 _SAFE_WAV_RE = re.compile(r"^[A-Za-z0-9_-]+\.wav$")
 _ENGAGE_FILES = frozenset({
@@ -147,6 +156,89 @@ def is_offroad() -> bool:
   return raw != "0"
 
 
+def _detect_device_type() -> str:
+  try:
+    with open("/sys/firmware/devicetree/base/model", "rb") as f:
+      model = f.read().decode("utf-8", errors="ignore").lower()
+    if "mici" in model:
+      return "mici"
+    if "tizi" in model:
+      return "tizi"
+  except OSError:
+    pass
+  return "mici"
+
+
+def calculate_driving_ambient_volume(weighted_db: float, device_type: str | None = None) -> float:
+  """Mirror openpilot.selfdrive.ui.soundd.Soundd.calculate_volume exactly."""
+  dtype = device_type or _detect_device_type()
+  ambient_db = 30.0 if dtype == "tizi" else 24.0
+  volume_base = 10.0 if dtype == "tizi" else 20.0
+  db_scale = 30.0
+  lin = ((float(weighted_db) - ambient_db) / db_scale) * 0.9 + 0.1
+  clipped = max(0.1, min(1.0, lin))
+  return math.pow(volume_base, clipped - 1.0)
+
+
+def get_driving_ambient_info() -> dict[str, object]:
+  """Return latest live cabin dB / ambient_volume written by soundd, or measured fallback."""
+  try:
+    with open(_AMBIENT_CACHE_PATH, "r", encoding="utf-8") as f:
+      cached = json.load(f)
+    updated_at = float(cached.get("updated_at") or 0.0)
+    db = float(cached.get("db"))
+    amb = float(cached.get("ambient_volume"))
+    if math.isfinite(db) and math.isfinite(amb) and (time.time() - updated_at) <= _AMBIENT_CACHE_MAX_AGE_S:
+      return {"db": round(db, 1), "ambient_volume": round(max(0.05, min(1.0, amb)), 4), "live": True}
+  except (OSError, ValueError, TypeError):
+    pass
+  fallback_amb = calculate_driving_ambient_volume(_DEFAULT_DRIVING_DB)
+  return {"db": _DEFAULT_DRIVING_DB, "ambient_volume": round(fallback_amb, 4), "live": False}
+
+
+def _is_soundd_running() -> bool:
+  if not os.path.isdir("/proc"):
+    return False
+  try:
+    for entry in os.listdir("/proc"):
+      if not entry.isdigit():
+        continue
+      try:
+        with open(f"/proc/{entry}/cmdline", "rb") as f:
+          cmd = f.read().decode("utf-8", errors="ignore")
+        if "openpilot.selfdrive.ui.soundd" in cmd or "selfdrive/ui/soundd.py" in cmd:
+          return True
+      except OSError:
+        continue
+  except OSError:
+    pass
+  return False
+
+
+def _write_preview_ipc(payload: dict) -> int:
+  seq = time.time_ns()
+  body = {**payload, "seq": seq, "ts": time.time()}
+  tmp = f"{_PREVIEW_REQ_PATH}.tmp.{os.getpid()}.{threading.get_ident()}"
+  with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(body, f, ensure_ascii=True)
+  os.replace(tmp, _PREVIEW_REQ_PATH)
+  return seq
+
+
+def _wait_preview_ack(seq: int, timeout_s: float = _SOUNDD_ACK_TIMEOUT_S) -> dict | None:
+  deadline = time.monotonic() + timeout_s
+  while time.monotonic() < deadline:
+    try:
+      with open(_PREVIEW_ACK_PATH, "r", encoding="utf-8") as f:
+        ack = json.load(f)
+      if isinstance(ack, dict) and ack.get("seq") == seq:
+        return ack
+    except (OSError, ValueError):
+      pass
+    time.sleep(0.04)
+  return None
+
+
 def _wav_stats(path: str) -> dict[str, object]:
   st = os.stat(path)
   cache_key = (path, st.st_mtime_ns, st.st_size)
@@ -234,12 +326,17 @@ def get_sound_state() -> dict[str, object]:
     volume = _read_param_int("SoundVolumeAdjust", 100)
     engage_volume = _read_param_int("SoundVolumeAdjustEngage", 10)
 
+  amb_info = get_driving_ambient_info()
   return {
     "sound_dir": dir_name,
     "language": lang,
     "volume": volume,
     "engage_volume": engage_volume,
     "is_offroad": is_offroad(),
+    "soundd_running": _is_soundd_running(),
+    "default_ambient_scale": amb_info["ambient_volume"],
+    "driving_ambient_db": amb_info["db"],
+    "driving_ambient_live": amb_info["live"],
     "aplay_available": shutil.which("aplay") is not None,
     "playing_file": playing,
     "files": files,
@@ -342,6 +439,22 @@ def _cleanup_proc_locked() -> None:
 def stop_playback() -> None:
   with _PLAY_LOCK:
     _cleanup_proc_locked()
+  if _is_soundd_running():
+    with suppress(OSError):
+      seq = _write_preview_ipc({"stop": True})
+      _wait_preview_ack(seq, timeout_s=0.4)
+
+
+def _parse_ambient_mode(raw_amb: object) -> tuple[bool, float]:
+  """Return (use_live_driving_ambient, explicit_scale)."""
+  amb_info = get_driving_ambient_info()
+  default_amb = float(amb_info["ambient_volume"])
+  if raw_amb is None or raw_amb == "" or str(raw_amb).strip().lower() in ("driving", "live", "auto"):
+    return True, default_amb
+  val = float(raw_amb)
+  if not math.isfinite(val):
+    raise ValueError("invalid ambient_scale")
+  return False, max(0.05, min(1.0, val))
 
 
 def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
@@ -350,30 +463,54 @@ def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
   src_path = resolve_wav_path(filename)
   if not src_path:
     return 404, {"ok": False, "error": "음원 파일을 찾을 수 없습니다."}
-  if not is_offroad():
-    return 409, {"ok": False, "error": "주행 중에는 기기 스피커 미리듣기가 차단됩니다. 브라우저 재생을 이용해 주세요."}
-  aplay_bin = shutil.which("aplay")
-  if not aplay_bin:
-    return 500, {"ok": False, "error": "이 기기에서 재생 프로그램(aplay)을 찾을 수 없습니다."}
 
   raw_vol = body.get("volume", _read_param_int("SoundVolumeAdjust", 100))
   raw_eng = body.get("engage_volume", _read_param_int("SoundVolumeAdjustEngage", 10))
-  raw_amb = body.get("ambient_scale", 1.0)
+  raw_amb = body.get("ambient_scale", "driving")
   try:
-    vol, eng, amb = float(raw_vol), float(raw_eng), float(raw_amb)
-    if not all(map(math.isfinite, (vol, eng, amb))):
+    vol, eng = float(raw_vol), float(raw_eng)
+    if not all(map(math.isfinite, (vol, eng))):
       raise ValueError
+    use_live_ambient, amb = _parse_ambient_mode(raw_amb)
   except (TypeError, ValueError, OverflowError):
     return 400, {"ok": False, "error": "볼륨 값을 확인해 주세요."}
 
   vol, eng = (max(0.0, min(200.0, v)) for v in (vol, eng))
-  gain = (vol / 100.0) * (eng / 100.0 if filename in _ENGAGE_FILES else 1.0) * max(0.05, min(1.0, amb))
+
+  # Route through soundd whenever it owns the audio stream (onroad or driver view).
+  if _is_soundd_running() or not is_offroad():
+    if not _is_soundd_running():
+      return 503, {"ok": False, "error": "주행 사운드 서비스(soundd)가 아직 준비되지 않았습니다."}
+    try:
+      seq = _write_preview_ipc({
+        "file": filename,
+        "volume": vol,
+        "engage_volume": eng,
+        "use_live_ambient": use_live_ambient,
+        "ambient_scale": amb,
+      })
+    except OSError as exc:
+      return 500, {"ok": False, "error": f"주행 스피커 요청 실패 ({exc})"}
+    ack = _wait_preview_ack(seq)
+    if ack is None:
+      return 504, {"ok": False, "error": "주행 사운드 서비스(soundd) 응답 시간이 초과됐습니다."}
+    if not ack.get("ok"):
+      status = int(ack.get("status") or 500)
+      return status, {"ok": False, "error": str(ack.get("error") or "주행 스피커 재생 실패")}
+    return 200, {k: v for k, v in ack.items() if k != "seq"}
+
+  aplay_bin = shutil.which("aplay")
+  if not aplay_bin:
+    return 500, {"ok": False, "error": "이 기기에서 재생 프로그램(aplay)을 찾을 수 없습니다."}
+
+  amb_info = get_driving_ambient_info()
+  gain = (vol / 100.0) * (eng / 100.0 if filename in _ENGAGE_FILES else 1.0) * amb
   tmp_path = None
   try:
     with _PLAY_LOCK:
       tmp_path, meta = scale_wav_to_temp(src_path, gain)
-      if not is_offroad():
-        return 409, {"ok": False, "error": "주행 중에는 기기 스피커 미리듣기가 차단됩니다."}
+      if not is_offroad() or _is_soundd_running():
+        return 409, {"ok": False, "error": "주행 모드로 전환되었습니다. 다시 재생해 주세요."}
       _cleanup_proc_locked()
       proc = subprocess.Popen(
         [aplay_bin, "-q", tmp_path],
@@ -384,7 +521,6 @@ def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
       _ACTIVE_PROC = proc
       _ACTIVE_FILE = filename
 
-    # The threaded server can still stop or replace playback while this request waits.
     try:
       _, stderr = proc.communicate(timeout=30)
     except subprocess.TimeoutExpired:
@@ -402,7 +538,16 @@ def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
     if proc.returncode:
       reason = stderr.decode("utf-8", errors="replace").strip()[:240] or f"aplay 종료 코드 {proc.returncode}"
       return 500, {"ok": False, "error": f"기기 스피커 재생 실패 ({reason})"}
-    return 200, {"ok": True, "file": filename, "uses_engage_volume": filename in _ENGAGE_FILES, **meta}
+    return 200, {
+      "ok": True,
+      "file": filename,
+      "via": "aplay",
+      "uses_engage_volume": filename in _ENGAGE_FILES,
+      "ambient_volume": round(amb, 4),
+      "ambient_db": amb_info["db"] if use_live_ambient else None,
+      "ambient_live": bool(use_live_ambient and amb_info["live"]),
+      **meta,
+    }
   except (OSError, ValueError, EOFError, wave.Error) as exc:
     return 500, {"ok": False, "error": f"기기 스피커 재생 실패 ({exc})"}
   finally:

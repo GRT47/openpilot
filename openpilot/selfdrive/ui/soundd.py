@@ -1,6 +1,8 @@
+import json
 import math
 import numpy as np
 import os
+import re
 import time
 import wave
 
@@ -35,6 +37,52 @@ if HARDWARE.get_device_type() == "tizi":
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 ButtonType = car.CarState.ButtonEvent.Type
 ENGAGE_VOLUME_ALERTS = (AudibleAlert.engage, AudibleAlert.disengage, AudibleAlert.reverseGear)
+ENGAGE_VOLUME_FILES = frozenset({
+  "engage.wav",
+  "disengage.wav",
+  "engage_tizi.wav",
+  "disengage_tizi.wav",
+  "reverse_gear.wav",
+})
+_PREVIEW_REQ_PATH = "/tmp/grt_sound_preview.json"
+_PREVIEW_ACK_PATH = "/tmp/grt_sound_preview_ack.json"
+_AMBIENT_CACHE_PATH = "/tmp/grt_sound_ambient.json"
+_PREVIEW_SAFE_WAV_RE = re.compile(r"^[A-Za-z0-9_-]+\.wav$")
+_PREVIEW_MAX_AGE_S = 5.0
+_PREVIEW_FILENAME_TO_ALERT = {meta[0]: alert for alert, meta in {
+  AudibleAlert.engage: ("engage.wav",),
+  AudibleAlert.disengage: ("disengage.wav",),
+  AudibleAlert.refuse: ("refuse.wav",),
+  AudibleAlert.prompt: ("prompt.wav",),
+  AudibleAlert.promptDistracted: ("prompt_distracted.wav",),
+  AudibleAlert.warningSoft: ("warning_soft.wav",),
+  AudibleAlert.warningImmediate: ("warning_immediate.wav",),
+  AudibleAlert.longEngaged: ("tici_engaged.wav",),
+  AudibleAlert.longDisengaged: ("tici_disengaged.wav",),
+  AudibleAlert.trafficSignGreen: ("traffic_sign_green.wav",),
+  AudibleAlert.trafficSignChanged: ("traffic_sign_changed.wav",),
+  AudibleAlert.trafficError: ("audio_traffic_error.wav",),
+  AudibleAlert.bsdWarning: ("audio_car_watchout.wav",),
+  AudibleAlert.laneChange: ("audio_lane_change.wav",),
+  AudibleAlert.stopStop: ("audio_stopstop.wav",),
+  AudibleAlert.stopping: ("audio_stopping.wav",),
+  AudibleAlert.autoHold: ("audio_auto_hold.wav",),
+  AudibleAlert.engage2: ("audio_engage.wav",),
+  AudibleAlert.disengage2: ("audio_disengage.wav",),
+  AudibleAlert.speedDown: ("audio_speed_down.wav",),
+  AudibleAlert.audioTurn: ("audio_turn.wav",),
+  AudibleAlert.reverseGear: ("reverse_gear.wav",),
+  AudibleAlert.audio1: ("audio_1.wav",),
+  AudibleAlert.audio2: ("audio_2.wav",),
+  AudibleAlert.audio3: ("audio_3.wav",),
+  AudibleAlert.audio4: ("audio_4.wav",),
+  AudibleAlert.audio5: ("audio_5.wav",),
+  AudibleAlert.audio6: ("audio_6.wav",),
+  AudibleAlert.audio7: ("audio_7.wav",),
+  AudibleAlert.audio8: ("audio_8.wav",),
+  AudibleAlert.audio9: ("audio_9.wav",),
+  AudibleAlert.audio10: ("audio_10.wav",),
+}.items()}
 
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
@@ -188,6 +236,15 @@ class Soundd:
     self.current_alert_type = ""
     self.current_sound_frame = 0
 
+    self._preview_active = False
+    self._preview_data: np.ndarray | None = None
+    self._preview_frame = 0
+    self._preview_gain = 0.0
+    self._preview_file = ""
+    self._preview_req_mtime_ns: int | None = None
+    self._preview_last_seq: object = None
+    self._ambient_saved_at = 0.0
+
     self.selfdrive_timeout_alert = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
@@ -253,6 +310,10 @@ class Soundd:
     alert, alert_type, volume = self.current_alert, self.current_alert_type, self.current_volume
 
     if alert != AudibleAlert.none:
+      # Real driving alerts always preempt preview playback immediately.
+      if getattr(self, "_preview_active", False):
+        self._preview_active = False
+        self._preview_data = None
       if alert in ENGAGE_VOLUME_ALERTS:
         volume *= self.engage_volume
       num_loops = sound_list[alert][1]
@@ -269,7 +330,22 @@ class Soundd:
         written_frames += frames_to_write
         self.current_sound_frame += frames_to_write
 
-    return ret * dm_warning_volume(alert, alert_type, volume)
+      return ret * dm_warning_volume(alert, alert_type, volume)
+
+    if getattr(self, "_preview_active", False) and getattr(self, "_preview_data", None) is not None:
+      preview_data = self._preview_data
+      start = self._preview_frame
+      remaining = preview_data.shape[0] - start
+      if remaining > 0:
+        n = min(frames, remaining)
+        ret[:n] = preview_data[start:start + n] * self._preview_gain
+        self._preview_frame = start + n
+      if self._preview_frame >= preview_data.shape[0]:
+        self._preview_active = False
+        self._preview_data = None
+      return ret
+
+    return ret
 
   def callback(self, data_out: np.ndarray, frames: int, time, status) -> None:
     if status:
@@ -328,6 +404,137 @@ class Soundd:
       self.update_alert(AudibleAlert.none)
       self.selfdrive_timeout_alert = False
 
+  def _write_json_atomic(self, path: str, payload: dict) -> None:
+    tmp = f"{path}.tmp.{os.getpid()}"
+    try:
+      with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=True)
+      os.replace(tmp, path)
+    except OSError:
+      try:
+        os.unlink(tmp)
+      except OSError:
+        pass
+
+  def _load_preview_pcm(self, filename: str) -> np.ndarray | None:
+    if not _PREVIEW_SAFE_WAV_RE.match(filename):
+      return None
+    mapped_alert = _PREVIEW_FILENAME_TO_ALERT.get(filename)
+    if mapped_alert is not None and mapped_alert in self.loaded_sounds:
+      if sound_list[mapped_alert][0] == filename:
+        return self.loaded_sounds[mapped_alert]
+    sound_dir = os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", sound_asset_dir_for_language(self.lang))
+    fallback_dir = os.path.join(BASEDIR, "openpilot", "selfdrive", "assets", "sounds_eng")
+    target = None
+    for base in (sound_dir, fallback_dir):
+      if not os.path.isdir(base):
+        continue
+      candidate = os.path.realpath(os.path.join(base, filename))
+      if candidate.startswith(os.path.realpath(base) + os.sep) and os.path.isfile(candidate):
+        target = candidate
+        break
+    if target is None:
+      return None
+    with wave.open(target, "r") as wavefile:
+      if wavefile.getsampwidth() != 2:
+        return None
+      nchannels = wavefile.getnchannels()
+      if nchannels not in (1, 2):
+        return None
+      actual_rate = wavefile.getframerate()
+      samples = np.frombuffer(wavefile.readframes(wavefile.getnframes()), dtype=np.int16)
+    if nchannels == 2:
+      samples = samples[0::2] / 2 + samples[1::2] / 2
+    resampled = linear_resample(samples, actual_rate, SAMPLE_RATE)
+    return resampled.astype(np.float32) / (2**16 / 2)
+
+  def _handle_preview_request(self) -> None:
+    try:
+      st = os.stat(_PREVIEW_REQ_PATH)
+    except OSError:
+      return
+    if self._preview_req_mtime_ns == st.st_mtime_ns:
+      return
+    self._preview_req_mtime_ns = st.st_mtime_ns
+    try:
+      with open(_PREVIEW_REQ_PATH, "r", encoding="utf-8") as f:
+        req = json.load(f)
+    except (OSError, ValueError):
+      return
+    if not isinstance(req, dict):
+      return
+    seq = req.get("seq")
+    if seq is None or seq == self._preview_last_seq:
+      return
+    self._preview_last_seq = seq
+    ts = float(req.get("ts") or 0.0)
+    if ts > 0 and (time.time() - ts) > _PREVIEW_MAX_AGE_S:
+      return
+
+    if req.get("stop"):
+      self._preview_active = False
+      self._preview_data = None
+      self._write_json_atomic(_PREVIEW_ACK_PATH, {"seq": seq, "ok": True, "stopped": True, "via": "soundd"})
+      return
+
+    if self.current_alert != AudibleAlert.none:
+      self._write_json_atomic(_PREVIEW_ACK_PATH, {
+        "seq": seq,
+        "ok": False,
+        "status": 409,
+        "error": "실제 주행 경고음 재생 중입니다. 잠시 후 다시 시도해 주세요.",
+      })
+      return
+
+    filename = str(req.get("file") or "").strip()
+    try:
+      pcm = self._load_preview_pcm(filename)
+    except Exception as exc:
+      self._write_json_atomic(_PREVIEW_ACK_PATH, {"seq": seq, "ok": False, "status": 500, "error": f"음원 로드 실패 ({exc})"})
+      return
+    if pcm is None or pcm.size == 0:
+      self._write_json_atomic(_PREVIEW_ACK_PATH, {"seq": seq, "ok": False, "status": 404, "error": "음원 파일을 찾을 수 없습니다."})
+      return
+
+    try:
+      vol = max(0.0, min(200.0, float(req.get("volume", 100))))
+      eng = max(0.0, min(200.0, float(req.get("engage_volume", 10))))
+      use_live = bool(req.get("use_live_ambient", True))
+      amb_vol = float(self.ambient_volume) if use_live else max(0.05, min(1.0, float(req.get("ambient_scale", 1.0))))
+    except (TypeError, ValueError):
+      self._write_json_atomic(_PREVIEW_ACK_PATH, {"seq": seq, "ok": False, "status": 400, "error": "볼륨 값을 확인해 주세요."})
+      return
+
+    is_eng = filename in ENGAGE_VOLUME_FILES
+    gain = (vol / 100.0) * (eng / 100.0 if is_eng else 1.0) * amb_vol
+    scaled = pcm * gain
+    abs_scaled = np.abs(scaled)
+    peak = float(np.max(abs_scaled)) if abs_scaled.size else 0.0
+    clipped = int(np.sum(abs_scaled > 1.0))
+    peak_db = round(20.0 * math.log10(peak), 1) if peak > 0.0 else -96.0
+    ambient_db = round(float(self.spl_filter_weighted.x), 1) if self.spl_filter_weighted.initialized else None
+
+    self._preview_data = pcm
+    self._preview_frame = 0
+    self._preview_gain = gain
+    self._preview_file = filename
+    self._preview_active = True
+
+    self._write_json_atomic(_PREVIEW_ACK_PATH, {
+      "seq": seq,
+      "ok": True,
+      "file": filename,
+      "via": "soundd",
+      "uses_engage_volume": is_eng,
+      "ambient_volume": round(amb_vol, 4),
+      "ambient_db": ambient_db,
+      "ambient_live": bool(use_live and self.spl_filter_weighted.initialized),
+      "gain": round(gain, 6),
+      "peak_db": peak_db,
+      "peak_pct": round(min(peak, 1.0) * 100.0, 1),
+      "clipped_samples": clipped,
+    })
+
   def calculate_volume(self, weighted_db):
     volume = ((weighted_db - AMBIENT_DB) / DB_SCALE) * (MAX_VOLUME - MIN_VOLUME) + MIN_VOLUME
     return math.pow(VOLUME_BASE, (np.clip(volume, MIN_VOLUME, MAX_VOLUME) - 1))
@@ -358,12 +565,22 @@ class Soundd:
         if sm.updated['soundPressure'] and self.current_alert == AudibleAlert.none: # only update volume filter when not playing alert
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
           self.ambient_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
+          now_m = time.monotonic()
+          if now_m - self._ambient_saved_at >= 5.0:
+            self._ambient_saved_at = now_m
+            self._write_json_atomic(_AMBIENT_CACHE_PATH, {
+              "db": round(float(self.spl_filter_weighted.x), 1),
+              "ambient_volume": round(float(self.ambient_volume), 4),
+              "updated_at": time.time(),
+            })
         self.update_volume_settings()
 
         if cruise_main_toggle.update(sm['carState'].buttonEvents, sm['selfdriveState'].enabled):
           self.update_alert(AudibleAlert.prompt)
         else:
           self.get_audible_alert(sm)
+
+        self._handle_preview_request()
 
         rk.keep_time()
 

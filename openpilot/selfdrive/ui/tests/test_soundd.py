@@ -228,6 +228,51 @@ class TestSoundd:
     assert soundd.current_alert == AudibleAlert.warningImmediate
     assert soundd.current_sound_frame == 0
 
+  def test_preview_uses_live_ambient_and_real_alert_preempts_it(self, monkeypatch, tmp_path):
+    req_path = tmp_path / "req.json"
+    ack_path = tmp_path / "ack.json"
+    monkeypatch.setattr("openpilot.selfdrive.ui.soundd._PREVIEW_REQ_PATH", str(req_path))
+    monkeypatch.setattr("openpilot.selfdrive.ui.soundd._PREVIEW_ACK_PATH", str(ack_path))
+    import json as _json
+    soundd = Soundd.__new__(Soundd)
+    soundd.current_alert = AudibleAlert.none
+    soundd.current_alert_type = ''
+    soundd.current_sound_frame = 0
+    soundd.current_volume = 0.25
+    soundd.ambient_volume = 0.22
+    soundd.engage_volume = 0.5
+    soundd.lang = "ko"
+    soundd.spl_filter_weighted = SimpleNamespace(initialized=True, x=37.3)
+    soundd.loaded_sounds = {
+      AudibleAlert.prompt: np.full(8, 0.5, dtype=np.float32),
+      AudibleAlert.warningImmediate: np.ones(8, dtype=np.float32),
+    }
+    soundd._preview_active = False
+    soundd._preview_data = None
+    soundd._preview_frame = 0
+    soundd._preview_gain = 0.0
+    soundd._preview_file = ""
+    soundd._preview_req_mtime_ns = None
+    soundd._preview_last_seq = None
+
+    req_path.write_text(_json.dumps({
+      "seq": 101,
+      "ts": time.time(),
+      "file": "prompt.wav",
+      "volume": 100,
+      "engage_volume": 50,
+      "use_live_ambient": True,
+    }), encoding="utf-8")
+    soundd._handle_preview_request()
+    ack = _json.loads(ack_path.read_text(encoding="utf-8"))
+    assert ack["ok"] and ack["via"] == "soundd" and abs(ack["gain"] - 0.22) < 1e-5
+    np.testing.assert_allclose(soundd.get_sound_data(4), 0.5 * 0.22)
+
+    # Real alert must immediately preempt remaining preview frames
+    soundd.update_alert(AudibleAlert.warningImmediate, "driverDistracted3/permanent")
+    np.testing.assert_allclose(soundd.get_sound_data(4), 1.0)
+    assert not soundd._preview_active
+
   def test_unsupported_alert_is_ignored(self):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert = AudibleAlert.none

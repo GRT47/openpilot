@@ -3497,8 +3497,8 @@
     </div>
 
     <div id="panel-sound" class="tab-panel" hidden style="display:grid; gap:18px;">
-      <div class="banner warn" id="snd-onroad-warn" hidden>
-        <strong>주행 중 안내:</strong> 실제 경고음 간섭 방지를 위해 기기 스피커 미리듣기는 비활성화되어 있습니다. <strong>브라우저</strong> 출력으로 미리 들어보세요.
+      <div class="banner" id="snd-onroad-warn" hidden>
+        <strong>주행 중 미리듣기 활성:</strong> <code>soundd</code>를 통해 실제 주행 볼륨으로 재생되며, 실제 안전 경고음이 울리면 즉시 경고음이 우선됩니다.
       </div>
 
       <section class="lb-group lb-group--single">
@@ -3522,9 +3522,10 @@
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="row-desc" style="margin:0;">주행 소음 기준</span>
                 <div class="snd-seg" role="group" aria-label="주행 소음 시뮬레이션">
-                  <button type="button" class="snd-seg-btn" id="snd-amb-30" data-amb="0.3">조용함 30%</button>
-                  <button type="button" class="snd-seg-btn" id="snd-amb-60" data-amb="0.6">도심 60%</button>
-                  <button type="button" class="snd-seg-btn active" id="snd-amb-100" data-amb="1">최대 100%</button>
+                  <button type="button" class="snd-seg-btn active" id="snd-amb-driving" data-amb="driving">실주행</button>
+                  <button type="button" class="snd-seg-btn" id="snd-amb-10" data-amb="0.1">초정숙 10%</button>
+                  <button type="button" class="snd-seg-btn" id="snd-amb-45" data-amb="0.45">고속 45%</button>
+                  <button type="button" class="snd-seg-btn" id="snd-amb-100" data-amb="1">최대 100%</button>
                 </div>
               </div>
             </div>
@@ -7545,7 +7546,11 @@
     const sndState = {
       volume: 100,
       engage_volume: 10,
-      ambient: 1.0,
+      ambientMode: "driving",
+      ambient: 0.2229,
+      drivingAmbientDb: 37.3,
+      drivingAmbientLive: false,
+      sounddRunning: false,
       output: "device",
       is_offroad: true,
       selectedFile: "audio_engage.wav",
@@ -7586,6 +7591,20 @@
     function renderSoundState(data) {
       renderSoundVolumes(data);
       sndState.is_offroad = data.is_offroad !== false;
+      sndState.sounddRunning = !!data.soundd_running;
+      if (typeof data.default_ambient_scale === "number" && data.default_ambient_scale > 0) {
+        sndState.ambient = data.default_ambient_scale;
+      }
+      if (typeof data.driving_ambient_db === "number") {
+        sndState.drivingAmbientDb = data.driving_ambient_db;
+      }
+      sndState.drivingAmbientLive = !!data.driving_ambient_live;
+      const drvBtn = document.getElementById("snd-amb-driving");
+      if (drvBtn) {
+        const pct = Math.round(sndState.ambient * 100);
+        const tag = sndState.drivingAmbientLive ? "실시간" : "기준";
+        drvBtn.textContent = `실주행 ${Math.round(sndState.drivingAmbientDb)}dB (${pct}% · ${tag})`;
+      }
       sndState.files = Array.isArray(data.files) ? data.files : [];
       if (!sndState.files.some((f) => f.name === sndState.selectedFile) && sndState.files.length) {
         sndState.selectedFile = sndState.files[0].name;
@@ -7593,14 +7612,16 @@
 
       document.getElementById("snd-dir-tag").textContent = data.sound_dir || "sounds";
       document.getElementById("snd-count-tag").textContent = `${sndState.files.length}개`;
-      const availability = !sndState.is_offroad ? "주행 중 · 브라우저 재생만 가능" :
-        data.aplay_available === false ? "기기 재생 프로그램 없음 · 브라우저 재생만 가능" : "기기 재생 가능";
+      const devicePlayable = sndState.sounddRunning || (sndState.is_offroad && data.aplay_available !== false);
+      const availability = !sndState.is_offroad
+        ? (sndState.sounddRunning ? "주행 중 · soundd 실주행 볼륨 미리듣기 가능" : "주행 중 · soundd 대기 중")
+        : data.aplay_available === false ? "기기 재생 프로그램 없음 · 브라우저 재생만 가능" : "기기 재생 가능 (실주행 볼륨 기준)";
       document.getElementById("snd-status-hint").textContent = `${data.language || "-"} · ${availability}`;
       document.getElementById("snd-onroad-warn").hidden = sndState.is_offroad;
 
       document.getElementById("btn-snd-test").disabled = !sndState.files.length;
       const device = document.getElementById("snd-out-device");
-      device.disabled = !sndState.is_offroad || data.aplay_available === false;
+      device.disabled = !devicePlayable;
       if (device.disabled && sndState.output === "device") document.getElementById("snd-out-browser").click();
 
       const container = document.getElementById("snd-list-container");
@@ -7754,7 +7775,8 @@
       clearTimeout(sndState.previewTimer);
       const id = ++sndState.previewId;
       const isEng = sndIsEngageFile(filename);
-      const gain = (sndState.volume / 100) * (isEng ? (sndState.engage_volume / 100) : 1) * sndState.ambient;
+      const effAmb = sndState.ambientMode === "driving" ? sndState.ambient : Number(sndState.ambientMode);
+      const gain = (sndState.volume / 100) * (isEng ? (sndState.engage_volume / 100) : 1) * effAmb;
       const infoEl = document.getElementById("snd-preview-info");
       if (gain === 0) {
         infoEl.textContent = "음소거 상태입니다. 0%로 저장된 볼륨을 올려 주세요.";
@@ -7764,7 +7786,7 @@
         try {
           await playSoundInBrowser(filename, gain, id);
           if (id !== sndState.previewId) return;
-          infoEl.textContent = `브라우저 재생: ${filename} · 배율 ${Number((gain * 100).toFixed(2))}% (주행 소음 ${Math.round(sndState.ambient * 100)}%)`;
+          infoEl.textContent = `브라우저 재생: ${filename} · 배율 ${Number((gain * 100).toFixed(2))}% (주행 소음 ${Math.round(effAmb * 100)}%)`;
         } catch (err) {
           if (id !== sndState.previewId) return;
           showToast(`브라우저 재생 실패: ${err.message}`, true);
@@ -7780,7 +7802,7 @@
             file: filename,
             volume: sndState.volume,
             engage_volume: sndState.engage_volume,
-            ambient_scale: sndState.ambient,
+            ambient_scale: sndState.ambientMode === "driving" ? "driving" : Number(sndState.ambientMode),
           }),
         });
         const data = await res.json();
@@ -7790,10 +7812,14 @@
           infoEl.textContent = "재생이 중지되었습니다.";
           return;
         }
+        const viaLabel = data.via === "soundd" ? "주행 스피커(soundd)" : "기기 스피커";
+        const ambLabel = typeof data.ambient_volume === "number"
+          ? ` · 소음보정 ${Math.round(data.ambient_volume * 100)}%${typeof data.ambient_db === "number" ? ` (${data.ambient_db}dB)` : ""}`
+          : "";
         const clipNote = data.clipped_samples > 0
           ? ` · 클리핑 ${data.clipped_samples}샘플 (소리 찢어짐 주의)`
           : "";
-        infoEl.textContent = `기기 재생: ${filename} · 배율 ${Number((data.gain * 100).toFixed(2))}% · 피크 ${data.peak_db}dB${clipNote}`;
+        infoEl.textContent = `${viaLabel}: ${filename} · 배율 ${Number((data.gain * 100).toFixed(2))}%${ambLabel} · 피크 ${data.peak_db}dB${clipNote}`;
       } catch (err) {
         if (id !== sndState.previewId) return;
         infoEl.textContent = `미리듣기 오류 · ${err.message}`;
@@ -7836,7 +7862,7 @@
     });
     document.querySelectorAll("[data-amb]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        sndState.ambient = Number(btn.dataset.amb);
+        sndState.ambientMode = btn.dataset.amb;
         document.querySelectorAll("[data-amb]").forEach((b) => b.classList.toggle("active", b === btn));
       });
     });

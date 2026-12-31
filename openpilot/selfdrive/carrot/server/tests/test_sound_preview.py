@@ -18,6 +18,10 @@ class TestSoundPreview(unittest.TestCase):
     self.root = Path(tmp.name)
     self.enterContext(patch.object(preview, "_PARAMS_DIR", tmp.name))
     self.enterContext(patch.object(preview, "_ASSETS_DIR", tmp.name))
+    self.enterContext(patch.object(preview, "_AMBIENT_CACHE_PATH", str(self.root / "ambient.json")))
+    self.enterContext(patch.object(preview, "_PREVIEW_REQ_PATH", str(self.root / "req.json")))
+    self.enterContext(patch.object(preview, "_PREVIEW_ACK_PATH", str(self.root / "ack.json")))
+    self.enterContext(patch.object(preview, "_is_soundd_running", return_value=False))
     self.enterContext(patch.object(preview.shutil, "which", return_value="aplay"))
     self.popen = self.enterContext(patch.object(preview.subprocess, "Popen"))
     self.proc = self.popen.return_value
@@ -46,7 +50,13 @@ class TestSoundPreview(unittest.TestCase):
     self.assertTrue(ok)
     self.assertEqual((state["volume"], state["engage_volume"]), (80, 0))
     self.assertEqual(preview.play_on_device({"file": "engage.wav"})[1]["gain"], 0)
-    self.assertEqual(preview.play_on_device({"file": "prompt.wav"})[1]["gain"], 0.8)
+    default_amb = preview.calculate_driving_ambient_volume(preview._DEFAULT_DRIVING_DB, "mici")
+    with patch.object(preview, "_detect_device_type", return_value="mici"):
+      res = preview.play_on_device({"file": "prompt.wav"})[1]
+      self.assertAlmostEqual(res["gain"], round(0.8 * round(default_amb, 4), 6), places=5)
+      self.assertAlmostEqual(res["ambient_volume"], round(default_amb, 4), places=4)
+    # Explicit override (e.g. 100%) still respected
+    self.assertEqual(preview.play_on_device({"file": "prompt.wav", "ambient_scale": 1.0})[1]["gain"], 0.8)
     _, _, state = preview.update_sound_params({"engage_volume": 0})
     self.assertEqual((state["volume"], state["engage_volume"]), (80, 5))
     self.assertEqual((self.root / "SoundVolumeAdjustEngage").read_text(), "5")
@@ -57,10 +67,30 @@ class TestSoundPreview(unittest.TestCase):
       self.assertFalse(ok)
       self.assertFalse((self.root / "SoundVolumeAdjust").exists())
 
-  def test_onroad_blocks_playback(self):
+  def test_onroad_routes_through_soundd_and_uses_live_ambient(self):
     (self.root / "IsOffroad").write_text("0")
-    self.assertEqual(preview.play_on_device({"file": "engage.wav"})[0], 409)
+    # Without soundd running -> 503 (never touches aplay)
+    self.assertEqual(preview.play_on_device({"file": "engage.wav"})[0], 503)
     self.popen.assert_not_called()
+
+    def fake_ack(seq, timeout_s=1.6):
+      req = json.loads((self.root / "req.json").read_text(encoding="utf-8"))
+      self.assertEqual(req["seq"], seq)
+      self.assertTrue(req["use_live_ambient"])
+      return {"seq": seq, "ok": True, "via": "soundd", "file": "engage.wav", "ambient_volume": 0.22, "gain": 0.022, "peak_db": -12.0, "clipped_samples": 0}
+
+    with patch.object(preview, "_is_soundd_running", return_value=True), patch.object(preview, "_wait_preview_ack", side_effect=fake_ack):
+      status, data = preview.play_on_device({"file": "engage.wav", "ambient_scale": "driving"})
+    self.assertEqual(status, 200)
+    self.assertEqual(data["via"], "soundd")
+    self.assertEqual(data["ambient_volume"], 0.22)
+    self.popen.assert_not_called()
+
+  def test_driving_ambient_curve_matches_device_type(self):
+    self.assertAlmostEqual(preview.calculate_driving_ambient_volume(24.0, "mici"), 20 ** -0.9, places=5)
+    self.assertAlmostEqual(preview.calculate_driving_ambient_volume(54.0, "mici"), 1.0, places=5)
+    self.assertAlmostEqual(preview.calculate_driving_ambient_volume(37.3, "mici"), 0.2229, places=3)
+    self.assertAlmostEqual(preview.calculate_driving_ambient_volume(30.0, "tizi"), 10 ** -0.9, places=5)
 
   def test_aplay_failure_and_cleanup(self):
     self.proc.returncode = 1
