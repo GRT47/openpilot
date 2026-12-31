@@ -2,6 +2,7 @@ from openpilot.cereal import car
 from openpilot.cereal import messaging
 from openpilot.cereal.messaging import SubMaster, PubMaster
 from openpilot.selfdrive.ui.soundd import (
+  MIN_VOLUME,
   SELFDRIVE_STATE_TIMEOUT,
   Soundd,
   check_selfdrive_timeout_alert,
@@ -39,6 +40,34 @@ class TestSoundd:
   @pytest.fixture(autouse=True)
   def local_logging(self, monkeypatch):
     monkeypatch.setattr('openpilot.selfdrive.ui.soundd.cloudlog', logging.getLogger('test.soundd'))
+
+  def test_live_engage_volume_uses_cached_pcm_once(self, monkeypatch, tmp_path):
+    settings = {"SoundLanguageSetting": "ko", "SoundVolumeAdjust": 50, "SoundVolumeAdjustEngage": 0}
+    params = SimpleNamespace(get=lambda key, **kwargs: settings.get(key))
+    monkeypatch.setattr("openpilot.selfdrive.ui.soundd.Params", lambda: params)
+    path = str(tmp_path / "sound.wav")
+    with wave.open(path, "wb") as wav:
+      wav.setparams((1, 2, 48000, 0, "NONE", ""))
+      wav.writeframes(np.full(16, 16384, dtype="<i2").tobytes())
+    monkeypatch.setattr("openpilot.selfdrive.ui.soundd.resolve_sound_path", lambda *args: path)
+
+    soundd = Soundd()
+    soundd.update_alert(AudibleAlert.engage)
+    np.testing.assert_allclose(soundd.get_sound_data(4), 0.)
+    settings["SoundVolumeAdjustEngage"] = 80
+    soundd.update_volume_settings()
+    # The same playing sound and subsequent chimes use the new gain without reloading.
+    for alert in (AudibleAlert.engage, AudibleAlert.disengage, AudibleAlert.reverseGear):
+      soundd.update_alert(alert)
+      np.testing.assert_allclose(soundd.get_sound_data(4), .5 * MIN_VOLUME * .5 * .8)
+    for alert in (AudibleAlert.engage2, AudibleAlert.disengage2, AudibleAlert.prompt, AudibleAlert.warningSoft):
+      soundd.update_alert(alert)
+      np.testing.assert_allclose(soundd.get_sound_data(4), .5 * MIN_VOLUME * .5)
+
+    settings.clear()
+    soundd.update_volume_settings()
+    soundd.update_alert(AudibleAlert.engage)
+    np.testing.assert_allclose(soundd.get_sound_data(4), .5 * MIN_VOLUME * .1)
 
   @pytest.mark.parametrize('name', ['driverDistracted', 'driverUnresponsive'])
   @pytest.mark.parametrize('volume', [0., 0.05, 0.69, 0.7, 0.85, 1., 1.5])

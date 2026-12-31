@@ -3534,7 +3534,7 @@
                 <span>볼륨 조절 시 자동으로 미리듣기</span>
               </label>
               <div class="util-row">
-                <button type="button" class="btn btn-sm" id="btn-snd-test">선택음 재생</button>
+                <button type="button" class="btn btn-sm" id="btn-snd-test" disabled>선택음 재생</button>
                 <button type="button" class="btn btn-sm" id="btn-snd-stop">정지</button>
               </div>
             </div>
@@ -3545,22 +3545,22 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
               <div>
                 <div class="row-title">전체 경고 · 음성 볼륨<span class="row-key">SoundVolumeAdjust</span></div>
-                <p class="row-desc">음성 안내·경고음·카운트다운 전체에 즉시 반영됩니다. (0~200%)</p>
+                <p class="row-desc">일반 안내음과 효과음의 크기를 조절합니다. 운전자 감시 첫 경고음은 최소 70%, 마지막 경고음은 100%입니다.</p>
               </div>
-              <span class="snd-val-badge" id="snd-vol-val">100%</span>
+              <span class="snd-val-badge" id="snd-vol-val">—</span>
             </div>
-            <input type="range" id="snd-vol-range" min="0" max="200" step="5" value="100" style="width:100%;margin-top:10px;" />
+            <input type="range" id="snd-vol-range" min="5" max="200" step="5" value="100" disabled style="width:100%;margin-top:10px;" />
           </div>
 
           <div class="setting-row">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
               <div>
                 <div class="row-title">크루즈 연결 · 해제 · 후진 볼륨<span class="row-key">SoundVolumeAdjustEngage</span></div>
-                <p class="row-desc"><code>engage</code>·<code>disengage</code>·<code>reverse_gear</code> 전용 (전체 볼륨과 곱해지며 다음 주행부터 반영 · 미리듣기는 즉시 반영)</p>
+                <p class="row-desc">전체 볼륨에 이 비율을 곱합니다. 저장 후 재시작 없이 반영됩니다. 기본값은 10%입니다.</p>
               </div>
-              <span class="snd-val-badge" id="snd-eng-val">100%</span>
+              <span class="snd-val-badge" id="snd-eng-val">—</span>
             </div>
-            <input type="range" id="snd-eng-range" min="0" max="200" step="5" value="100" style="width:100%;margin-top:10px;" />
+            <input type="range" id="snd-eng-range" min="5" max="200" step="5" value="10" disabled style="width:100%;margin-top:10px;" />
           </div>
         </div>
       </section>
@@ -7544,13 +7544,17 @@
     };
     const sndState = {
       volume: 100,
-      engage_volume: 100,
+      engage_volume: 10,
       ambient: 1.0,
       output: "device",
       is_offroad: true,
       selectedFile: "audio_engage.wav",
       files: [],
       saveTimer: null,
+      pending: {},
+      saving: false,
+      loadId: 0,
+      previewId: 0,
       previewTimer: null,
       audioCtx: null,
       bufCache: new Map(),
@@ -7566,9 +7570,21 @@
         el.classList.toggle("active", el.dataset.file === sndState.selectedFile);
       });
     }
+    const soundControls = { volume: "vol", engage_volume: "eng" };
+    function renderSoundVolumes(data) {
+      for (const [key, id] of Object.entries(soundControls)) {
+        const value = data[key];
+        const slider = document.getElementById(`snd-${id}-range`);
+        sndState[key] = value;
+        // Show old muted settings without writing a new value on page load.
+        slider.min = String(Math.min(5, value));
+        slider.value = String(value);
+        slider.disabled = false;
+        document.getElementById(`snd-${id}-val`).textContent = value === 0 ? "0% (음소거)" : `${value}%`;
+      }
+    }
     function renderSoundState(data) {
-      if (typeof data.volume === "number") sndState.volume = data.volume;
-      if (typeof data.engage_volume === "number") sndState.engage_volume = data.engage_volume;
+      renderSoundVolumes(data);
       sndState.is_offroad = data.is_offroad !== false;
       sndState.files = Array.isArray(data.files) ? data.files : [];
       if (!sndState.files.some((f) => f.name === sndState.selectedFile) && sndState.files.length) {
@@ -7577,14 +7593,15 @@
 
       document.getElementById("snd-dir-tag").textContent = data.sound_dir || "sounds";
       document.getElementById("snd-count-tag").textContent = `${sndState.files.length}개`;
-      document.getElementById("snd-status-hint").textContent =
-        `${data.language || "-"} · ${sndState.is_offroad ? "오프로드 (기기 재생 가능)" : "주행 중 (브라우저 재생 권장)"}`;
+      const availability = !sndState.is_offroad ? "주행 중 · 브라우저 재생만 가능" :
+        data.aplay_available === false ? "기기 재생 프로그램 없음 · 브라우저 재생만 가능" : "기기 재생 가능";
+      document.getElementById("snd-status-hint").textContent = `${data.language || "-"} · ${availability}`;
       document.getElementById("snd-onroad-warn").hidden = sndState.is_offroad;
 
-      document.getElementById("snd-vol-range").value = String(sndState.volume);
-      document.getElementById("snd-vol-val").textContent = `${sndState.volume}%`;
-      document.getElementById("snd-eng-range").value = String(sndState.engage_volume);
-      document.getElementById("snd-eng-val").textContent = `${sndState.engage_volume}%`;
+      document.getElementById("btn-snd-test").disabled = !sndState.files.length;
+      const device = document.getElementById("snd-out-device");
+      device.disabled = !sndState.is_offroad || data.aplay_available === false;
+      if (device.disabled && sndState.output === "device") document.getElementById("snd-out-browser").click();
 
       const container = document.getElementById("snd-list-container");
       container.innerHTML = "";
@@ -7640,32 +7657,50 @@
       });
     }
     async function loadSoundState(silent = false) {
+      if (sndState.saving || Object.keys(sndState.pending).length) return;
+      const id = ++sndState.loadId;
       try {
         const res = await fetch("/api/sound", { cache: "no-store" });
         const data = await res.json();
+        if (id !== sndState.loadId) return;
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
         sndState.bufCache.clear();
         renderSoundState(data);
       } catch (err) {
+        if (id !== sndState.loadId) return;
+        document.getElementById("snd-status-hint").textContent = "볼륨을 다시 불러와 주세요.";
         if (!silent) showToast(`사운드 상태 조회 실패: ${err.message}`, true);
       }
     }
     async function saveSoundVolumes() {
+      clearTimeout(sndState.saveTimer);
+      if (sndState.saving || !Object.keys(sndState.pending).length) return;
+      sndState.saving = true;
+      const hint = document.getElementById("snd-status-hint");
       try {
-        const res = await fetch("/api/sound", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            volume: sndState.volume,
-            engage_volume: sndState.engage_volume,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        document.getElementById("snd-status-hint").textContent =
-          `${data.language || "-"} · 저장됨 (${sndState.volume}% / ${sndState.engage_volume}%)`;
+        // Serialize writes and coalesce edits made while the previous request is in flight.
+        while (Object.keys(sndState.pending).length) {
+          const changes = sndState.pending;
+          sndState.pending = {};
+          const res = await fetch("/api/sound", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(changes),
+            keepalive: true,
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || data.notice || `HTTP ${res.status}`);
+          if (Object.keys(sndState.pending).length) continue;
+          // Both values come from the server's readback, never from optimistic slider state.
+          renderSoundVolumes(data);
+          hint.textContent = `${data.language || "-"} · 저장됨 (${data.volume}% / ${data.engage_volume}%)`;
+        }
       } catch (err) {
+        hint.textContent = "저장 실패 · 볼륨을 다시 확인해 주세요.";
         showToast(`볼륨 저장 실패: ${err.message}`, true);
+      } finally {
+        sndState.saving = false;
+        if (Object.keys(sndState.pending).length) void saveSoundVolumes();
       }
     }
     function stopBrowserSound() {
@@ -7675,13 +7710,19 @@
       }
     }
     async function stopAllSoundPreview() {
+      const id = ++sndState.previewId;
+      clearTimeout(sndState.previewTimer);
       stopBrowserSound();
       try {
-        await fetch("/api/sound/stop", { method: "POST" });
-      } catch (_err) {}
-      document.getElementById("snd-preview-info").textContent = "재생을 중지했습니다.";
+        const res = await fetch("/api/sound/stop", { method: "POST" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      } catch (err) {
+        if (id === sndState.previewId) showToast(`재생 중지 실패: ${err.message}`, true);
+        return;
+      }
+      if (id === sndState.previewId) document.getElementById("snd-preview-info").textContent = "재생을 중지했습니다.";
     }
-    async function playSoundInBrowser(filename, gain) {
+    async function playSoundInBrowser(filename, gain, id) {
       stopBrowserSound();
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) throw new Error("이 브라우저는 Web Audio를 지원하지 않습니다.");
@@ -7695,6 +7736,7 @@
         buf = await sndState.audioCtx.decodeAudioData(arr);
         sndState.bufCache.set(filename, buf);
       }
+      if (id !== sndState.previewId) return;
       const src = sndState.audioCtx.createBufferSource();
       const gainNode = sndState.audioCtx.createGain();
       src.buffer = buf;
@@ -7709,19 +7751,28 @@
     }
     async function playSoundPreview(filename) {
       if (!filename) return;
+      clearTimeout(sndState.previewTimer);
+      const id = ++sndState.previewId;
       const isEng = sndIsEngageFile(filename);
       const gain = (sndState.volume / 100) * (isEng ? (sndState.engage_volume / 100) : 1) * sndState.ambient;
       const infoEl = document.getElementById("snd-preview-info");
+      if (gain === 0) {
+        infoEl.textContent = "음소거 상태입니다. 0%로 저장된 볼륨을 올려 주세요.";
+        return;
+      }
       if (sndState.output === "browser") {
         try {
-          await playSoundInBrowser(filename, gain);
-          infoEl.textContent = `브라우저 재생: ${filename} · 배율 ${Math.round(gain * 100)}% (주행 소음 ${Math.round(sndState.ambient * 100)}%)`;
+          await playSoundInBrowser(filename, gain, id);
+          if (id !== sndState.previewId) return;
+          infoEl.textContent = `브라우저 재생: ${filename} · 배율 ${Number((gain * 100).toFixed(2))}% (주행 소음 ${Math.round(sndState.ambient * 100)}%)`;
         } catch (err) {
+          if (id !== sndState.previewId) return;
           showToast(`브라우저 재생 실패: ${err.message}`, true);
         }
         return;
       }
       try {
+        infoEl.textContent = `기기 재생 중 · ${filename}`;
         const res = await fetch("/api/sound/play", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -7733,36 +7784,38 @@
           }),
         });
         const data = await res.json();
+        if (id !== sndState.previewId) return;
         if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.cancelled) {
+          infoEl.textContent = "재생이 중지되었습니다.";
+          return;
+        }
         const clipNote = data.clipped_samples > 0
           ? ` · 클리핑 ${data.clipped_samples}샘플 (소리 찢어짐 주의)`
           : "";
-        infoEl.textContent = `기기 재생: ${filename} · 배율 ${Math.round(data.gain * 100)}% · 피크 ${data.peak_db}dB${clipNote}`;
+        infoEl.textContent = `기기 재생: ${filename} · 배율 ${Number((data.gain * 100).toFixed(2))}% · 피크 ${data.peak_db}dB${clipNote}`;
       } catch (err) {
-        showToast(`기기 재생 실패: ${err.message}`, true);
-        infoEl.textContent = `기기 재생 실패: ${err.message}`;
+        if (id !== sndState.previewId) return;
+        infoEl.textContent = `미리듣기 오류 · ${err.message}`;
+        showToast(infoEl.textContent, true);
       }
     }
-    function onSoundSliderChanged(isEngageSlider) {
-      document.getElementById("snd-vol-val").textContent = `${sndState.volume}%`;
-      document.getElementById("snd-eng-val").textContent = `${sndState.engage_volume}%`;
-      if (sndState.saveTimer) clearTimeout(sndState.saveTimer);
-      sndState.saveTimer = setTimeout(() => {
-        sndState.saveTimer = null;
-        saveSoundVolumes();
-      }, 180);
-      const autoPlay = document.getElementById("sw-snd-autoplay").checked;
-      if (!autoPlay) return;
-      if (sndState.previewTimer) clearTimeout(sndState.previewTimer);
+    function onSoundSliderChanged(key, value) {
+      ++sndState.loadId;
+      sndState[key] = Math.max(5, value);
+      sndState.pending[key] = sndState[key];
+      renderSoundVolumes(sndState);
+      document.getElementById("snd-status-hint").textContent = "저장 중…";
+      clearTimeout(sndState.saveTimer);
+      sndState.saveTimer = setTimeout(saveSoundVolumes, 180);
+      clearTimeout(sndState.previewTimer);
+      if (!document.getElementById("sw-snd-autoplay").checked) return;
       sndState.previewTimer = setTimeout(() => {
         sndState.previewTimer = null;
         let target = sndState.selectedFile;
-        if (isEngageSlider && !sndIsEngageFile(target)) {
+        if (key === "engage_volume" && !sndIsEngageFile(target)) {
           const engPick = sndState.files.find((f) => f.name === "engage.wav") || sndState.files.find((f) => f.uses_engage_volume);
           if (engPick) target = engPick.name;
-        } else if (!isEngageSlider && sndIsEngageFile(target)) {
-          const voicePick = sndState.files.find((f) => f.name === "audio_engage.wav") || sndState.files.find((f) => !f.uses_engage_volume);
-          if (voicePick) target = voicePick.name;
         }
         sndState.selectedFile = target;
         sndHighlightSelected();
@@ -7770,14 +7823,11 @@
       }, 240);
     }
 
-    document.getElementById("snd-vol-range").addEventListener("input", (e) => {
-      sndState.volume = Number(e.target.value);
-      onSoundSliderChanged(false);
-    });
-    document.getElementById("snd-eng-range").addEventListener("input", (e) => {
-      sndState.engage_volume = Number(e.target.value);
-      onSoundSliderChanged(true);
-    });
+    for (const [key, id] of Object.entries(soundControls)) {
+      const slider = document.getElementById(`snd-${id}-range`);
+      slider.addEventListener("input", () => onSoundSliderChanged(key, Number(slider.value)));
+      slider.addEventListener("change", saveSoundVolumes);
+    }
     document.querySelectorAll("[data-out]").forEach((btn) => {
       btn.addEventListener("click", () => {
         sndState.output = btn.dataset.out;

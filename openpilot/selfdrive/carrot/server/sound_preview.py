@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import wave
+from contextlib import suppress
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _SELFDRIVE_DIR = os.path.dirname(os.path.dirname(_THIS_DIR))
@@ -68,9 +69,9 @@ _SOUND_META: dict[str, tuple[str, str]] = {
 }
 
 _STATS_CACHE: dict[tuple[str, int, int], dict[str, object]] = {}
+_PARAM_LOCK = threading.RLock()
 _PLAY_LOCK = threading.Lock()
 _ACTIVE_PROC: subprocess.Popen | None = None
-_ACTIVE_TMP: str | None = None
 _ACTIVE_FILE: str = ""
 
 
@@ -89,7 +90,7 @@ def _read_param_int(key: str, default: int) -> int:
     return default
   try:
     return max(0, min(200, int(float(raw))))
-  except ValueError:
+  except (ValueError, OverflowError):
     return default
 
 
@@ -229,11 +230,15 @@ def get_sound_state() -> dict[str, object]:
   with _PLAY_LOCK:
     playing = _ACTIVE_FILE if (_ACTIVE_PROC is not None and _ACTIVE_PROC.poll() is None) else ""
 
+  with _PARAM_LOCK:
+    volume = _read_param_int("SoundVolumeAdjust", 100)
+    engage_volume = _read_param_int("SoundVolumeAdjustEngage", 10)
+
   return {
     "sound_dir": dir_name,
     "language": lang,
-    "volume": _read_param_int("SoundVolumeAdjust", 100),
-    "engage_volume": _read_param_int("SoundVolumeAdjustEngage", 10),
+    "volume": volume,
+    "engage_volume": engage_volume,
     "is_offroad": is_offroad(),
     "aplay_available": shutil.which("aplay") is not None,
     "playing_file": playing,
@@ -242,24 +247,22 @@ def get_sound_state() -> dict[str, object]:
 
 
 def update_sound_params(body: dict) -> tuple[bool, str, dict[str, object]]:
-  changed = False
-  if "volume" in body:
-    val = body["volume"]
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
-      return False, "volume must be a number (0~200)", get_sound_state()
-    clamped = max(0, min(200, int(round(val))))
-    _write_param_atomic("SoundVolumeAdjust", clamped)
-    changed = True
-  if "engage_volume" in body:
-    val = body["engage_volume"]
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
-      return False, "engage_volume must be a number (0~200)", get_sound_state()
-    clamped = max(0, min(200, int(round(val))))
-    _write_param_atomic("SoundVolumeAdjustEngage", clamped)
-    changed = True
-  if not changed:
-    return False, "volume or engage_volume required", get_sound_state()
-  return True, "저장됨", get_sound_state()
+  updates = {}
+  for field, key in (("volume", "SoundVolumeAdjust"), ("engage_volume", "SoundVolumeAdjustEngage")):
+    if field not in body:
+      continue
+    value = body[field]
+    if type(value) not in (int, float) or (isinstance(value, float) and not math.isfinite(value)):
+      return False, "볼륨은 숫자로 입력해 주세요.", get_sound_state()
+    updates[key] = max(5, min(200, round(value)))
+  if not updates:
+    return False, "변경할 볼륨을 지정해 주세요.", get_sound_state()
+
+  # Read back the committed pair before another request can change it.
+  with _PARAM_LOCK:
+    for key, value in updates.items():
+      _write_param_atomic(key, value)
+    return True, "저장됨", get_sound_state()
 
 
 def scale_wav_to_temp(src_path: str, gain: float) -> tuple[str, dict[str, object]]:
@@ -316,7 +319,7 @@ def scale_wav_to_temp(src_path: str, gain: float) -> tuple[str, dict[str, object
 
   peak_db = round(20.0 * math.log10(peak / 32768.0), 1) if peak > 0 else -96.0
   return tmp_path, {
-    "gain": round(gain, 3),
+    "gain": round(gain, 6),
     "peak_db": peak_db,
     "peak_pct": round((peak / 32768.0) * 100.0, 1),
     "clipped_samples": clipped,
@@ -324,24 +327,15 @@ def scale_wav_to_temp(src_path: str, gain: float) -> tuple[str, dict[str, object
 
 
 def _cleanup_proc_locked() -> None:
-  global _ACTIVE_PROC, _ACTIVE_TMP, _ACTIVE_FILE
-  if _ACTIVE_PROC is not None:
+  global _ACTIVE_PROC, _ACTIVE_FILE
+  if _ACTIVE_PROC is not None and _ACTIVE_PROC.poll() is None:
+    _ACTIVE_PROC.terminate()
     try:
-      if _ACTIVE_PROC.poll() is None:
-        _ACTIVE_PROC.terminate()
-        try:
-          _ACTIVE_PROC.wait(timeout=1.5)
-        except subprocess.TimeoutExpired:
-          _ACTIVE_PROC.kill()
-    except OSError:
-      pass
-    _ACTIVE_PROC = None
-  if _ACTIVE_TMP:
-    try:
-      os.unlink(_ACTIVE_TMP)
-    except OSError:
-      pass
-    _ACTIVE_TMP = None
+      _ACTIVE_PROC.wait(timeout=1.5)
+    except subprocess.TimeoutExpired:
+      _ACTIVE_PROC.kill()
+      _ACTIVE_PROC.wait()
+  _ACTIVE_PROC = None
   _ACTIVE_FILE = ""
 
 
@@ -350,72 +344,68 @@ def stop_playback() -> None:
     _cleanup_proc_locked()
 
 
-def _reap_after_exit(proc: subprocess.Popen, tmp_path: str) -> None:
-  try:
-    proc.wait(timeout=30)
-  except Exception:
-    try:
-      proc.kill()
-    except OSError:
-      pass
-  with _PLAY_LOCK:
-    global _ACTIVE_PROC, _ACTIVE_TMP, _ACTIVE_FILE
-    if _ACTIVE_PROC is proc:
-      _ACTIVE_PROC = None
-      _ACTIVE_TMP = None
-      _ACTIVE_FILE = ""
-  try:
-    os.unlink(tmp_path)
-  except OSError:
-    pass
-
-
 def play_on_device(body: dict) -> tuple[int, dict[str, object]]:
+  global _ACTIVE_PROC, _ACTIVE_FILE
   filename = str(body.get("file") or "").strip()
   src_path = resolve_wav_path(filename)
   if not src_path:
-    return 404, {"ok": False, "error": "sound file not found"}
+    return 404, {"ok": False, "error": "음원 파일을 찾을 수 없습니다."}
   if not is_offroad():
     return 409, {"ok": False, "error": "주행 중에는 기기 스피커 미리듣기가 차단됩니다. 브라우저 재생을 이용해 주세요."}
   aplay_bin = shutil.which("aplay")
   if not aplay_bin:
-    return 503, {"ok": False, "error": "aplay not available on this device"}
+    return 500, {"ok": False, "error": "이 기기에서 재생 프로그램(aplay)을 찾을 수 없습니다."}
 
   raw_vol = body.get("volume", _read_param_int("SoundVolumeAdjust", 100))
   raw_eng = body.get("engage_volume", _read_param_int("SoundVolumeAdjustEngage", 10))
   raw_amb = body.get("ambient_scale", 1.0)
   try:
-    vol = max(0.0, min(200.0, float(raw_vol)))
-    eng = max(0.0, min(200.0, float(raw_eng)))
-    amb = max(0.05, min(1.0, float(raw_amb)))
-  except (TypeError, ValueError):
-    return 400, {"ok": False, "error": "invalid volume parameter"}
+    vol, eng, amb = float(raw_vol), float(raw_eng), float(raw_amb)
+    if not all(map(math.isfinite, (vol, eng, amb))):
+      raise ValueError
+  except (TypeError, ValueError, OverflowError):
+    return 400, {"ok": False, "error": "볼륨 값을 확인해 주세요."}
 
-  gain = (vol / 100.0) * (eng / 100.0 if filename in _ENGAGE_FILES else 1.0) * amb
+  vol, eng = (max(0.0, min(200.0, v)) for v in (vol, eng))
+  gain = (vol / 100.0) * (eng / 100.0 if filename in _ENGAGE_FILES else 1.0) * max(0.05, min(1.0, amb))
+  tmp_path = None
   try:
-    tmp_path, meta = scale_wav_to_temp(src_path, gain)
-  except Exception as exc:
-    return 500, {"ok": False, "error": str(exc)}
-
-  with _PLAY_LOCK:
-    _cleanup_proc_locked()
-    try:
+    with _PLAY_LOCK:
+      tmp_path, meta = scale_wav_to_temp(src_path, gain)
+      if not is_offroad():
+        return 409, {"ok": False, "error": "주행 중에는 기기 스피커 미리듣기가 차단됩니다."}
+      _cleanup_proc_locked()
       proc = subprocess.Popen(
         [aplay_bin, "-q", tmp_path],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
       )
-    except OSError as exc:
-      try:
-        os.unlink(tmp_path)
-      except OSError:
-        pass
-      return 500, {"ok": False, "error": str(exc)}
-    global _ACTIVE_PROC, _ACTIVE_TMP, _ACTIVE_FILE
-    _ACTIVE_PROC = proc
-    _ACTIVE_TMP = tmp_path
-    _ACTIVE_FILE = filename
+      _ACTIVE_PROC = proc
+      _ACTIVE_FILE = filename
 
-  threading.Thread(target=_reap_after_exit, args=(proc, tmp_path), daemon=True).start()
-  return 200, {"ok": True, "file": filename, "uses_engage_volume": filename in _ENGAGE_FILES, **meta}
+    # The threaded server can still stop or replace playback while this request waits.
+    try:
+      _, stderr = proc.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+      proc.kill()
+      proc.communicate()
+      return 504, {"ok": False, "error": "기기 스피커 재생 시간이 초과됐습니다."}
+    finally:
+      with _PLAY_LOCK:
+        cancelled = _ACTIVE_PROC is not proc
+        if not cancelled:
+          _cleanup_proc_locked()
+
+    if cancelled:
+      return 200, {"ok": True, "cancelled": True, "file": filename}
+    if proc.returncode:
+      reason = stderr.decode("utf-8", errors="replace").strip()[:240] or f"aplay 종료 코드 {proc.returncode}"
+      return 500, {"ok": False, "error": f"기기 스피커 재생 실패 ({reason})"}
+    return 200, {"ok": True, "file": filename, "uses_engage_volume": filename in _ENGAGE_FILES, **meta}
+  except (OSError, ValueError, EOFError, wave.Error) as exc:
+    return 500, {"ok": False, "error": f"기기 스피커 재생 실패 ({exc})"}
+  finally:
+    if tmp_path:
+      with suppress(OSError):
+        os.unlink(tmp_path)

@@ -34,12 +34,13 @@ if HARDWARE.get_device_type() == "tizi":
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 ButtonType = car.CarState.ButtonEvent.Type
+ENGAGE_VOLUME_ALERTS = (AudibleAlert.engage, AudibleAlert.disengage, AudibleAlert.reverseGear)
 
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
   # AudibleAlert, file name, play count (none for infinite)
-  AudibleAlert.engage: ("engage.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
-  AudibleAlert.disengage: ("disengage.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
+  AudibleAlert.engage: ("engage.wav", 1, MAX_VOLUME),
+  AudibleAlert.disengage: ("disengage.wav", 1, MAX_VOLUME),
   AudibleAlert.refuse: ("refuse.wav", 1, MAX_VOLUME),
 
   AudibleAlert.prompt: ("prompt.wav", 1, MAX_VOLUME),
@@ -63,7 +64,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.disengage2:  ("audio_disengage.wav", None, MAX_VOLUME),
   AudibleAlert.speedDown:  ("audio_speed_down.wav", None, MAX_VOLUME),
   AudibleAlert.audioTurn: ("audio_turn.wav", None, MAX_VOLUME),
-  AudibleAlert.reverseGear: ("reverse_gear.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
+  AudibleAlert.reverseGear: ("reverse_gear.wav", 1, MAX_VOLUME),
   AudibleAlert.audio1: ("audio_1.wav", None, MAX_VOLUME),
   AudibleAlert.audio2: ("audio_2.wav", None, MAX_VOLUME),
   AudibleAlert.audio3: ("audio_3.wav", None, MAX_VOLUME),
@@ -79,8 +80,8 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
 }
 if HARDWARE.get_device_type() == "tizi":
   sound_list.update({
-    AudibleAlert.engage: ("engage_tizi.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
-    AudibleAlert.disengage: ("disengage_tizi.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
+    AudibleAlert.engage: ("engage_tizi.wav", 1, MAX_VOLUME),
+    AudibleAlert.disengage: ("disengage_tizi.wav", 1, MAX_VOLUME),
   })
 
 def _param_string(value) -> str:
@@ -175,7 +176,8 @@ def linear_resample(samples, original_rate, new_rate):
 class Soundd:
   def __init__(self):
     self.params = Params()
-    self.soundVolumeAdjust = 1.0
+    self.ambient_volume = MIN_VOLUME
+    self.update_volume_settings()
     self.carrot_count_down = 0
 
     self.lang = read_sound_language_setting(self.params)
@@ -184,12 +186,19 @@ class Soundd:
 
     self.current_alert = AudibleAlert.none
     self.current_alert_type = ""
-    self.current_volume = MIN_VOLUME
     self.current_sound_frame = 0
 
     self.selfdrive_timeout_alert = False
 
     self.spl_filter_weighted = FirstOrderFilter(0, 2.5, FILTER_DT, initialized=False)
+
+  def update_volume_settings(self) -> None:
+    # The manager imports soundd before forking. Keep user gains out of the cached WAVs
+    # and read Params on the control thread, never in the audio callback.
+    master = self.params.get("SoundVolumeAdjust", return_default=True)
+    engage = self.params.get("SoundVolumeAdjustEngage", return_default=True)
+    self.current_volume = self.ambient_volume * (100 if master is None else float(master)) / 100.
+    self.engage_volume = (10 if engage is None else float(engage)) / 100.
 
   def load_sounds(self):
     self.loaded_sounds: dict[int, np.ndarray] = {}
@@ -244,6 +253,8 @@ class Soundd:
     alert, alert_type, volume = self.current_alert, self.current_alert_type, self.current_volume
 
     if alert != AudibleAlert.none:
+      if alert in ENGAGE_VOLUME_ALERTS:
+        volume *= self.engage_volume
       num_loops = sound_list[alert][1]
       sound_data = self.loaded_sounds[alert]
       written_frames = 0
@@ -346,7 +357,8 @@ class Soundd:
 
         if sm.updated['soundPressure'] and self.current_alert == AudibleAlert.none: # only update volume filter when not playing alert
           self.spl_filter_weighted.update(sm["soundPressure"].soundPressureWeightedDb)
-          self.current_volume = self.calculate_volume(float(self.spl_filter_weighted.x)) * self.soundVolumeAdjust
+          self.ambient_volume = self.calculate_volume(float(self.spl_filter_weighted.x))
+        self.update_volume_settings()
 
         if cruise_main_toggle.update(sm['carState'].buttonEvents, sm['selfdriveState'].enabled):
           self.update_alert(AudibleAlert.prompt)
@@ -356,8 +368,6 @@ class Soundd:
         rk.keep_time()
 
         assert stream.active
-
-        self.soundVolumeAdjust = float(self.params.get_int("SoundVolumeAdjust"))/100.
 
 
 def main():

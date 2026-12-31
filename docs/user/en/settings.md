@@ -518,6 +518,8 @@ Check storage use for recording and network use, heat, and privacy before enabli
 
 `SoundVolumeAdjust` changes general sound volume. DM's first audible warning has a 70% minimum output gain; its final warning always uses 100%, regardless of volume settings or ambient-noise attenuation. The preceding visual-only notice remains silent. See [driver monitoring](driver-monitoring.md) for details.
 
+`SoundVolumeAdjustEngage` applies only to cruise engagement, disengagement and reverse chimes. With the overall volume at 100% and the chime setting at its default of 10%, these chimes play at 10% of the overall level. Both settings accept 5–200% and take effect when saved without a restart. If an existing value is 0%, raise that slider to restore the sound.
+
 Experimental DM switches to standard monitoring for 20 seconds only when moving traffic first appears after an absence. Additional vehicles do not extend it; experimental monitoring then resumes, with no empty-road bonus while traffic remains.
 
 <a id="always-on-changes"></a>
