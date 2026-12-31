@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Jetson Admin · :7011</title>
+  <style>
+    :root {
+      --bg: #0c0e11;
+      --panel: #14181e;
+      --panel-2: #1a1f27;
+      --line: #262d38;
+      --text: #eef1f5;
+      --muted: #8b95a5;
+      --accent: #ff7a3d;
+      --accent-soft: rgba(255, 122, 61, 0.14);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --err: #f87171;
+      --err-soft: rgba(248, 113, 113, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); }
+    .shell { max-width: 1120px; margin: 0 auto; padding: 20px 18px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 10px; height: 24px; border-radius: 3px; background: var(--accent);
+    }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+      border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--line); background: var(--panel);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.35); background: var(--ok-soft); }
+    .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: var(--warn-soft); }
+    .pill.err { color: var(--err); border-color: rgba(248, 113, 113, 0.35); background: var(--err-soft); }
+    .banner {
+      margin-top: 16px; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid rgba(251, 191, 36, 0.45); background: var(--warn-soft);
+      color: #fde68a; font-size: 13px; display: flex; flex-wrap: wrap;
+      align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .banner[hidden] { display: none; }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px; margin-top: 16px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-value { font-size: 22px; font-weight: 700; margin-top: 6px; font-family: var(--mono); letter-spacing: -0.02em; }
+    .kpi-note { font-size: 11.5px; color: var(--muted); margin-top: 4px; font-family: var(--mono); }
+    nav.tabs {
+      display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px;
+      border-bottom: 1px solid var(--line); padding-bottom: 12px;
+    }
+    .tab-btn {
+      appearance: none; background: transparent; color: var(--muted);
+      border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(255, 122, 61, 0.5); }
+    section.tab-panel { display: none; margin-top: 16px; }
+    section.tab-panel.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    h3 { margin: 0 0 10px; font-size: 14px; font-weight: 700; }
+    .bar-row { display: grid; grid-template-columns: 1fr 74px; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 12px; }
+    .bar-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .bar-name { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-track { height: 6px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+    .bar-val { text-align: right; font-family: var(--mono); color: var(--muted); }
+    .svc-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.5px;
+    }
+    .svc-row:last-child { border-bottom: 0; }
+    .mono { font-family: var(--mono); }
+    .opt-card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+      padding: 15px 16px; margin-bottom: 12px;
+    }
+    .opt-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    .opt-title { font-size: 14.5px; font-weight: 700; }
+    .opt-desc { font-size: 12.5px; color: var(--muted); margin: 6px 0 10px; line-height: 1.5; }
+    .opt-meta { font-size: 11.5px; color: var(--muted); font-family: var(--mono); margin-bottom: 10px; word-break: break-all; }
+    .opt-warn { font-size: 12px; color: var(--warn); margin-bottom: 10px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      appearance: none; border: 1px solid var(--line); background: var(--panel-2);
+      color: var(--text); border-radius: 8px; padding: 7px 12px;
+      font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #111; }
+    pre.logbox {
+      background: #080a0d; border: 1px solid var(--line); border-radius: 10px;
+      padding: 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+      color: #c9d1d9; overflow: auto; max-height: 420px; white-space: pre-wrap; margin: 0;
+    }
+    .audit-row { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; font-family: var(--mono); }
+    .audit-row:last-child { border-bottom: 0; }
+    .auth-modal {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 99;
+    }
+    .auth-modal[hidden] { display: none; }
+    .auth-card {
+      width: 100%; max-width: 420px; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 14px; padding: 20px;
+    }
+    .auth-input {
+      width: 100%; margin: 12px 0 8px; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid var(--line); background: #080a0d; color: var(--text); font-family: var(--mono);
+    }
+    .toast {
+      position: fixed; right: 16px; bottom: 16px; padding: 10px 14px; border-radius: 8px;
+      background: #1f2937; border: 1px solid var(--line); font-size: 12.5px; display: none;
+    }
+    .toast.show { display: block; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; }
+    td.num { text-align: right; font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <div class="title">Jetson Admin <span class="sub">:7011</span></div>
+          <div class="sub" id="board-sub">연결 확인 중...</div>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="pill" id="storage-pill">storage: -</span>
+        <span class="pill" id="release-pill">release: -</span>
+        <button class="btn" id="btn-refresh" type="button">새로고침</button>
+      </div>
+    </header>
+
+    <div class="banner" id="drift-banner" hidden>
+      <div id="drift-text">업데이트 변경이 감지되었습니다.</div>
+      <button class="btn btn-primary" id="btn-save-baseline-banner" type="button">현재 상태 기준선 저장</button>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="card">
+        <div class="kpi-label">시스템 부팅 (systemd-analyze)</div>
+        <div class="kpi-value" id="kpi-uptime">-</div>
+        <div class="kpi-note" id="kpi-boot-summary">-</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">MAXN_SUPER 완료 시각</div>
+        <div class="kpi-value" id="kpi-power">-</div>
+        <div class="kpi-note" id="kpi-power-state">-</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">GPU 클럭</div>
+        <div class="kpi-value" id="kpi-gpu">-</div>
+        <div class="kpi-note" id="kpi-mem">-</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">최고 온도 (쿨링팬 제어 제외)</div>
+        <div class="kpi-value" id="kpi-temp">-</div>
+        <div class="kpi-note" id="kpi-l4t">-</div>
+      </div>
+    </div>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="status" type="button">현황</button>
+      <button class="tab-btn" data-tab="opts" type="button">최적화 유지</button>
+      <button class="tab-btn" data-tab="logs" type="button">업데이트·로그</button>
+      <button class="tab-btn" data-tab="security" type="button">보안·연결</button>
+    </nav>
+
+    <section class="tab-panel active" id="tab-status">
+      <div class="grid-2">
+        <div class="card">
+          <h3>부팅 병목 상위 (systemd-analyze blame)</h3>
+          <div id="blame-list" class="sub">불러오는 중...</div>
+        </div>
+        <div class="card">
+          <h3>주요 서비스 상태</h3>
+          <div id="service-list"></div>
+          <h3 style="margin-top:16px;">온도 센서 (조회 전용)</h3>
+          <table><thead><tr><th>센서</th><th style="text-align:right">온도</th></tr></thead><tbody id="thermal-body"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-opts">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="opt-head">
+          <div>
+            <h3 style="margin:0;">업데이트 변경 감지 기준선</h3>
+            <div class="sub" id="baseline-info">아직 저장된 기준선이 없습니다.</div>
+          </div>
+          <button class="btn btn-primary" id="btn-save-baseline" type="button">기준선 저장</button>
+        </div>
+      </div>
+      <div id="opt-list"></div>
+      <div class="card">
+        <h3>제외된 항목</h3>
+        <div class="sub">요청에 따라 쿨링팬(<code>pwm-fan</code> / <code>nvfancontrol</code> / 팬 커브) 제어 및 튜닝은 이 관리 페이지에서 제외되어 있습니다.</div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-logs">
+      <div class="grid-2">
+        <div class="card">
+          <h3>유지보수 이력</h3>
+          <div id="audit-list" class="sub">기록 없음</div>
+        </div>
+        <div class="card">
+          <h3>최근 Jetson 서비스 로그</h3>
+          <pre class="logbox" id="journal-box">불러오는 중...</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab-panel" id="tab-security">
+      <div class="card">
+        <h3>Bearer API 키 (로컬망 직결 전용)</h3>
+        <p class="opt-desc">집 Wi-Fi/USB 로컬망 직접 접속은 키 없이 열리며, 외부/프록시 접속은 <code>Authorization: Bearer</code> 키가 필요합니다.</p>
+        <div class="opt-meta" id="token-meta">경로: -</div>
+        <pre class="logbox" id="token-value" style="max-height:90px;margin-bottom:10px;">-</pre>
+        <div class="btn-row">
+          <button class="btn" id="btn-token-load" type="button">키 보기</button>
+          <button class="btn" id="btn-token-copy" type="button">복사</button>
+          <button class="btn" id="btn-token-rotate" type="button">재발급</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="auth-modal" id="auth-modal" hidden>
+    <form class="auth-card" id="auth-form">
+      <h3 style="font-size:16px;">API 키 인증</h3>
+      <p class="opt-desc">외부 접속은 Jetson Admin Bearer 키가 필요합니다.</p>
+      <input class="auth-input" id="auth-input" type="password" placeholder="Bearer API 키 입력" autocomplete="off">
+      <div class="opt-warn" id="auth-err"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button class="btn btn-primary" type="submit">확인</button>
+      </div>
+    </form>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const KEY_STORAGE = "jetson_admin_api_key";
+    const _fetch = window.fetch.bind(window);
+    let currentToken = "";
+
+    function getKey() { try { return (localStorage.getItem(KEY_STORAGE) || "").trim(); } catch { return ""; } }
+    function setKey(v) { try { v ? localStorage.setItem(KEY_STORAGE, v.trim()) : localStorage.removeItem(KEY_STORAGE); } catch {} }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2600);
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+    async function api(url, init = {}) {
+      const headers = new Headers(init.headers || {});
+      const k = getKey();
+      if (k && !headers.has("Authorization")) headers.set("Authorization", "Bearer " + k);
+      const res = await _fetch(url, { cache: "no-store", ...init, headers });
+      if (res.status === 401) {
+        document.getElementById("auth-modal").hidden = false;
+        document.getElementById("auth-err").textContent = k ? "키가 올바르지 않습니다." : "외부 접속은 Bearer 키가 필요합니다.";
+      }
+      return res;
+    }
+
+    function statePill(state) {
+      if (state === "applied" || state === "active" || state === "ready" || state === "protected") return `<span class="pill ok">${esc(state)}</span>`;
+      if (state === "partial" || state === "custom" || state === "activating") return `<span class="pill warn">${esc(state)}</span>`;
+      if (state === "not_applied" || state === "inactive" || state === "unknown") return `<span class="pill">${esc(state)}</span>`;
+      return `<span class="pill err">${esc(state)}</span>`;
+    }
+
+    async function loadStatus() {
+      const res = await api("/api/status");
+      if (!res.ok) return;
+      const d = await res.json();
+      const hw = d.hardware || {};
+      const st = d.storage || {};
+      const rel = d.release || {};
+      const boot = d.boot || {};
+      const drift = d.drift || {};
+
+      document.getElementById("board-sub").textContent = `${hw.board || "unknown"} · state=${st.state_dir || "-"}`;
+      const sp = document.getElementById("storage-pill");
+      sp.className = "pill " + (st.root_read_only ? "warn" : "ok");
+      sp.textContent = `${st.storage_mode || "-"} (${st.root_read_only ? "RO" : "RW"})`;
+
+      const rp = document.getElementById("release-pill");
+      const rKey = String(rel.release_key || "unknown");
+      rp.textContent = `release: ${rKey.length > 12 ? rKey.slice(0, 12) : rKey}`;
+
+      document.getElementById("kpi-uptime").textContent = hw.uptime_s != null ? `${hw.uptime_s}s` : "-";
+      document.getElementById("kpi-boot-summary").textContent = boot.summary || "-";
+
+      const ps = hw.power_setup || {};
+      document.getElementById("kpi-power").textContent = typeof ps.updated === "number" ? `${ps.updated.toFixed(1)}s` : "-";
+      document.getElementById("kpi-power-state").textContent = ps.state || "-";
+
+      const g0 = (hw.gpu || [])[0];
+      document.getElementById("kpi-gpu").textContent = g0 ? `${g0.clock_mhz.toFixed(0)} / ${g0.max_mhz.toFixed(0)} MHz` : "-";
+      const mk = hw.memory_kb || {};
+      document.getElementById("kpi-mem").textContent = mk.MemTotal ? `RAM 여유 ${Math.round((mk.MemAvailable || 0) / 1024)} / ${Math.round(mk.MemTotal / 1024)} MB` : "-";
+
+      const th = hw.thermals || [];
+      const maxT = th.reduce((m, x) => (x.temp_c > m ? x.temp_c : m), -999);
+      document.getElementById("kpi-temp").textContent = maxT > -99 ? `${maxT.toFixed(1)}°C` : "-";
+      document.getElementById("kpi-l4t").textContent = (hw.l4t || "").slice(0, 48) || "-";
+
+      // Drift banner
+      const banner = document.getElementById("drift-banner");
+      if (drift.has_baseline && (drift.release_changed || (drift.drifted_items || []).length > 0)) {
+        banner.hidden = false;
+        const parts = [];
+        if (drift.release_changed) parts.push(`릴리스 변경 (${String(drift.baseline_release).slice(0, 10)} → ${String(drift.current_release).slice(0, 10)})`);
+        if ((drift.drifted_items || []).length > 0) parts.push(`최적화 상태 변경 ${(drift.drifted_items || []).length}건`);
+        document.getElementById("drift-text").textContent = `업데이트/드리프트 감지: ${parts.join(" · ")}`;
+      } else {
+        banner.hidden = true;
+      }
+
+      document.getElementById("baseline-info").textContent = drift.has_baseline
+        ? `기준 릴리스: ${String(drift.baseline_release).slice(0, 16)} · 저장: ${new Date((drift.saved_at || 0) * 1000).toLocaleString()}`
+        : "아직 저장된 기준선이 없습니다. 현재 상태를 저장해 두면 다음 업데이트 후 변경점을 바로 알려줍니다.";
+
+      // Blame list
+      const blame = boot.blame || [];
+      const maxMs = Math.max(1, ...blame.map((b) => b.duration_ms));
+      document.getElementById("blame-list").innerHTML = blame.length
+        ? blame.map((b) => `
+          <div class="bar-row">
+            <div class="bar-meta">
+              <div class="bar-name" title="${esc(b.unit)}">${esc(b.unit)}</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (b.duration_ms / maxMs) * 100).toFixed(1)}%"></div></div>
+            </div>
+            <div class="bar-val">${b.duration_ms >= 1000 ? (b.duration_ms / 1000).toFixed(2) + "s" : b.duration_ms.toFixed(0) + "ms"}</div>
+          </div>`).join("")
+        : `<div class="sub">${esc(boot.summary || "데이터 없음")}</div>`;
+
+      // Services
+      document.getElementById("service-list").innerHTML = (d.services || [])
+        .map((s) => `<div class="svc-row"><span class="mono">${esc(s.name)}</span>${statePill(s.state)}</div>`)
+        .join("");
+
+      // Thermals
+      document.getElementById("thermal-body").innerHTML = th
+        .map((t) => `<tr><td class="mono">${esc(t.name)}</td><td class="num">${t.temp_c.toFixed(1)}°C</td></tr>`)
+        .join("") || `<tr><td colspan="2" class="sub">센서 없음</td></tr>`;
+
+      // Optimizations
+      document.getElementById("opt-list").innerHTML = (d.optimizations || []).map((o) => `
+        <div class="opt-card">
+          <div class="opt-head">
+            <div class="opt-title">${esc(o.title)}</div>
+            ${statePill(o.state)}
+          </div>
+          <div class="opt-desc">${esc(o.description)}</div>
+          <div class="opt-meta">${esc(o.script)} · ${esc(o.path)}</div>
+          ${o.blocked_reason ? `<div class="opt-warn">${esc(o.blocked_reason)}</div>` : ""}
+          <div class="btn-row">
+            <button class="btn btn-primary" data-apply="${esc(o.id)}" ${o.can_apply ? "" : "disabled"}>적용</button>
+            <button class="btn" data-restore="${esc(o.id)}" ${o.can_restore ? "" : "disabled"}>원상복구</button>
+          </div>
+        </div>`).join("");
+
+      document.querySelectorAll("[data-apply]").forEach((btn) => {
+        btn.addEventListener("click", () => runOpt("/api/optimizations/apply", btn.getAttribute("data-apply")));
+      });
+      document.querySelectorAll("[data-restore]").forEach((btn) => {
+        btn.addEventListener("click", () => runOpt("/api/optimizations/restore", btn.getAttribute("data-restore")));
+      });
+    }
+
+    async function runOpt(endpoint, id) {
+      const res = await api(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        toast(`${id} 처리 완료 (재부팅 후 적용)`);
+      } else {
+        toast(data.error || `실패 (HTTP ${res.status})`);
+      }
+      await loadStatus();
+      await loadLogs();
+    }
+
+    async function saveBaseline() {
+      const res = await api("/api/baseline/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (res.ok) {
+        toast("현재 상태를 기준선으로 저장했습니다.");
+        await loadStatus();
+        await loadLogs();
+      } else {
+        toast(`기준선 저장 실패 (HTTP ${res.status})`);
+      }
+    }
+
+    async function loadLogs() {
+      const res = await api("/api/logs?lines=100");
+      if (!res.ok) return;
+      const d = await res.json();
+      document.getElementById("journal-box").textContent = d.journal || "(로그 없음)";
+      const audit = d.audit || [];
+      document.getElementById("audit-list").innerHTML = audit.length
+        ? audit.map((a) => `<div class="audit-row">[${new Date((a.ts || 0) * 1000).toLocaleString()}] <strong>${esc(a.event)}</strong> ${esc(JSON.stringify(a.detail || {}))}</div>`).join("")
+        : "기록 없음";
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.getAttribute("data-tab")).classList.add("active");
+        if (btn.getAttribute("data-tab") === "logs") loadLogs();
+      });
+    });
+    document.getElementById("btn-refresh").addEventListener("click", () => { loadStatus(); loadLogs(); });
+    document.getElementById("btn-save-baseline").addEventListener("click", saveBaseline);
+    document.getElementById("btn-save-baseline-banner").addEventListener("click", saveBaseline);
+
+    document.getElementById("btn-token-load").addEventListener("click", async () => {
+      const res = await api("/api/token");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return toast(d.error || "조회 실패 (로컬망 직결 필요)");
+      currentToken = d.token || "";
+      document.getElementById("token-meta").textContent = `경로: ${d.path || "-"} (${d.masked || "-"})`;
+      document.getElementById("token-value").textContent = currentToken || "-";
+    });
+    document.getElementById("btn-token-copy").addEventListener("click", async () => {
+      if (!currentToken) return toast("먼저 '키 보기'를 눌러 주세요.");
+      try { await navigator.clipboard.writeText(currentToken); toast("복사 완료"); } catch { toast("복사 실패"); }
+    });
+    document.getElementById("btn-token-rotate").addEventListener("click", async () => {
+      if (!confirm("API 키를 재발급하면 기존 외부 연결 키는 무효화됩니다. 계속할까요?")) return;
+      const res = await api("/api/token/rotate", { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return toast(d.error || "재발급 실패");
+      currentToken = d.token || "";
+      document.getElementById("token-value").textContent = currentToken || "-";
+      toast("새 API 키가 발급되었습니다.");
+    });
+
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const candidate = document.getElementById("auth-input").value.trim();
+      if (!candidate) return;
+      setKey(candidate);
+      document.getElementById("auth-modal").hidden = true;
+      await loadStatus();
+      await loadLogs();
+    });
+
+    loadStatus();
+    loadLogs();
+  </script>
+</body>
+</html>
