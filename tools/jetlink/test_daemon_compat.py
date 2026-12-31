@@ -295,4 +295,21 @@ def test_parallax_usb_prefers_compatible_boot_protocol(monkeypatch):
   assert daemon.initial_protocol('usb').version == 3
   monkeypatch.delenv('JETLINK_PROTOCOL')
   monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256='other'))
+  monkeypatch.setattr(daemon, '_PROTOCOL_CACHE', SimpleNamespace(read_text=lambda **kw: (_ for _ in ()).throw(FileNotFoundError())))
+  assert daemon.initial_protocol('usb').version == 3
+
+
+def test_usb_reuses_last_ready_protocol_cache(tmp_path, monkeypatch):
+  monkeypatch.delenv('JETLINK_PROTOCOL', raising=False)
+  cache = tmp_path / 'jetlink_last_protocol.json'
+  monkeypatch.setattr(daemon, '_PROTOCOL_CACHE', cache)
+  monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256='abc123'))
+  assert daemon.initial_protocol('usb').version == 3
+  daemon._write_cached_protocol('abc123', 2)
+  choice = daemon.initial_protocol('usb')
+  assert choice.automatic and choice.version == 2
+  choice.handshake_failed()
+  assert choice.version == 3
+  assert daemon.initial_protocol('auto').version == 3
+  monkeypatch.setattr(daemon, 'JETSON_SPEC', SimpleNamespace(sha256='different'))
   assert daemon.initial_protocol('usb').version == 3

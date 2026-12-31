@@ -497,13 +497,47 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=No
     last_ping = time.monotonic()
 
 
+_PROTOCOL_CACHE = Path(os.environ.get('CARROT_DATA_DIR', '/data/carrot')) / 'state' / 'jetlink_last_protocol.json'
+
+
+def _read_cached_protocol(spec_sha):
+  try:
+    data = json.loads(_PROTOCOL_CACHE.read_text(encoding='utf-8'))
+    if (isinstance(data, dict) and data.get('sha256') == spec_sha
+        and type(data.get('protocol')) is int and data['protocol'] in (2, 3)):
+      return data['protocol']
+  except (OSError, ValueError, TypeError):
+    pass
+  return None
+
+
+def _write_cached_protocol(spec_sha, proto):
+  if not spec_sha or type(proto) is not int or proto not in (2, 3):
+    return
+  try:
+    if _read_cached_protocol(spec_sha) == proto:
+      return
+    _PROTOCOL_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _PROTOCOL_CACHE.with_name(f'{_PROTOCOL_CACHE.name}.tmp.{os.getpid()}')
+    tmp.write_text(json.dumps({'sha256': spec_sha, 'protocol': proto}), encoding='utf-8')
+    os.replace(tmp, _PROTOCOL_CACHE)
+  except OSError:
+    pass
+
+
 def initial_protocol(mode):
-  # The pinned Parallax server and its boot updater both speak v2. Avoid a
-  # failed v3 HELLO and USB re-enumeration, retaining normal retry negotiation.
+  # Prefer the pinned Parallax boot protocol (v2) or the last protocol verified
+  # on ready for this JETSON_SPEC, avoiding a failed v3 HELLO and USB reset
+  # while retaining automatic retry negotiation if the server version changes.
   from jetlink.parallax_wire import MODEL_SHA
   choice = ProtocolChoice()
-  if mode == 'usb' and choice.automatic and JETSON_SPEC.sha256 == MODEL_SHA:
-    choice.version = 2
+  if mode == 'usb' and choice.automatic:
+    if JETSON_SPEC.sha256 == MODEL_SHA:
+      choice.version = 2
+    else:
+      cached = _read_cached_protocol(JETSON_SPEC.sha256)
+      if cached is not None:
+        choice.version = cached
   return choice
 
 
@@ -708,6 +742,8 @@ def main():
           for frame in range(10):
             client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.wire_packed_nelem, np.float32), frame, reset=True)
         log.info('Jetlink ready: %s', peer)
+        if TRANSPORT_MODE == 'usb':
+          _write_cached_protocol(spec.sha256, peer.get('protocol'))
         startup.ready_once = True
         if (park_feed is not None and park_feed.sock is not None and getattr(client, '_views_negotiated', False)
             and peer.get('carrot_host') == 'jetson' and transport is owner):
