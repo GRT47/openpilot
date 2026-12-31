@@ -6,9 +6,10 @@ import pytest
 from openpilot.common.file_chunker import get_manifest_path
 from openpilot.selfdrive.modeld.big_model import BigModelManifest, _write_state
 import openpilot.selfdrive.modeld.helpers as helpers
-from openpilot.selfdrive.modeld.helpers import (active_usbgpu_compiled_path, modeld_pkl_path, refresh_usbgpu_device_cache,
-                                                select_vision_streams, usbgpu_compile_pending, usbgpu_compiled_path,
-                                                usbgpu_pcie_not_ready)
+from openpilot.selfdrive.modeld.helpers import (active_usbgpu_compiled_path, jetlink_usb_configured, modeld_pkl_path,
+                                                refresh_usbgpu_device_cache, select_vision_streams,
+                                                should_wait_for_usbgpu_startup, usbgpu_compile_pending,
+                                                usbgpu_compiled_path, usbgpu_pcie_not_ready)
 
 
 @pytest.mark.parametrize(
@@ -24,6 +25,27 @@ from openpilot.selfdrive.modeld.helpers import (active_usbgpu_compiled_path, mod
 )
 def test_select_vision_streams(available, use_wide_camera, main, use_extra):
   assert select_vision_streams(available, "road", "wide", use_wide_camera) == (main, use_extra)
+
+
+def test_should_wait_for_usbgpu_startup_skips_when_jetlink_usb(tmp_path):
+  assert should_wait_for_usbgpu_startup(False, True, True, False) is True
+  assert should_wait_for_usbgpu_startup(False, True, True, True) is False
+  assert should_wait_for_usbgpu_startup(True, True, True, True) is False
+  assert should_wait_for_usbgpu_startup(False, False, True, False) is False
+
+  t_file = tmp_path / "jetlink-transport"
+  s_file = tmp_path / "carrot-jetlink.json"
+  assert jetlink_usb_configured(t_file, s_file) is False
+
+  t_file.write_text("usb\n", encoding="utf-8")
+  assert jetlink_usb_configured(t_file, s_file) is True
+
+  t_file.write_text("auto\n", encoding="utf-8")
+  s_file.write_text('{"state":"ready","transport":"usb","configured_transport":"usb"}', encoding="utf-8")
+  assert jetlink_usb_configured(t_file, s_file) is True
+
+  s_file.write_text('{"state":"disconnected","transport":"tcp","configured_transport":"auto"}', encoding="utf-8")
+  assert jetlink_usb_configured(t_file, s_file) is False
 
 
 def test_usbgpu_artifact_uses_checked_in_model_name():

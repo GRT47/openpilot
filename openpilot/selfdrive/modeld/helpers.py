@@ -119,6 +119,39 @@ def usb_device_present(usb_ids: Collection[tuple[int, int]], min_speed_mbps: int
   return False
 
 
+JETLINK_TRANSPORT_PATH = Path("/data/jetlink-transport")
+JETLINK_STATUS_PATH = Path("/dev/shm/carrot-jetlink.json")
+
+
+def jetlink_usb_configured(
+  transport_path: Path | None = None,
+  status_path: Path | None = None,
+) -> bool:
+  """True when the device is explicitly configured for Jetlink USB gadget mode."""
+  t_path = JETLINK_TRANSPORT_PATH if transport_path is None else transport_path
+  s_path = JETLINK_STATUS_PATH if status_path is None else status_path
+  try:
+    if t_path.read_text(encoding="utf-8", errors="ignore").strip().lower() == "usb":
+      return True
+  except OSError:
+    pass
+  try:
+    data = json.loads(s_path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and (
+      data.get("configured_transport") == "usb"
+      or (data.get("transport") == "usb" and data.get("state") in ("connecting", "loading", "ready"))
+    ):
+      return True
+  except (OSError, ValueError):
+    pass
+  return False
+
+
+def should_wait_for_usbgpu_startup(present: bool, compiled: bool, hardware_seen: bool, jetlink_usb: bool) -> bool:
+  """Skip the 5s SuperSpeed eGPU enumeration wait when Jetlink USB owns the port."""
+  return (not present) and compiled and hardware_seen and (not jetlink_usb)
+
+
 def usbgpu_present() -> bool:
   # The custom bridge can remain enumerated over USB 2.0 while its SuperSpeed
   # link is unavailable. That state cannot support PCIe model loading.

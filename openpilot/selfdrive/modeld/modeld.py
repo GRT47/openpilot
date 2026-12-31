@@ -35,8 +35,9 @@ from openpilot.selfdrive.modeld.parallax import policy as parallax
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.navigation.map_client import MapInput
 from openpilot.selfdrive.modeld.signal_shadow import ShadowClient
-from openpilot.selfdrive.modeld.helpers import (get_tg_input_devices, load_oob, modeld_pkl_path,
-                                                refresh_usbgpu_device_cache, select_vision_streams, usbgpu_compiled_path,
+from openpilot.selfdrive.modeld.helpers import (get_tg_input_devices, jetlink_usb_configured, load_oob, modeld_pkl_path,
+                                                refresh_usbgpu_device_cache, select_vision_streams,
+                                                should_wait_for_usbgpu_startup, usbgpu_compiled_path,
                                                 usbgpu_pcie_not_ready, usbgpu_present, wait_for_usbgpu_present)
 
 PROCESS_NAME = "openpilot.selfdrive.modeld.modeld"
@@ -240,7 +241,8 @@ def main(demo=False):
   _compiled = usbgpu_pkl_path is not None
   _hardware_seen = params.get_bool("UsbGpuHardwareSeen")
   _present = usbgpu_present()
-  if not _present and _compiled and _hardware_seen:
+  _jetlink_usb = jetlink_usb_configured() if (not _present and _compiled and _hardware_seen) else False
+  if should_wait_for_usbgpu_startup(_present, _compiled, _hardware_seen, _jetlink_usb):
     cloudlog.warning(
       f"eGPU USB not present at modeld start; waiting up to {USBGPU_DISCOVERY_GRACE_SECONDS:.1f}s for SuperSpeed enumeration"
     )
@@ -249,6 +251,8 @@ def main(demo=False):
       cloudlog.warning("eGPU USB enumerated during startup grace period")
     else:
       cloudlog.warning("eGPU USB still absent after startup grace period; using internal model")
+  elif _jetlink_usb:
+    cloudlog.warning("skipping eGPU USB startup grace wait: Jetlink USB mode active")
   _startup_failed = params.get_bool("UsbGpuStartupFailed")
   USBGPU = _present and _compiled and not _startup_failed
   cloudlog.warning(f"usbgpu present: {_present}, compiled: {_compiled}, startup_failed: {_startup_failed}, requested: {USBGPU}")
