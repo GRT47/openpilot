@@ -103,6 +103,7 @@ carrotpilot은 개발 중인 운전자 보조 소프트웨어이며 인증된 �
 
 - [CarrotPilot 사용 설명서](https://g4iwnl.gitbook.io/carrotpilot)
 - [CarrotPilot Wiki](https://github.com/ajouatom/openpilot/wiki)
+- [로컬 네트워크 브로드캐스트(UDP 7705) 및 온디맨드 실시간 영상 스트리밍 명세](docs/lan_broadcast_and_video_streaming.md)
 
 carrotpilot의 공식 공개 안내는 위 사용 설명서와 Wiki를 중심으로 제공합니다. 먼저 해당 문서에서 차량별 요구 사항과 설정 설명을 확인하세요.
 
@@ -194,6 +195,7 @@ carrotpilot is driver-assistance software under active development, not a certif
 
 - [CarrotPilot Manual](https://g4iwnl.gitbook.io/carrotpilot)
 - [CarrotPilot Wiki](https://github.com/ajouatom/openpilot/wiki)
+- [LAN Broadcast (UDP 7705) and On-Demand Video Streaming Spec (KO)](docs/lan_broadcast_and_video_streaming.md)
 
 Official public guidance for carrotpilot is provided primarily through the manual and Wiki above. Check those documents first for vehicle requirements and setting descriptions.
 
