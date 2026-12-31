@@ -837,16 +837,24 @@ function launch {
     else
       if [ -f "${STAGING_ROOT}/finalized/.overlay_consistent" ]; then
         if [ ! -d /data/safe_staging/old_openpilot ]; then
-          echo "Valid overlay update found, installing"
-          LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
+          cur_head="$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true)"
+          new_head="$(git -C "${STAGING_ROOT}/finalized" rev-parse HEAD 2>/dev/null || true)"
+          cur_branch="$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+          new_branch="$(git -C "${STAGING_ROOT}/finalized" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+          if [ -n "$cur_head" ] && [ "$cur_head" = "$new_head" ] && [ "$cur_branch" = "$new_branch" ]; then
+            echo "Staged overlay matches current checkout (${cur_head:0:9} on ${cur_branch}); skipping no-op swap"
+          else
+            echo "Valid overlay update found, installing"
+            LAUNCHER_LOCATION="${BASH_SOURCE[0]}"
 
-          mv $DIR /data/safe_staging/old_openpilot
-          mv "${STAGING_ROOT}/finalized" $DIR
-          cd $DIR
+            mv $DIR /data/safe_staging/old_openpilot
+            mv "${STAGING_ROOT}/finalized" $DIR
+            cd $DIR
 
-          echo "Restarting launch script ${LAUNCHER_LOCATION}"
-          unset AGNOS_VERSION
-          exec "${LAUNCHER_LOCATION}"
+            echo "Restarting launch script ${LAUNCHER_LOCATION}"
+            unset AGNOS_VERSION
+            exec "${LAUNCHER_LOCATION}"
+          fi
         else
           echo "openpilot backup found, not updating"
           # TODO: restore backup? This means the updater didn't start after swapping

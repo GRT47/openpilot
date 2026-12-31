@@ -167,6 +167,46 @@ class TestJetsonAdminBridge(unittest.TestCase):
       self.assertEqual(st["phase"], "running")
       self.assertEqual(st["last_deploy_at"], 106.0)
 
+  def test_discover_candidates_network_agnostic_mac_and_wljetson0(self):
+    self._write_fake_key()
+    self._write_status(ip="")
+    neigh = [
+      {"ip": "172.29.77.67", "iface": "wljetson0", "mac": "f0:68:e3:7e:b2:87", "state": "REACHABLE"},
+      {"ip": "10.20.30.40", "iface": "wlan0", "mac": "f0:68:e3:7e:b2:87", "state": "DELAY"},
+      {"ip": "10.20.30.1", "iface": "wlan0", "mac": "aa:bb:cc:dd:ee:ff", "state": "REACHABLE"},
+    ]
+    with mock.patch.object(bridge, "_read_ip_neigh", return_value=neigh):
+      cands = bridge.discover_jetson_candidates()
+    self.assertEqual([c["ip"] for c in cands], ["10.20.30.40", "172.29.77.67"])
+    self.assertEqual([c["source"] for c in cands], ["neigh_mac", "wljetson0"])
+
+    # Simulate switching to a different hotspot without wljetson0: persisted last_mac still matches.
+    bridge.set_auto_deploy_enabled(False)
+    bridge._save_auto_config(last_mac="f0:68:e3:7e:b2:87", last_ip="10.20.30.40")
+    self.assertFalse(bridge.is_auto_deploy_enabled())
+    hotspot_neigh = [
+      {"ip": "192.168.43.88", "iface": "wlan0", "mac": "f0:68:e3:7e:b2:87", "state": "REACHABLE"},
+    ]
+    with mock.patch.object(bridge, "_read_ip_neigh", return_value=hotspot_neigh):
+      cands2 = bridge.discover_jetson_candidates()
+    self.assertEqual([c["ip"] for c in cands2], ["192.168.43.88"])
+    self.assertEqual(cands2[0]["source"], "neigh_mac")
+
+  def test_auto_deploy_falls_back_to_wljetson0_when_telemetry_empty(self):
+    self._write_fake_key()
+    self._write_status(ip="")
+    neigh = [{"ip": "172.29.77.67", "iface": "wljetson0", "mac": "f0:68:e3:7e:b2:87", "state": "REACHABLE"}]
+    with mock.patch.object(bridge, "_read_ip_neigh", return_value=neigh), \
+         mock.patch.object(bridge, "_probe_admin_http", return_value={"reachable": False, "http_status": 0}), \
+         mock.patch.object(bridge, "_test_ssh_connection_unlocked", return_value=(200, {"ok": True, "connected": True, "ip": "172.29.77.67"})), \
+         mock.patch.object(bridge, "_deploy_admin_to_jetson_unlocked", return_value=(200, {"ok": True, "ip": "172.29.77.67", "admin": {"reachable": True}})) as deploy:
+      st = bridge.auto_deploy_step(now_mono=10.0, now_wall=100.0)
+    self.assertEqual(deploy.call_count, 1)
+    deploy.assert_called_with("172.29.77.67")
+    self.assertEqual(st["phase"], "running")
+    self.assertEqual(st["last_ip"], "172.29.77.67")
+    self.assertEqual(bridge._load_auto_config()["last_mac"], "f0:68:e3:7e:b2:87")
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -101,20 +101,41 @@ _AUTO_STATE: dict = {
 }
 
 
-def is_auto_deploy_enabled() -> bool:
+def _load_auto_config() -> dict:
   p = _auto_deploy_config_path()
   if not p.is_file():
-    return True
+    return {"enabled": True, "last_mac": "", "last_ip": ""}
   try:
     data = json.loads(p.read_text(encoding="utf-8"))
-    if isinstance(data, dict) and "enabled" in data:
-      return bool(data["enabled"])
+    if isinstance(data, dict):
+      return {
+        "enabled": bool(data.get("enabled", True)),
+        "last_mac": str(data.get("last_mac") or "").strip().lower(),
+        "last_ip": str(data.get("last_ip") or "").strip(),
+      }
   except (OSError, ValueError):
     pass
-  return True
+  return {"enabled": True, "last_mac": "", "last_ip": ""}
 
 
-def _write_auto_deploy_enabled(enabled: bool) -> None:
+def _save_auto_config(
+  *,
+  enabled: bool | None = None,
+  last_mac: str | None = None,
+  last_ip: str | None = None,
+) -> dict:
+  cur = _load_auto_config()
+  if enabled is not None:
+    cur["enabled"] = bool(enabled)
+  if last_mac is not None:
+    mac_clean = last_mac.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac_clean):
+      cur["last_mac"] = mac_clean
+  if last_ip is not None:
+    try:
+      cur["last_ip"] = validate_jetson_ip(last_ip)
+    except ValueError:
+      pass
   _SSH_DIR.mkdir(parents=True, exist_ok=True)
   try:
     os.chmod(str(_SSH_DIR), 0o700)
@@ -122,9 +143,122 @@ def _write_auto_deploy_enabled(enabled: bool) -> None:
     pass
   p = _auto_deploy_config_path()
   tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
-  tmp.write_text(json.dumps({"enabled": bool(enabled)}, indent=2) + "\n", encoding="utf-8")
+  tmp.write_text(json.dumps(cur, indent=2) + "\n", encoding="utf-8")
   os.chmod(str(tmp), 0o600)
   os.replace(str(tmp), str(p))
+  return cur
+
+
+def is_auto_deploy_enabled() -> bool:
+  return bool(_load_auto_config()["enabled"])
+
+
+def _write_auto_deploy_enabled(enabled: bool) -> None:
+  _save_auto_config(enabled=bool(enabled))
+
+
+_NEIGH_BAD_STATES = frozenset({"FAILED", "INCOMPLETE"})
+_MAC_RE = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+
+
+def _read_ip_neigh() -> list[dict]:
+  try:
+    res = _run(["ip", "neigh"], timeout=2.0)
+  except (OSError, subprocess.SubprocessError):
+    return []
+  if res.returncode != 0:
+    return []
+  entries: list[dict] = []
+  text = (res.stdout or b"").decode("utf-8", "replace")
+  for line in text.splitlines():
+    parts = line.split()
+    if len(parts) < 3:
+      continue
+    raw_ip = parts[0]
+    try:
+      ip = validate_jetson_ip(raw_ip)
+    except ValueError:
+      continue
+    if ":" in ip:
+      continue  # Prefer IPv4 endpoints for HTTP/SSH probes
+    iface = ""
+    mac = ""
+    state = parts[-1].upper()
+    if state in _NEIGH_BAD_STATES:
+      continue
+    for i in range(1, len(parts) - 1):
+      if parts[i] == "dev":
+        iface = parts[i + 1]
+      elif parts[i] == "lladdr":
+        cand_mac = parts[i + 1].lower()
+        if _MAC_RE.match(cand_mac):
+          mac = cand_mac
+    entries.append({"ip": ip, "iface": iface, "mac": mac, "state": state})
+  return entries
+
+
+def discover_jetson_candidates(summary: dict | None = None) -> list[dict]:
+  """Discover reachable Jetson IPv4 endpoints without hardcoding any network.
+
+  Priority:
+  1) `carrot_health.addresses` from USB telemetry
+  2) `ip neigh` LAN entries matching Jetson's MAC (from `wljetson0`, telemetry, or persisted `last_mac`)
+  3) `ip neigh` entries on `wljetson0` (comma direct AP, works on any external Wi-Fi)
+  4) Persisted `last_ip` fallback (only when nothing else is visible)
+  """
+  if summary is None:
+    summary = read_jetlink_summary()
+  cfg = _load_auto_config()
+  neigh = _read_ip_neigh()
+  ip_to_mac = {e["ip"]: e["mac"] for e in neigh if e.get("mac")}
+
+  known_macs: set[str] = set()
+  if cfg.get("last_mac"):
+    known_macs.add(cfg["last_mac"])
+  for e in neigh:
+    if e.get("iface") == "wljetson0" and e.get("mac"):
+      known_macs.add(e["mac"])
+
+  candidates: list[dict] = []
+  seen_ips: set[str] = set()
+
+  def _add(ip: str, source: str, iface: str = "", mac: str = "") -> None:
+    try:
+      clean_ip = validate_jetson_ip(ip)
+    except ValueError:
+      return
+    if clean_ip in seen_ips:
+      return
+    seen_ips.add(clean_ip)
+    resolved_mac = (mac or ip_to_mac.get(clean_ip) or "").lower()
+    if resolved_mac and _MAC_RE.match(resolved_mac):
+      known_macs.add(resolved_mac)
+    candidates.append({
+      "ip": clean_ip,
+      "source": source,
+      "iface": iface,
+      "mac": resolved_mac,
+    })
+
+  # 1) USB telemetry addresses
+  for item in summary.get("addresses") or []:
+    _add(str(item.get("address") or ""), "telemetry", str(item.get("interface") or ""))
+
+  # 2) LAN neighbors matching Jetson MAC (PC-reachable ahead of wljetson0)
+  for e in neigh:
+    if e.get("iface") != "wljetson0" and e.get("mac") and e["mac"] in known_macs:
+      _add(e["ip"], "neigh_mac", e.get("iface") or "", e["mac"])
+
+  # 3) Direct Jetson AP interface neighbors
+  for e in neigh:
+    if e.get("iface") == "wljetson0":
+      _add(e["ip"], "wljetson0", "wljetson0", e.get("mac") or "")
+
+  # 4) Persisted last known IP only as final fallback
+  if not candidates and cfg.get("last_ip"):
+    _add(cfg["last_ip"], "last_ip", "", cfg.get("last_mac") or "")
+
+  return candidates
 
 
 def get_auto_deploy_state() -> dict:
@@ -397,31 +531,36 @@ def read_jetlink_summary() -> dict:
   }
 
 
-def _pick_primary_ip(summary: dict) -> str:
-  for item in summary.get("addresses") or []:
-    addr = item.get("address", "")
-    try:
-      validate_jetson_ip(addr)
-      return addr
-    except ValueError:
-      continue
-  return ""
+def _pick_primary_ip(summary: dict, candidates: list[dict] | None = None) -> str:
+  cands = discover_jetson_candidates(summary) if candidates is None else candidates
+  return cands[0]["ip"] if cands else ""
 
 
 def get_status(check_admin: bool = True) -> dict:
   summary = read_jetlink_summary()
   ssh_info = get_ssh_key_info()
-  primary_ip = _pick_primary_ip(summary)
-  admin_info = _probe_admin_http(primary_ip) if (check_admin and primary_ip) else {
+  candidates = discover_jetson_candidates(summary)
+  primary_ip = _pick_primary_ip(summary, candidates)
+  admin_info = {
     "reachable": False,
     "http_status": 0,
     "url": f"http://{primary_ip}:{_JETSON_ADMIN_PORT}/" if primary_ip else "",
   }
+  if check_admin and candidates:
+    for cand in candidates[:3]:
+      probe = _probe_admin_http(cand["ip"], timeout_s=0.9)
+      if probe.get("reachable"):
+        admin_info = probe
+        primary_ip = cand["ip"]
+        break
+      if cand["ip"] == primary_ip:
+        admin_info = probe
   return {
     "ok": True,
     "jetlink": summary,
     "ssh": ssh_info,
     "primary_ip": primary_ip,
+    "candidates": candidates,
     "admin": admin_info,
     "admin_port": _JETSON_ADMIN_PORT,
     "auto_deploy": get_auto_deploy_state(),
@@ -574,41 +713,57 @@ def auto_deploy_step(now_mono: float | None = None, now_wall: float | None = Non
     return get_auto_deploy_state()
 
   summary = read_jetlink_summary()
-  primary_ip = _pick_primary_ip(summary)
+  candidates = discover_jetson_candidates(summary)
+  primary_ip = _pick_primary_ip(summary, candidates)
   jl_state = str(summary.get("state") or "")
-  if not primary_ip:
+  if not candidates:
     with _AUTO_LOCK:
       _AUTO_STATE["phase"] = "waiting_ip"
       _AUTO_STATE["last_check_at"] = t_wall
       _AUTO_STATE["last_ip"] = ""
       _AUTO_STATE["last_ip_seen"] = ""
       _AUTO_STATE["last_jetlink_state"] = jl_state
-      _AUTO_STATE["last_notice"] = "Jetson Wi-Fi IP 감지 대기 중"
+      _AUTO_STATE["last_notice"] = "Jetson IP 감지 대기 중 (telemetry/wljetson0/MAC)"
     return get_auto_deploy_state()
 
+  # Persist observed Jetson MAC so future Wi-Fi network changes stay discoverable.
+  learned_mac = next((c["mac"] for c in candidates if c.get("mac")), "")
+  if learned_mac:
+    try:
+      _save_auto_config(last_mac=learned_mac)
+    except OSError:
+      pass
+
   with _AUTO_LOCK:
+    cand_key = ",".join(c["ip"] for c in candidates[:3])
     reconnected = (
-      primary_ip != _AUTO_STATE["last_ip_seen"]
+      cand_key != _AUTO_STATE["last_ip_seen"]
       or (_AUTO_STATE["last_jetlink_state"] != "ready" and jl_state == "ready")
     )
     if reconnected:
       _AUTO_STATE["fail_count"] = 0
       _AUTO_STATE["next_retry_mono"] = 0.0
-    _AUTO_STATE["last_ip_seen"] = primary_ip
+    _AUTO_STATE["last_ip_seen"] = cand_key
     _AUTO_STATE["last_jetlink_state"] = jl_state
     _AUTO_STATE["last_ip"] = primary_ip
     _AUTO_STATE["last_check_at"] = t_wall
 
-  admin = _probe_admin_http(primary_ip, timeout_s=1.0)
-  if admin.get("reachable"):
-    with _AUTO_LOCK:
-      _AUTO_STATE["phase"] = "running"
-      _AUTO_STATE["last_error"] = ""
-      _AUTO_STATE["last_notice"] = f"{primary_ip}:{_JETSON_ADMIN_PORT} 실행 중"
-      _AUTO_STATE["fail_count"] = 0
-      _AUTO_STATE["next_retry_mono"] = 0.0
-      _AUTO_STATE["force_next"] = False
-    return get_auto_deploy_state()
+  for cand in candidates[:3]:
+    admin = _probe_admin_http(cand["ip"], timeout_s=0.9)
+    if admin.get("reachable"):
+      try:
+        _save_auto_config(last_ip=cand["ip"], last_mac=cand.get("mac") or None)
+      except OSError:
+        pass
+      with _AUTO_LOCK:
+        _AUTO_STATE["phase"] = "running"
+        _AUTO_STATE["last_ip"] = cand["ip"]
+        _AUTO_STATE["last_error"] = ""
+        _AUTO_STATE["last_notice"] = f"{cand['ip']}:{_JETSON_ADMIN_PORT} 실행 중 ({cand['source']})"
+        _AUTO_STATE["fail_count"] = 0
+        _AUTO_STATE["next_retry_mono"] = 0.0
+        _AUTO_STATE["force_next"] = False
+      return get_auto_deploy_state()
 
   with _AUTO_LOCK:
     forced = bool(_AUTO_STATE["force_next"])
@@ -622,38 +777,51 @@ def auto_deploy_step(now_mono: float | None = None, now_wall: float | None = Non
   if not _SSH_OP_LOCK.acquire(blocking=False):
     return get_auto_deploy_state()
   try:
-    t_code, t_payload = _test_ssh_connection_unlocked(primary_ip)
-    if t_code != 200 or not t_payload.get("connected"):
-      raw_err = str(t_payload.get("error") or "")
+    chosen = None
+    last_raw_err = ""
+    for cand in candidates[:3]:
+      t_code, t_payload = _test_ssh_connection_unlocked(cand["ip"])
+      if t_code == 200 and t_payload.get("connected"):
+        chosen = cand
+        break
+      last_raw_err = str(t_payload.get("error") or last_raw_err)
+    if chosen is None:
       with _AUTO_LOCK:
         fails = int(_AUTO_STATE["fail_count"]) + 1
         backoff = min(120.0, 15.0 * (2 ** min(fails - 1, 3)))
         _AUTO_STATE["fail_count"] = fails
         _AUTO_STATE["next_retry_mono"] = t_mono + backoff
         _AUTO_STATE["phase"] = "waiting_ssh"
-        if "Permission denied" in raw_err:
+        if "Permission denied" in last_raw_err:
           _AUTO_STATE["last_error"] = "SSH 공개키 미등록 (setup.json 복사 후 Jetson 재부팅 대기)"
         else:
-          _AUTO_STATE["last_error"] = raw_err[:200] or "SSH 연결 대기 중"
+          _AUTO_STATE["last_error"] = last_raw_err[:200] or "SSH 연결 대기 중"
         _AUTO_STATE["last_notice"] = f"{int(backoff)}초 후 재확인"
       return get_auto_deploy_state()
 
+    target_ip = chosen["ip"]
+    try:
+      _save_auto_config(last_ip=target_ip, last_mac=chosen.get("mac") or None)
+    except OSError:
+      pass
     with _AUTO_LOCK:
       _AUTO_STATE["phase"] = "deploying"
+      _AUTO_STATE["last_ip"] = target_ip
       _AUTO_STATE["last_error"] = ""
-      _AUTO_STATE["last_notice"] = f"{primary_ip} SSH 감지 — :{_JETSON_ADMIN_PORT} 자동 설치 중..."
+      _AUTO_STATE["last_notice"] = f"{target_ip} ({chosen['source']}) SSH 감지 — :{_JETSON_ADMIN_PORT} 자동 설치 중..."
 
-    d_code, d_payload = _deploy_admin_to_jetson_unlocked(primary_ip)
+    d_code, d_payload = _deploy_admin_to_jetson_unlocked(target_ip)
     d_admin = d_payload.get("admin") or {}
     if d_code == 200 and d_payload.get("ok") and d_admin.get("reachable"):
       with _AUTO_LOCK:
         _AUTO_STATE["phase"] = "running"
         _AUTO_STATE["last_deploy_at"] = t_wall
+        _AUTO_STATE["last_ip"] = target_ip
         _AUTO_STATE["last_error"] = ""
-        _AUTO_STATE["last_notice"] = f"{primary_ip}:{_JETSON_ADMIN_PORT} 자동 설치/시작 완료"
+        _AUTO_STATE["last_notice"] = f"{target_ip}:{_JETSON_ADMIN_PORT} 자동 설치/시작 완료 ({chosen['source']})"
         _AUTO_STATE["fail_count"] = 0
         _AUTO_STATE["next_retry_mono"] = 0.0
-      print(f"[jetson_auto_deploy] deployed :{ _JETSON_ADMIN_PORT } on {primary_ip}", flush=True)
+      print(f"[jetson_auto_deploy] deployed :{ _JETSON_ADMIN_PORT } on {target_ip} ({chosen['source']})", flush=True)
     else:
       err_msg = str(d_payload.get("error") or d_payload.get("notice") or "자동 설치 실패")
       with _AUTO_LOCK:
@@ -664,7 +832,7 @@ def auto_deploy_step(now_mono: float | None = None, now_wall: float | None = Non
         _AUTO_STATE["phase"] = "error"
         _AUTO_STATE["last_error"] = err_msg[:220]
         _AUTO_STATE["last_notice"] = f"{int(backoff)}초 후 재시도"
-      print(f"[jetson_auto_deploy] failed on {primary_ip}: {err_msg[:160]}", flush=True)
+      print(f"[jetson_auto_deploy] failed on {target_ip}: {err_msg[:160]}", flush=True)
   finally:
     _SSH_OP_LOCK.release()
   return get_auto_deploy_state()

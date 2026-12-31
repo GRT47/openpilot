@@ -6723,7 +6723,9 @@
       document.getElementById("jetson-temp").textContent = (typeof jl.temp_c === "number") ? `${jl.temp_c.toFixed(1)}°C` : "-";
       document.getElementById("jetson-power-setup").textContent = jl.power_setup_state ? `${jl.power_setup_state}${jl.power_setup_updated_s != null ? ` (${jl.power_setup_updated_s}s)` : ""}` : "-";
       document.getElementById("jetson-storage-mode").textContent = jl.storage_mode || "-";
-      const ipText = (jl.addresses || []).map((a) => `${a.address} (${a.interface})`).join(", ");
+      const telIps = (jl.addresses || []).map((a) => `${a.address} (${a.interface})`);
+      const candIps = (d.candidates || []).map((c) => `${c.ip} (${c.iface || c.source})`);
+      const ipText = telIps.length ? telIps.join(", ") : candIps.join(", ");
       document.getElementById("jetson-ip-text").textContent = ipText || "미감지";
 
       const ipInput = document.getElementById("jetson-ip-input");
