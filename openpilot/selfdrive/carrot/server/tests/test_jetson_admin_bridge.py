@@ -21,6 +21,7 @@ class TestJetsonAdminBridge(unittest.TestCase):
     self.patches = [
       mock.patch.object(bridge, "_SSH_DIR", self.ssh_dir),
       mock.patch.object(bridge, "_JETLINK_STATUS_PATH", self.status_path),
+      mock.patch.object(bridge, "_read_ip_neigh", return_value=[]),
     ]
     for p in self.patches:
       p.start()
