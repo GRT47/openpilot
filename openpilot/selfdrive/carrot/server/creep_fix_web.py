@@ -25,6 +25,7 @@ if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
 import cellular_status
+import jetson_admin_bridge
 import pairing_manager
 import sms_manager
 import sound_preview
@@ -1110,6 +1111,28 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       except Exception as exc:
         self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
+    if path == "/api/jetson/status":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      check_admin = (qs.get("check_admin") or ["1"])[0] != "0"
+      self._send_json(jetson_admin_bridge.get_status(check_admin=check_admin))
+      return
+    if path == "/api/jetson/ssh/setup_json":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      source = (qs.get("source") or ["generated"])[0]
+      hostname = (qs.get("hostname") or [""])[0]
+      status, result = jetson_admin_bridge.build_setup_json_bytes(source=source, hostname=hostname)
+      if status != 200:
+        self._send_json(result, status=status)
+        return
+      body = result
+      self.send_response(200)
+      self.send_header("Content-Type", "application/json; charset=utf-8")
+      self.send_header("Content-Disposition", 'attachment; filename="setup.json"')
+      self.send_header("Content-Length", str(len(body)))
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      self.wfile.write(body)
+      return
     if path == "/api/sms":
       try:
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -1572,6 +1595,38 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": ok, "notice": msg, **state}, status=200 if ok else 400)
+      return
+
+    if path == "/api/jetson/ssh/generate":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = jetson_admin_bridge.generate_ssh_key(overwrite=bool(body.get("overwrite", False)))
+      self._send_json(payload, status=status)
+      return
+
+    if path == "/api/jetson/ssh/use_public_key":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = jetson_admin_bridge.save_custom_public_key(str(body.get("public_key") or ""))
+      self._send_json(payload, status=status)
+      return
+
+    if path == "/api/jetson/ssh/test":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = jetson_admin_bridge.test_ssh_connection(str(body.get("ip") or ""))
+      self._send_json(payload, status=status)
+      return
+
+    if path == "/api/jetson/admin/deploy":
+      body = self._read_json_body()
+      if body is None:
+        return
+      status, payload = jetson_admin_bridge.deploy_admin_to_jetson(str(body.get("ip") or ""))
+      self._send_json(payload, status=status)
       return
 
     self.send_error(404, "Not Found")

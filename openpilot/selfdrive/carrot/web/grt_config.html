@@ -2916,6 +2916,7 @@
         <div class="nav-group">
           <div class="nav-group__label">시스템</div>
           <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
+          <button type="button" class="top-tab" id="tab-btn-jetson" role="tab" aria-selected="false">Jetson</button>
         </div>
       </nav>
       <div class="sb-footer">
@@ -4175,6 +4176,88 @@
             </label>
           </div>
           <div id="wifi-metered-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <div id="panel-jetson" hidden>
+      <!-- 1. 실시간 연결 요약 -->
+      <section class="lb-group lb-group--auto">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">Jetson 연결 상태</h2>
+            <span class="lb-group__tag lb-group__tag--auto" id="jetson-state-tag">-</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-jetson-refresh">새로고침</button>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="util-row" style="gap:16px;flex-wrap:wrap;">
+              <span class="section__hint">전송 모드: <strong id="jetson-transport">-</strong></span>
+              <span class="section__hint">모델: <strong id="jetson-model">-</strong></span>
+              <span class="section__hint">온도: <strong id="jetson-temp">-</strong></span>
+              <span class="section__hint">전력: <strong id="jetson-power-setup">-</strong></span>
+              <span class="section__hint">저장소: <strong id="jetson-storage-mode">-</strong></span>
+              <span class="section__hint">Wi-Fi IP: <strong id="jetson-ip-text">-</strong></span>
+            </div>
+            <p class="row-desc" style="margin:8px 0 0;">
+              USB Bulk(<code>usb</code>) 모드에서는 IP 없이도 온도·추론이 콤마로 직접 전달되며, 아래 SSH/<code>:7011</code> 관리는 Jetson의 Wi-Fi IP로 연결됩니다. (쿨링팬 제어 제외)
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. SSH 키 발급 & setup.json 다운로드 -->
+      <section class="lb-group lb-group--auto">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">1단계 · SSH 키 발급 &amp; setup.json</h2>
+            <span class="lb-group__tag">CARROTSETUP</span>
+          </div>
+          <span class="section__hint" id="jetson-key-status">확인 중...</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <p class="row-desc" style="margin:0 0 10px;">
+              보호 이미지 정책상 최초 1회는 <code>CARROTSETUP</code> 파티션에 <code>setup.json</code> 파일을 직접 복사해 재부팅해야 SSH 공개키가 등록됩니다. (개인키는 콤마 기기 밖으로 노출되지 않습니다.)
+            </p>
+            <div class="util-row" style="gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-jetson-keygen">SSH 키 발급</button>
+              <button type="button" class="btn btn-sm" id="btn-jetson-keygen-rotate">키 재발급</button>
+              <button type="button" class="btn btn-sm" id="btn-jetson-dl-gen">setup.json 다운로드 (발급 키)</button>
+            </div>
+            <div class="net-meta-line" id="jetson-gen-fp" style="margin-top:8px;">발급 키: -</div>
+          </div>
+          <div class="setting-row">
+            <div class="row-title">선택 · PC 기존 공개키로 setup.json 생성 (예: id_comma 공개키)</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <input type="text" id="jetson-custom-pub" class="auth-input" style="flex:1;min-width:220px;margin:0;padding:8px 10px;" placeholder="ssh-ed25519 AAAA... 공개키 한 줄 붙여넣기" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn btn-sm" id="btn-jetson-save-custom">저장</button>
+              <button type="button" class="btn btn-sm" id="btn-jetson-dl-custom">setup.json 다운로드 (외부 키)</button>
+            </div>
+            <div class="net-meta-line" id="jetson-custom-fp" style="margin-top:6px;">외부 키: -</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. SSH 검증 & :7011 관리 페이지 배포 -->
+      <section class="lb-group lb-group--auto">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">2단계 · SSH 확인 &amp; :7011 관리 페이지 배포</h2>
+            <span class="lb-group__tag" id="jetson-admin-tag">미확인</span>
+          </div>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input type="text" id="jetson-ip-input" class="auth-input" style="width:180px;margin:0;padding:8px 10px;" placeholder="예: 192.168.1.14" autocomplete="off" />
+              <button type="button" class="btn btn-sm" id="btn-jetson-ssh-test">SSH 연결 확인</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-jetson-deploy">:7011 원클릭 설치/업데이트</button>
+              <a class="btn btn-sm" id="jetson-admin-link" href="#" target="_blank" rel="noopener noreferrer" hidden>:7011 열기 ↗</a>
+            </div>
+            <pre class="net-meta-line" id="jetson-ssh-result" style="margin-top:10px;white-space:pre-wrap;font-family:var(--mono,monospace);"></pre>
+          </div>
         </div>
       </section>
     </div>
@@ -5516,10 +5599,11 @@
       traj: ["궤적 비교", "모델 의도(modelV2) vs 실제 주행 궤적"],
       sound: ["사운드", "볼륨 조정 및 효과음 미리듣기"],
       tailscale: ["네트워크", "셀룰러(LTE) · Tailscale · 과금 방지"],
+      jetson: ["Jetson", "SSH 키 · setup.json · :7011 관리 페이지"],
     };
 
     function switchTab(tab) {
-      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "tailscale") ? tab : "creep";
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "tailscale" || tab === "jetson") ? tab : "creep";
       const [pTitle, pSub] = PAGE_HEADERS[activeTab] || PAGE_HEADERS.creep;
       const titleEl = document.getElementById("page-title");
       const subEl = document.getElementById("page-subtitle");
@@ -5531,6 +5615,7 @@
       const isSound = activeTab === "sound";
       const isTraj = activeTab === "traj";
       const isTailscale = activeTab === "tailscale";
+      const isJetson = activeTab === "jetson";
       const isCreep = activeTab === "creep";
       document.getElementById("panel-creep").hidden = !isCreep;
       document.getElementById("panel-lane").hidden = !isLane;
@@ -5539,6 +5624,7 @@
       document.getElementById("panel-sound").hidden = !isSound;
       document.getElementById("panel-traj").hidden = !isTraj;
       document.getElementById("panel-tailscale").hidden = !isTailscale;
+      document.getElementById("panel-jetson").hidden = !isJetson;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
       document.getElementById("tab-btn-lane").classList.toggle("active", isLane);
       document.getElementById("tab-btn-steer").classList.toggle("active", isSteer);
@@ -5546,6 +5632,7 @@
       document.getElementById("tab-btn-sound").classList.toggle("active", isSound);
       document.getElementById("tab-btn-traj").classList.toggle("active", isTraj);
       document.getElementById("tab-btn-tailscale").classList.toggle("active", isTailscale);
+      document.getElementById("tab-btn-jetson").classList.toggle("active", isJetson);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
       document.getElementById("tab-btn-lane").setAttribute("aria-selected", String(isLane));
       document.getElementById("tab-btn-steer").setAttribute("aria-selected", String(isSteer));
@@ -5553,6 +5640,7 @@
       document.getElementById("tab-btn-sound").setAttribute("aria-selected", String(isSound));
       document.getElementById("tab-btn-traj").setAttribute("aria-selected", String(isTraj));
       document.getElementById("tab-btn-tailscale").setAttribute("aria-selected", String(isTailscale));
+      document.getElementById("tab-btn-jetson").setAttribute("aria-selected", String(isJetson));
       try { window.location.hash = activeTab; } catch (_) {}
       updateDirtyUi();
       if (isSound) {
@@ -5563,6 +5651,9 @@
         requestAnimationFrame(() => renderTrajAll());
       } else {
         stopTrajPlayback();
+      }
+      if (isJetson) {
+        loadJetsonAdmin();
       }
       if (isTailscale) {
         loadCellular(true);
@@ -6571,6 +6662,132 @@
     document.getElementById("tab-btn-sound").addEventListener("click", () => switchTab("sound"));
     document.getElementById("tab-btn-traj").addEventListener("click", () => switchTab("traj"));
     document.getElementById("tab-btn-tailscale").addEventListener("click", () => switchTab("tailscale"));
+    document.getElementById("tab-btn-jetson").addEventListener("click", () => switchTab("jetson"));
+
+    // --- Jetson Admin tab ---
+    function renderJetsonAdmin(d) {
+      const jl = d.jetlink || {};
+      const ssh = d.ssh || {};
+      const gen = ssh.generated || {};
+      const cust = ssh.custom || {};
+      const adm = d.admin || {};
+      document.getElementById("jetson-state-tag").textContent = jl.state || "unavailable";
+      document.getElementById("jetson-transport").textContent = jl.transport ? `${jl.transport} (설정: ${jl.configured_transport || "-"}) · p${jl.protocol ?? "-"}` : "-";
+      document.getElementById("jetson-model").textContent = jl.model || "-";
+      document.getElementById("jetson-temp").textContent = (typeof jl.temp_c === "number") ? `${jl.temp_c.toFixed(1)}°C` : "-";
+      document.getElementById("jetson-power-setup").textContent = jl.power_setup_state ? `${jl.power_setup_state}${jl.power_setup_updated_s != null ? ` (${jl.power_setup_updated_s}s)` : ""}` : "-";
+      document.getElementById("jetson-storage-mode").textContent = jl.storage_mode || "-";
+      const ipText = (jl.addresses || []).map((a) => `${a.address} (${a.interface})`).join(", ");
+      document.getElementById("jetson-ip-text").textContent = ipText || "미감지";
+
+      const ipInput = document.getElementById("jetson-ip-input");
+      if (ipInput && !ipInput.value.trim() && d.primary_ip) ipInput.value = d.primary_ip;
+
+      document.getElementById("jetson-key-status").textContent = gen.exists ? "발급됨" : "미발급";
+      document.getElementById("jetson-gen-fp").textContent = gen.exists ? `발급 키: ${gen.fingerprint || gen.public_key.slice(0, 48)}` : "발급 키: 아직 없음";
+      document.getElementById("jetson-custom-fp").textContent = cust.exists ? `외부 키: ${cust.fingerprint || cust.public_key.slice(0, 48)}` : "외부 키: 미등록";
+      document.getElementById("btn-jetson-dl-gen").disabled = !gen.exists;
+      document.getElementById("btn-jetson-dl-custom").disabled = !cust.exists;
+
+      const admTag = document.getElementById("jetson-admin-tag");
+      const admLink = document.getElementById("jetson-admin-link");
+      if (adm.reachable && adm.url) {
+        admTag.textContent = ":7011 실행 중";
+        admLink.href = adm.url;
+        admLink.hidden = false;
+      } else {
+        admTag.textContent = d.primary_ip ? ":7011 미응답" : "IP 미감지";
+        admLink.hidden = true;
+      }
+    }
+
+    async function loadJetsonAdmin() {
+      try {
+        const res = await fetch("/api/jetson/status", { cache: "no-store" });
+        if (!res.ok) return;
+        const d = await res.json();
+        renderJetsonAdmin(d);
+      } catch (err) {
+        document.getElementById("jetson-state-tag").textContent = "오류";
+      }
+    }
+
+    async function downloadJetsonSetup(source) {
+      const res = await fetch(`/api/jetson/ssh/setup_json?source=${encodeURIComponent(source)}`, { cache: "no-store" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || "setup.json 생성 실패", true);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "setup.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("setup.json 다운로드 완료 — CARROTSETUP 드라이브에 복사 후 재부팅하세요.");
+    }
+
+    document.getElementById("btn-jetson-refresh").addEventListener("click", loadJetsonAdmin);
+    document.getElementById("btn-jetson-keygen").addEventListener("click", async () => {
+      const res = await fetch("/api/jetson/ssh/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ overwrite: false }),
+      });
+      const d = await res.json().catch(() => ({}));
+      showToast(d.notice || d.error || "키 발급 요청 완료", !res.ok || !d.ok);
+      loadJetsonAdmin();
+    });
+    document.getElementById("btn-jetson-keygen-rotate").addEventListener("click", async () => {
+      if (!confirm("기존 발급 키를 덮어씁니다. 새 setup.json을 CARROTSETUP에 다시 등록해야 합니다. 계속할까요?")) return;
+      const res = await fetch("/api/jetson/ssh/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ overwrite: true }),
+      });
+      const d = await res.json().catch(() => ({}));
+      showToast(d.notice || d.error || "키 재발급 완료", !res.ok || !d.ok);
+      loadJetsonAdmin();
+    });
+    document.getElementById("btn-jetson-save-custom").addEventListener("click", async () => {
+      const pub = document.getElementById("jetson-custom-pub").value.trim();
+      const res = await fetch("/api/jetson/ssh/use_public_key", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ public_key: pub }),
+      });
+      const d = await res.json().catch(() => ({}));
+      showToast(d.notice || d.error || "저장 완료", !res.ok || !d.ok);
+      loadJetsonAdmin();
+    });
+    document.getElementById("btn-jetson-dl-gen").addEventListener("click", () => downloadJetsonSetup("generated"));
+    document.getElementById("btn-jetson-dl-custom").addEventListener("click", () => downloadJetsonSetup("custom"));
+    document.getElementById("btn-jetson-ssh-test").addEventListener("click", async () => {
+      const ip = document.getElementById("jetson-ip-input").value.trim();
+      const out = document.getElementById("jetson-ssh-result");
+      out.textContent = "SSH 확인 중...";
+      const res = await fetch("/api/jetson/ssh/test", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ip }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (d.connected) {
+        const info = d.info || {};
+        out.textContent = `연결 성공 (${d.ip})\nHOST=${info.HOST || "-"}\nL4T=${info.L4T || "-"}\nUPTIME=${info.UPTIME || "-"}s\n:7011=${(d.admin && d.admin.reachable) ? "실행 중" : "미설치/미응답"}`;
+      } else {
+        out.textContent = `연결 실패: ${d.error || "확인 불가"}`;
+      }
+      loadJetsonAdmin();
+    });
+    document.getElementById("btn-jetson-deploy").addEventListener("click", async () => {
+      const ip = document.getElementById("jetson-ip-input").value.trim();
+      const out = document.getElementById("jetson-ssh-result");
+      out.textContent = "Jetson :7011 배포 중...";
+      const res = await fetch("/api/jetson/admin/deploy", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ip }),
+      });
+      const d = await res.json().catch(() => ({}));
+      out.textContent = d.ok ? `${d.notice || "완료"}\n${d.stdout || ""}` : `배포 실패: ${d.error || "오류"}`;
+      showToast(d.ok ? (d.notice || "배포 완료") : (d.error || "배포 실패"), !d.ok);
+      loadJetsonAdmin();
+    });
 
     // --- Tailscale tab ---
     let tsState = null;
@@ -9779,6 +9996,7 @@
     else if (window.location.hash === "#sound") switchTab("sound");
     else if (window.location.hash === "#traj") switchTab("traj");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
+    else if (window.location.hash === "#jetson") switchTab("jetson");
     loadAllTabs();
   </script>
 </body>
