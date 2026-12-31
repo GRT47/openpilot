@@ -317,10 +317,14 @@ def _read_hardware_metrics(root: Path | None = None) -> dict:
     for d in sorted(devfreq.iterdir()):
       if any(k in d.name for k in ("gpu", "ga10b", "gv11b")):
         try:
-          cur = int((d / "cur_freq").read_text(encoding="utf-8").strip()) / 1e6
-          mx = int((d / "max_freq").read_text(encoding="utf-8").strip()) / 1e6
+          cur_raw = (d / "cur_freq").read_bytes()
+          max_raw = (d / "max_freq").read_bytes()
+          if not cur_raw or not max_raw:
+            continue
+          cur = int(cur_raw.decode("ascii", "ignore").strip()) / 1e6
+          mx = int(max_raw.decode("ascii", "ignore").strip()) / 1e6
           gpu.append({"device": d.name, "clock_mhz": round(cur, 1), "max_mhz": round(mx, 1)})
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
           continue
 
   thermals = []
@@ -328,11 +332,18 @@ def _read_hardware_metrics(root: Path | None = None) -> dict:
   if tdir.is_dir():
     for z in sorted(tdir.glob("thermal_zone*")):
       try:
-        ztype = (z / "type").read_text(encoding="utf-8").strip()
-        temp_c = int((z / "temp").read_text(encoding="utf-8").strip()) / 1000.0
+        type_raw = (z / "type").read_bytes()
+        temp_raw = (z / "temp").read_bytes()
+        if not type_raw or not temp_raw:
+          continue
+        ztype = type_raw.decode("utf-8", "replace").strip()
+        temp_s = temp_raw.decode("ascii", "ignore").strip()
+        if not temp_s:
+          continue
+        temp_c = int(temp_s) / 1000.0
         if -20 <= temp_c <= 150:
           thermals.append({"name": ztype, "temp_c": round(temp_c, 1)})
-      except (OSError, ValueError):
+      except (OSError, ValueError, TypeError):
         continue
 
   mem = {}

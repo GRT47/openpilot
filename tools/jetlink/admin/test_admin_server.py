@@ -125,6 +125,29 @@ class TestJetsonAdminServer(unittest.TestCase):
     self.assertEqual(drift["baseline_release"], "aaa111222333")
     self.assertEqual(drift["current_release"], "bbb444555666")
 
+  def test_thermal_none_read_does_not_crash_status(self):
+    tdir = self.sysroot / "sys" / "class" / "thermal"
+    (tdir / "thermal_zone0").mkdir(parents=True)
+    (tdir / "thermal_zone0" / "type").write_bytes(b"cpu-thermal\n")
+    (tdir / "thermal_zone0" / "temp").write_bytes(b"61500\n")
+    (tdir / "thermal_zone1").mkdir(parents=True)
+    (tdir / "thermal_zone1" / "type").write_bytes(b"cv0-thermal\n")
+    (tdir / "thermal_zone1" / "temp").write_bytes(b"0\n")
+
+    orig_read_bytes = Path.read_bytes
+
+    def fake_read_bytes(path_obj: Path):
+      if path_obj.parent.name == "thermal_zone1" and path_obj.name == "temp":
+        return None
+      return orig_read_bytes(path_obj)
+
+    tok = admin_server._ensure_api_token()
+    with mock.patch.object(Path, "read_bytes", fake_read_bytes):
+      code, raw = self._req("GET", "/api/status", headers={"Authorization": f"Bearer {tok}"})
+    self.assertEqual(code, 200)
+    thermals = json.loads(raw)["hardware"]["thermals"]
+    self.assertEqual(thermals, [{"name": "cpu-thermal", "temp_c": 61.5}])
+
 
 if __name__ == "__main__":
   unittest.main()

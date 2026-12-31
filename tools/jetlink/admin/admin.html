@@ -298,8 +298,19 @@
     }
 
     async function loadStatus() {
-      const res = await api("/api/status");
-      if (!res.ok) return;
+      let res;
+      try {
+        res = await api("/api/status");
+      } catch (err) {
+        document.getElementById("board-sub").textContent = `연결 실패: ${err.message || "네트워크 오류"}`;
+        return;
+      }
+      if (!res.ok) {
+        if (res.status !== 401) {
+          document.getElementById("board-sub").textContent = `상태 조회 실패 (HTTP ${res.status})`;
+        }
+        return;
+      }
       const d = await res.json();
       const hw = d.hardware || {};
       const st = d.storage || {};
