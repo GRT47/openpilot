@@ -3380,6 +3380,16 @@
                 <span class="switch__track"></span>
               </label>
             </div>
+            <div class="setting-row setting-row--inline" id="tl-row-pre-toggle">
+              <div>
+                <div class="row-title">코너 진입 전 사람형 선제 감속<span class="row-key">pre_decel_enabled</span></div>
+                <p class="row-desc">전방 <code>10~35m</code> 주행 궤적(<code>modelV2</code>)의 급회전을 미리 읽어 핸들 토크가 한계에 닿기 전에 사람처럼 부드럽게 속도를 줄입니다. (가속·브레이크·핸들 개입 시 즉시 해제)</p>
+              </div>
+              <label class="switch" aria-label="코너 진입 전 사람형 선제 감속">
+                <input type="checkbox" id="sw-tl-pre-decel" />
+                <span class="switch__track"></span>
+              </label>
+            </div>
             <div id="tl-slider-grid"></div>
             <div class="setting-row">
               <p class="cb-preview" id="tl-preview">-</p>
@@ -5444,9 +5454,12 @@
       { key: "delta_down_boost", min: 0, max: 5, step: 1, unit: "", scale: 1, label: "큰 회전 시 STEER_DELTA_DOWN 추가 부스트 (0=끔)" },
       { key: "factor_start_angle_deg", min: 20, max: 120, step: 5, unit: "°", scale: 1, label: "가변 토크/델타 조절 시작 조향각" },
       { key: "factor_full_angle_deg", min: 45, max: 200, step: 5, unit: "°", scale: 1, label: "가변 토크/델타 최대 도달 조향각" },
+      { key: "pre_angle_deg", min: 35, max: 120, step: 5, unit: "°", scale: 1, label: "선제 감속 시작 예상 조향각" },
+      { key: "pre_turn_lat_accel", min: 8, max: 22, step: 1, unit: "m/s²", scale: 0.1, label: "코너 목표 횡가속도 (낮을수록 더 감속)" },
+      { key: "pre_lead_sec", min: 5, max: 30, step: 1, unit: "초", scale: 0.1, label: "코너 진입 전 감속 선행 시간" },
       { key: "min_speed_kph", min: 5, max: 30, step: 1, unit: "km/h", scale: 1, label: "한계 감지 시 감속 하한 속도" },
       { key: "trigger_angle_deg", min: 30, max: 180, step: 5, unit: "°", scale: 1, label: "감속 발동 최소 조향각" },
-      { key: "sat_torque_pct", min: 75, max: 100, step: 1, unit: "%", scale: 1, label: "한계 판정 토크 출력 기준" },
+      { key: "sat_torque_pct", min: 70, max: 100, step: 1, unit: "%", scale: 1, label: "한계 판정 토크 출력 기준" },
       { key: "trigger_hold_ms", min: 0, max: 800, step: 50, unit: "ms", scale: 1, label: "한계 지속 판정 시간" },
       { key: "max_decel_mps2", min: 5, max: 25, step: 1, unit: "m/s²", scale: 0.1, label: "감속 강도 상한" },
       { key: "release_hold_ms", min: 0, max: 2000, step: 100, unit: "ms", scale: 1, label: "한계 해제 후 속도 유지 시간" },
@@ -5461,10 +5474,14 @@
       factor_start_angle_deg: 45,
       factor_full_angle_deg: 120,
       speed_drop_enabled: true,
+      pre_decel_enabled: true,
+      pre_angle_deg: 50,
+      pre_turn_lat_accel: 13,
+      pre_lead_sec: 18,
       min_speed_kph: 5,
-      trigger_angle_deg: 80,
-      sat_torque_pct: 92,
-      trigger_hold_ms: 150,
+      trigger_angle_deg: 65,
+      sat_torque_pct: 85,
+      trigger_hold_ms: 100,
       max_decel_mps2: 12,
       release_hold_ms: 600,
     };
@@ -5476,10 +5493,13 @@
       delta_down_boost: { title: "1단계 · 핸들 푸는 속도 추가 부스트 (DELTA_DOWN)", desc: "핸들을 <strong>되돌려 푸는 속도</strong>에 추가로 더해줍니다 (최대 <code>10</code>, 기본 <code>0</code> 권장).", low: "▼ 기본 (0): 코너 탈출 시 자연스럽게 복귀", high: "▲ 올리면 (1~5): 빠르게 풀림 (과하면 확 튕길 수 있음)" },
       factor_start_angle_deg: { title: "1단계 · 가변 조절 시작 조향각", desc: "핸들이 <strong>이 각도 이상</strong> 꺾이기 시작할 때부터 1단계가 서서히 들어갑니다.", low: "▼ 낮추면 (25~40°): 완만한 커브부터 개입 (직진 핑퐁 주의)", high: "▲ 올리면 (50~90°): 진짜 큰 회전에서만 개입" },
       factor_full_angle_deg: { title: "1단계 · 가변 조절 최대 도달 각도", desc: "핸들이 <strong>이 각도 이상</strong> 꺾이면 1단계 설정값이 <strong>100% 최대로</strong> 들어갑니다.", low: "▼ 낮추면 (80~110°): 더 일찍 최고 힘 발휘", high: "▲ 올리면 (120~180°): 아주 급한 교차로에서만 최고 힘" },
+      pre_angle_deg: { title: "2A 선제 감속 · 시작 예상 조향각", desc: "전방 <code>modelV2</code> 궤적의 곡률을 핸들 각도로 환산했을 때 <strong>이 각도 이상</strong>이면 진입 전부터 미리 감속을 시작합니다.", low: "▼ 낮추면 (35~45°): 완만한 도심 커브부터 일찍 감속", high: "▲ 올리면 (60~100°): 교차로·골목 급회전에서만 선제 감속" },
+      pre_turn_lat_accel: { title: "2A 선제 감속 · 코너 목표 횡가속도", desc: "코너 꼭짓점에서 허용할 <strong>목표 횡가속도</strong>입니다. 낮출수록 코너를 더 천천히 부드럽게 통과합니다 (요레이트 상한 연동).", low: "▼ 낮추면 (0.8~1.2 m/s²): 사람처럼 여유 있게 충분히 감속", high: "▲ 올리면 (1.5~2.2 m/s²): 더 빠른 코너 속도 허용" },
+      pre_lead_sec: { title: "2A 선제 감속 · 진입 전 선행 시간", desc: "코너가 시작되기 <strong>몇 초 전부터</strong> 미리 속도를 줄여둘지 정합니다 (가속 중일 때는 자동으로 여유 거리를 추가).", low: "▼ 줄이면 (0.5~1.2초): 코너 가까이에서 감속 시작", high: "▲ 늘리면 (2.0~3.0초): 더 멀리서부터 부드럽게 감속" },
       min_speed_kph: { title: "2단계 · 감속 하한 속도", desc: "한계가 계속되면 <strong>최저 이 속도까지</strong> 내립니다. (가속·브레이크·핸들 개입 시 즉시 해제)", low: "▼ 낮추면 (5 km/h): 차량 진짜 한계 탐색 실험용", high: "▲ 올리면 (12~25 km/h): 일상 주행 시 뒤차 부담 완화" },
-      trigger_angle_deg: { title: "2단계 · 감속 발동 최소 조향각", desc: "핸들이 <strong>이 각도 이상</strong> 돌아가 있어야 감속을 시작합니다 (고속도로 완만한 커브 오작동 방지).", low: "▼ 낮추면 (40~65°): 일반 커브에서도 감속", high: "▲ 올리면 (80~130°): 교차로 좌·우회전 같은 급회전에서만 감속" },
-      sat_torque_pct: { title: "2단계 · 한계 판정 힘 비율", desc: "핸들 힘이 <strong>최대치의 몇 % 이상</strong> 차면 '한계다'라고 판단할지 정합니다 (<code>saturated</code> 신호는 항상 포함).", low: "▼ 낮추면 (80~88%): 한계 닿기 직전에 미리 감속", high: "▲ 올리면 (95~100%): 진짜 꽉 찼을 때만 감속" },
-      trigger_hold_ms: { title: "2단계 · 한계 지속 판정 시간", desc: "한계 상태가 <strong>이 시간 동안 계속</strong>돼야 감속을 시작합니다 (순간 튐 무시).", low: "▼ 줄이면 (0~100ms): 거의 즉각 감속", high: "▲ 늘리면 (200~500ms): 확실히 못 도는 구간에서만 감속" },
+      trigger_angle_deg: { title: "2B 한계 감속 · 발동 최소 조향각", desc: "핸들이 <strong>이 각도 이상</strong> 돌아가 있고 토크 한계에 걸리면 추가 감속합니다 (기본 <code>65°</code>, 고속도로 완만한 커브 오작동 방지).", low: "▼ 낮추면 (40~60°): 일반 커브에서도 한계 감속 보강", high: "▲ 올리면 (80~130°): 교차로 좌·우회전 같은 급회전에서만 감속" },
+      sat_torque_pct: { title: "2B 한계 감속 · 한계 판정 힘 비율", desc: "핸들 힘이 <strong>최대치의 몇 % 이상</strong> 차면 '한계다'라고 판단할지 정합니다 (기본 <code>85%</code>, <code>saturated</code> 신호는 항상 포함).", low: "▼ 낮추면 (70~82%): 한계 닿기 훨씬 전에 추가 감속", high: "▲ 올리면 (92~100%): 진짜 꽉 찼을 때만 감속" },
+      trigger_hold_ms: { title: "2B 한계 감속 · 지속 판정 시간", desc: "한계 상태가 <strong>이 시간 동안 계속</strong>돼야 감속을 시작합니다 (기본 <code>100ms</code>, 순간 튐 무시).", low: "▼ 줄이면 (0~100ms): 거의 즉각 감속", high: "▲ 늘리면 (200~500ms): 확실히 못 도는 구간에서만 감속" },
       max_decel_mps2: { title: "2단계 · 감속 강도 상한", desc: "속도를 줄일 때 <strong>브레이크를 얼마나 세게</strong> 밟을지 상한을 정합니다.", low: "▼ 낮추면 (0.5~1.0 m/s²): 부드럽게 천천히 감속", high: "▲ 올리면 (1.5~2.5 m/s²): 빠르게 속도 낮춤" },
       release_hold_ms: { title: "2단계 · 해제 후 유지 시간", desc: "핸들 한계가 풀린 뒤 <strong>바로 재가속하지 않고</strong> 잠깐 현재 속도를 유지합니다.", low: "▼ 줄이면 (0~300ms): 코너 빠져나오자마자 빠르게 가속", high: "▲ 늘리면 (600~1500ms): 속도 출렁임(핑퐁) 없이 매끄럽게 복귀" },
     };
@@ -6385,13 +6405,23 @@
       if (c.kf_boost_pct > 0) parts.push(`Kf ${baseKf.toFixed(2)}→${maxKf.toFixed(2)}`);
       if (c.friction_boost_pct > 0) parts.push(`Fric ${baseFr.toFixed(3)}→${maxFr.toFixed(3)}`);
       if (c.delta_up_boost > 0 || c.delta_down_boost > 0) parts.push(`Delta ${baseUp}/${baseDn}→${maxUp}/${maxDn}`);
+      const preToggleRow = document.getElementById("tl-row-pre-toggle");
+      if (preToggleRow) preToggleRow.hidden = !c.speed_drop_enabled;
+      const showPreSliders = !!c.speed_drop_enabled && !!c.pre_decel_enabled;
+      ["pre_angle_deg", "pre_turn_lat_accel", "pre_lead_sec"].forEach((k) => {
+        const el = document.getElementById(`tl-row-${k}`);
+        if (el) el.hidden = !showPreSliders;
+      });
       const stage1 = parts.length > 0
         ? `1단계 (${c.factor_start_angle_deg}°→${c.factor_full_angle_deg}°): ${parts.join(" · ")}`
         : "1단계: 꺼짐 (모두 0)";
-      const stage2 = c.speed_drop_enabled
-        ? `2단계: ${c.trigger_angle_deg}°↑ + 토크 ${c.sat_torque_pct}%↑ (${c.trigger_hold_ms}ms) → 최저 ${c.min_speed_kph} km/h (-${(c.max_decel_mps2 * 0.1).toFixed(1)} m/s²)`
-        : "2단계: 꺼짐";
-      document.getElementById("tl-preview").textContent = `${stage1}  |  ${stage2}`;
+      const stage2a = (c.speed_drop_enabled && c.pre_decel_enabled)
+        ? `2A 선제: 예상 ${c.pre_angle_deg}°↑ · 횡가속 ${(c.pre_turn_lat_accel * 0.1).toFixed(1)} m/s² · ${(c.pre_lead_sec * 0.1).toFixed(1)}초 선행`
+        : "2A 선제: 꺼짐";
+      const stage2b = c.speed_drop_enabled
+        ? `2B 한계: ${c.trigger_angle_deg}°↑ + 토크 ${c.sat_torque_pct}%↑ (${c.trigger_hold_ms}ms) → 최저 ${c.min_speed_kph} km/h (-${(c.max_decel_mps2 * 0.1).toFixed(1)} m/s²)`
+        : "2B 한계: 꺼짐";
+      document.getElementById("tl-preview").textContent = `${stage1}  |  ${stage2a}  |  ${stage2b}`;
     }
 
     function renderTlSliders() {
@@ -6463,6 +6493,8 @@
     function renderTlAll() {
       document.getElementById("sw-tl-enabled").checked = !!tlState.config.enabled;
       document.getElementById("sw-tl-speed-drop").checked = !!tlState.config.speed_drop_enabled;
+      const swPre = document.getElementById("sw-tl-pre-decel");
+      if (swPre) swPre.checked = !!tlState.config.pre_decel_enabled;
       renderTlSliders();
       renderTlJson();
       updateDirtyUi();
@@ -7374,6 +7406,12 @@
     });
     document.getElementById("sw-tl-speed-drop").addEventListener("change", (e) => {
       tlState.config.speed_drop_enabled = e.target.checked;
+      updateTlPreview();
+      renderTlJson();
+      scheduleAutoSave("turn_limit", 0);
+    });
+    document.getElementById("sw-tl-pre-decel").addEventListener("change", (e) => {
+      tlState.config.pre_decel_enabled = e.target.checked;
       updateTlPreview();
       renderTlJson();
       scheduleAutoSave("turn_limit", 0);

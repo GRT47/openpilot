@@ -219,6 +219,11 @@ class LongitudinalPlanner:
     else:
       tl_sat = False
       tl_out = 0.0
+    lp = sm['liveParameters'] if 'liveParameters' in sm.data else None
+    lp_sr = float(getattr(lp, 'steerRatio', 0.0) or 0.0) if lp is not None else 0.0
+    tl_steer_ratio = lp_sr if lp_sr > 5.0 else float(getattr(self.CP, 'steerRatio', 15.0) or 15.0)
+    tl_wheelbase = float(getattr(self.CP, 'wheelbase', 2.70) or 2.70)
+    tl_model_mono_ns = int(sm.logMonoTime['modelV2']) if hasattr(sm, 'logMonoTime') and 'modelV2' in sm.logMonoTime else None
     v_cruise, tl_event = self.turn_limit.update(
       v_cruise=v_cruise,
       v_ego=v_ego,
@@ -231,11 +236,27 @@ class LongitudinalPlanner:
       brake_pressed=bool(sm['carState'].brakePressed),
       steering_pressed=bool(sm['carState'].steeringPressed),
       dt=self.dt,
+      a_ego=float(sm['carState'].aEgo),
+      desired_curvature=float(sm['controlsState'].desiredCurvature),
+      model_msg=sm['modelV2'],
+      blinker_on=bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker),
+      wheelbase=tl_wheelbase,
+      steer_ratio=tl_steer_ratio,
+      model_mono_time=tl_model_mono_ns,
     )
     turn_limit_cap = v_cruise if self.turn_limit.active else None
     self._turn_limit_cap_kph = (turn_limit_cap * CV.MS_TO_KPH) if turn_limit_cap is not None else None
     if tl_event == "enter":
-      cloudlog.info(f"TurnLimit enter: v_ego={v_ego * 3.6:.1f}kph cap={v_cruise * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg out={tl_out:.2f} sat={tl_sat}")
+      tl_est = self.turn_limit.last_pre_estimate
+      tl_extra = (
+        f" pred={tl_est.eq_angle_deg:.1f}deg@{tl_est.dist_m:.1f}m dPsi={tl_est.dpsi_deg:.1f}deg"
+        if tl_est is not None else ""
+      )
+      cloudlog.info(
+        f"TurnLimit enter ({self.turn_limit.reason}): v_ego={v_ego * 3.6:.1f}kph "
+        f"cap={v_cruise * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg "
+        f"out={tl_out:.2f} sat={tl_sat}{tl_extra}"
+      )
     elif tl_event == "exit":
       cloudlog.info(f"TurnLimit exit: v_ego={v_ego * 3.6:.1f}kph ang={sm['carState'].steeringAngleDeg:.1f}deg")
 

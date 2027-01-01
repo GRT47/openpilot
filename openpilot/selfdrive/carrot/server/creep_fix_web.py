@@ -297,10 +297,14 @@ DEFAULT_TURN_LIMIT_CONFIG = {
   "factor_start_angle_deg": 45,
   "factor_full_angle_deg": 120,
   "speed_drop_enabled": True,
+  "pre_decel_enabled": True,
+  "pre_angle_deg": 50,
+  "pre_turn_lat_accel": 13,
+  "pre_lead_sec": 18,
   "min_speed_kph": 5,
-  "trigger_angle_deg": 80,
-  "sat_torque_pct": 92,
-  "trigger_hold_ms": 150,
+  "trigger_angle_deg": 65,
+  "sat_torque_pct": 85,
+  "trigger_hold_ms": 100,
   "max_decel_mps2": 12,
   "release_hold_ms": 600,
 }
@@ -313,9 +317,12 @@ TURN_LIMIT_SPECS = (
   ("delta_down_boost", 0, 5, 1, "", 1.0, "큰 회전 시 STEER_DELTA_DOWN 추가 부스트 (0=끔)"),
   ("factor_start_angle_deg", 20, 120, 5, "°", 1.0, "가변 토크/델타 조절 시작 조향각"),
   ("factor_full_angle_deg", 45, 200, 5, "°", 1.0, "가변 토크/델타 최대 도달 조향각"),
+  ("pre_angle_deg", 35, 120, 5, "°", 1.0, "선제 감속 시작 예상 조향각"),
+  ("pre_turn_lat_accel", 8, 22, 1, "m/s²", 0.1, "코너 목표 횡가속도 (낮을수록 더 감속)"),
+  ("pre_lead_sec", 5, 30, 1, "초", 0.1, "코너 진입 전 감속 선행 시간"),
   ("min_speed_kph", 5, 30, 1, "km/h", 1.0, "한계 감지 시 감속 하한 속도"),
   ("trigger_angle_deg", 30, 180, 5, "°", 1.0, "감속 발동 최소 조향각"),
-  ("sat_torque_pct", 75, 100, 1, "%", 1.0, "한계 판정 토크 출력 기준"),
+  ("sat_torque_pct", 70, 100, 1, "%", 1.0, "한계 판정 토크 출력 기준"),
   ("trigger_hold_ms", 0, 800, 50, "ms", 1.0, "한계 지속 판정 시간"),
   ("max_decel_mps2", 5, 25, 1, "m/s²", 0.1, "감속 강도 상한"),
   ("release_hold_ms", 0, 2000, 100, "ms", 1.0, "한계 해제 후 속도 유지 시간"),
@@ -543,6 +550,7 @@ def normalize_turn_limit_config(raw) -> dict:
   out = dict(DEFAULT_TURN_LIMIT_CONFIG)
   out["enabled"] = bool(src.get("enabled", DEFAULT_TURN_LIMIT_CONFIG["enabled"]))
   out["speed_drop_enabled"] = bool(src.get("speed_drop_enabled", DEFAULT_TURN_LIMIT_CONFIG["speed_drop_enabled"]))
+  out["pre_decel_enabled"] = bool(src.get("pre_decel_enabled", DEFAULT_TURN_LIMIT_CONFIG["pre_decel_enabled"]))
   for key, lo, hi, *_ in TURN_LIMIT_SPECS:
     if key in src and not isinstance(src[key], bool):
       try:
