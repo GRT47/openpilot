@@ -631,13 +631,13 @@ class _AsyncBluezClient:
     restarted = _ensure_classic_hid_input_conf()
     if restarted:
       await self._reset_router()
-    _prepare_hci_radio()
     objects = await self._objects()
     adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
     if not adapters:
       raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
     adapter_path = adapters[0]
     await self._set_adapter_pairable(adapter_path, discoverable=False)
+    _prepare_hci_radio()
     if self._scan_task and not self._scan_task.done():
       return
     pause_state = _acquire_b1_discovery_pause()
@@ -670,7 +670,6 @@ class _AsyncBluezClient:
           restarted = _ensure_classic_hid_input_conf()
           if restarted:
             await self._reset_router()
-          _prepare_hci_radio()
           await self._ensure()
           await self._ensure_agent()
 
@@ -680,6 +679,7 @@ class _AsyncBluezClient:
             raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
           adapter_path = adapters[0]
           await self._set_adapter_pairable(adapter_path, discoverable=False)
+          _prepare_hci_radio()
 
           # Stop any active discovery from our own scan task before inspecting/removing stale cache.
           if self._scan_task and not self._scan_task.done():
@@ -875,11 +875,11 @@ class _AsyncBluezClient:
         restarted = _ensure_classic_hid_input_conf()
         if restarted:
           await self._reset_router()
-        _prepare_hci_radio()
         objects = await self._objects()
         for adapter_path, ifaces in objects.items():
           if ADAPTER_IFACE in ifaces:
             await self._set_adapter_pairable(adapter_path, discoverable=False)
+        _prepare_hci_radio()
         await self.stop_scan(drain_s=0.25)
         path = await self._locate(norm)
         try:
