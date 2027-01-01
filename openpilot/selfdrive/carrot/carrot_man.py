@@ -36,6 +36,7 @@ from openpilot.common.egpu_diagnostics import append_report
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
 from openpilot.selfdrive.carrot.reality_view import RV_HTTP_PORT, RV_UDP_PORT, RV_VERSION, RealityViewServer
+from openpilot.selfdrive.carrot.vehicle_telemetry import VehicleTelemetryCollector
 from openpilot.selfdrive.carrot.route_speed import (
   RouteGeometry, route_horizon, route_turn_speed_preview,
 )
@@ -305,9 +306,10 @@ class CarrotMan:
 
     threading.Thread(target=self.broadcast_version_info, daemon=True).start()
 
+    self.vehicle_telemetry = VehicleTelemetryCollector()
     self.reality_view_server = None
     try:
-      self.reality_view_server = RealityViewServer()
+      self.reality_view_server = RealityViewServer(telemetry=self.vehicle_telemetry)
       threading.Thread(target=self.reality_view_server.serve_forever, daemon=True).start()
     except Exception as e:
       print(f"[carrot_man] reality_view server skipped: {e}")
@@ -517,12 +519,14 @@ class CarrotMan:
     log_carrot = ""
     v_cruise_kph = 0
     carcruiseSpeed = 0
+    cs_if_onroad = None
     if not isOnroad:
       self.xState = 0
       self.trafficState = 0
     else:
       if self.sm.alive['carState']:
         carState = self.sm['carState']
+        cs_if_onroad = carState
         v_ego_kph = int(carState.vEgoCluster * 3.6 + 0.5)
         log_carrot = carState.logCarrot
         v_cruise_kph = carState.vCruise
@@ -535,6 +539,22 @@ class CarrotMan:
         self.xState = lp.xState
         self.trafficState = lp.trafficState
 
+    now_m = time.monotonic()
+    self.vehicle_telemetry.poll_can_if_needed(now_m, is_onroad=isOnroad)
+    road_limit_kph = 0
+    try:
+      n_lim = int(self.carrot_serv.nRoadLimitSpeed or 0)
+      if 0 < n_lim < 200:
+        road_limit_kph = n_lim
+    except (TypeError, ValueError):
+      road_limit_kph = 0
+    tele = self.vehicle_telemetry.build_snapshot(
+      now_m,
+      is_onroad=isOnroad,
+      car_state=cs_if_onroad,
+      road_limit_kph=road_limit_kph,
+    )
+
     msg['log_carrot'] = log_carrot
     msg['v_cruise_kph'] = v_cruise_kph
     msg['carcruiseSpeed'] = carcruiseSpeed
@@ -544,7 +564,10 @@ class CarrotMan:
     msg['active'] = self.controls_active
     msg['xState'] = self.xState
     msg['trafficState'] = self.trafficState
-    return json.dumps(msg)
+    msg['lamp_bits'] = tele['lamp_bits']
+    msg['lamps'] = tele['lamps']
+    msg['vehicle'] = tele['vehicle']
+    return json.dumps(msg, separators=(",", ":"))
 
   def receive_fixed_length_data(self, sock, length):
     buffer = b""

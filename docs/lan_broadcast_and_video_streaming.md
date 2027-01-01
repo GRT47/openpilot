@@ -122,6 +122,43 @@ flowchart LR
 | `active` | `bool` | `selfdriveState.active` | `false` | 주행 제어 활성화 여부 |
 | `xState` | `int` | `longitudinalPlan.xState` | `0` | 종방향 제어 상태 |
 | `trafficState` | `int` | `longitudinalPlan.trafficState` | `0` | 신호등/정차 상태 |
+| `lamp_bits` | `int` (`uint16`) | `vehicle_telemetry.py` | `0` | 전조등·후미등·제동등·방향지시등 등 **14비트 등화 비트마스크** (아래 표) |
+| `lamps` | `object` | `vehicle_telemetry.py` | 모두 `false`/`0` | 등화류 상세 불리언/스위치 객체 (`head_low`, `tail`, `brake` 등) |
+| `vehicle` | `object` | `vehicle_telemetry.py` | 기본값 | 기어·조향·페달·오토홀드·EPB·BSM·도어·와이퍼·EV·TPMS 통합 객체 |
+
+#### `lamp_bits` 14비트 비트마스크 (`uint16`, `UDP 7705` / `UDP 7707` / `RVB1` 공통)
+
+| 비트 | 마스크 | 상수명 | 설명 |
+|---:|---|---|---|
+| `0` | `0x0001` | `LAMP_HEAD_LOW` | 전조등 하향등 (`CGW1.CF_Gway_HeadLampLow`) |
+| `1` | `0x0002` | `LAMP_HEAD_HIGH` | 전조등 상향등 (`CGW1.CF_Gway_HeadLampHigh`) |
+| `2` | `0x0004` | `LAMP_TAIL` | 후미등 / 미등 (`CGW2.CF_Gway_IntTailAct` / `ExtTailAct` / 전조등 연동) |
+| `3` | `0x0008` | `LAMP_BRAKE` | 제동등 실점등 (`CarState.brakeLights` / `brakePressed` / `TCS13.BrakeLight` / Niro `0x4a9` `0x40` / CAN-FD `0x412`) |
+| `4` | `0x0010` | `LAMP_LEFT_BLINKER` | 좌측 방향지시등 논리 활성 (점멸 소등 구간 포함) |
+| `5` | `0x0020` | `LAMP_RIGHT_BLINKER` | 우측 방향지시등 논리 활성 (점멸 소등 구간 포함) |
+| `6` | `0x0040` | `LAMP_LEFT_LIT` | 좌측 방향지시등 램프 **실시간 점멸 ON** |
+| `7` | `0x0080` | `LAMP_RIGHT_LIT` | 우측 방향지시등 램프 **실시간 점멸 ON** |
+| `8` | `0x0100` | `LAMP_HAZARD` | 비상등 (`CGW1.CF_Gway_HazardSw` 또는 좌/우 동시 점등) |
+| `9` | `0x0200` | `LAMP_REVERSE` | 후진등 (`gear == "R"` 또는 Niro `0x4a9` `0x20`) |
+| `10` | `0x0400` | `LAMP_FOG_FRONT` | 전방 안개등 (`CGW1.CF_Gway_Frt_Fog_Act`) |
+| `11` | `0x0800` | `LAMP_FOG_REAR` | 후방 안개등 (`CGW2.CF_Gway_RearFogAct`) |
+| `12` | `0x1000` | `LAMP_AUTO_SW` | 라이트 스위치 AUTO 위치 (`light_sw == 3`) |
+| `13` | `0x2000` | `LAMP_AUTO_DARK` | 오토라이트 조도 센서 야간/터널 판정 (`CGW2.CF_Gway_AutoLightValue` / CAN-FD `0x41c`) |
+
+#### `lamps` 및 `vehicle` 객체 필드 (`bus=0` CAN + `CarState` 융합)
+
+- **원본 CAN 소스 (`car.capnp` / `card.py` 무수정, 순수 Python `vehicle_telemetry.py` 직접 디코드)**:
+  - 클래식 현대/기아·Niro EV: `0x541 CGW1`, `0x553 CGW2`, `0x394 TCS13`, `0x490 EPB11`, `0x507 TCS15`, `0x50b EV_Info`, `0x593 TPMS11`, Niro EV 전용 `0x4a9`(실점등 제동등 `0x40`·후진등 `0x20`), `0x595`(HV V/A·kW), `0x5c1`(회생제동 단수)
+  - CAN-FD 폴백 (`>8B` 프레임 감지 및 `0x541` 미수신 시): `0x3c1`, `0x411`, `0x412`, `0x413`, `0x41c`
+  - **오프로드 안전**: `IsOnroad == false`일 때 lazy `can` 소켓을 닫고 캐시를 초기화하여 **CPU 부하 `0%`** 유지. `RealityViewServer`가 활성(`20 Hz`)일 때는 동일 `can` 드레인을 공유해 중복 파싱하지 않습니다.
+- **`lamps`**: `head_low`, `head_high`, `tail`, `brake`, `reverse`, `left_blinker`, `right_blinker`, `left_lamp`, `right_lamp`, `hazard`, `fog_front`, `fog_rear`, `auto_dark` (`bool`), `light_sw` (`int`: `0=OFF, 1=미등, 2=전조등, 3=AUTO`)
+  - *참고*: `left_blinker`/`right_blinker`는 켜져 있는 동안 계속 `true`(UI 아이콘용), `left_lamp`/`right_lamp`는 실제 깜빡이 점멸 주기에 맞춰 `true/false` 토글(3D 차량 램프 점멸용).
+- **`vehicle`**:
+  - 주행/제어: `gear` (`"U"|"P"|"R"|"N"|"D"|"S"|"L"|"B"`), `gear_step` (`int`), `v_ms`, `a_ms2`, `steer_deg`, `steer_pressed`, `steer_torque`, `steer_touched` (`bool|null`), `gas_pct` (`0..100`), `gas_pressed`, `brake_pct` (`0..100`), `brake_pressed`, `regen_braking`, `auto_hold`, `parking_brake`, `standstill`, `cruise_gap` (`0..4`), `road_limit_kph` (`int`)
+  - 바디/안전: `bsm_left`, `bsm_right`, `door_open` (`bool`), `doors` (`{fl, fr, rl, rr, trunk, hood}`), `seatbelt_unlatched` (`bool`), `wiper` (`0=OFF, 1=INT/AUTO, 2=LOW, 3=HIGH, 4=MIST`)
+  - EV/타이어: `ev` (`{soc_pct, hv_v, hv_a, hv_kw, regen_level, charging}` — 미수신 필드는 `null`), `tpms_psi` (`{fl, fr, rl, rr}` psi 또는 `null`; `255` 미측정 센티넬 필터링 완료)
+
+> **참고**: `UDP 7705` 패킷은 `separators=(",", ":")` 압축 JSON으로 송신되어 전체 확장 필드를 포함해도 약 **`1,180 ~ 1,230 B`**(단일 UDP MTU `<= 1,400 B`) 이내로 유지됩니다.
 
 > **참고**: `carrot_man` 패킷은 피어가 `UDP 7706`으로 10초 동안 아무것도 보내지 않으면(`TimeoutError`) `self.remote_addr = None`으로 초기화되어 다시 `1.0s` 브로드캐스트 모드로 돌아갑니다.
 
@@ -158,7 +195,7 @@ flowchart LR
 ```text
 FROM=100.69.123.38 LEN=40  BODY={"ip": "100.69.123.38", "navi_debug": 1}
 FROM=192.168.1.124 LEN=40  BODY={"ip": "192.168.1.124", "navi_debug": 1}
-FROM=192.168.1.124 LEN=299 BODY={"Carrot2": "0.11.1", "IsOnroad": false, "CarrotRouteActive": false, "ip": "100.69.123.38", "port": 7706, "navi_debug": 0, "navi_http_port": 7713, "log_carrot": "", "v_cruise_kph": 0, "carcruiseSpeed": 0, "v_ego_kph": 0, "tbt_dist": 0, "sdi_dist": 0, "active": false, "xState": 0, "trafficState": 0}
+FROM=192.168.1.124 LEN=1180 BODY={"Carrot2":"0.11.1","IsOnroad":false,"CarrotRouteActive":false,"ip":"100.69.123.38","port":7706,"navi_debug":0,"navi_http_port":7713,"rv_port":7707,"rv_http_port":7001,"rv_ver":1,"log_carrot":"","v_cruise_kph":0,"carcruiseSpeed":0,"v_ego_kph":0,"tbt_dist":0,"sdi_dist":0,"active":false,"xState":0,"trafficState":0,"lamp_bits":0,"lamps":{"head_low":false,"head_high":false,"tail":false,"brake":false,"reverse":false,"left_blinker":false,"right_blinker":false,"left_lamp":false,"right_lamp":false,"hazard":false,"fog_front":false,"fog_rear":false,"light_sw":0,"auto_dark":false},"vehicle":{"gear":"U",...}}
 ```
 
 확인된 특이점:
@@ -369,7 +406,13 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
   "seq": 142,
   "ts": 1234.567,
   "jetson": 1,
-  "ego": {"v": 42.3, "vc": 60, "st": -1.2, "brk": 0, "act": 1, "lim": 60},
+  "ego": {
+    "v": 42.3, "vc": 60, "st": -1.2, "brk": 0, "act": 1, "lim": 60,
+    "lamps": 12293, "lsw": 3, "g": "D", "gap": 3, "hold": 0, "epb": 0,
+    "bsm": 0, "door": 0, "belt": 0, "wip": 0, "gas": 18, "gp": 1, "bp": 0,
+    "rb": 0, "sp": 0, "ss": 0, "chg": 0, "a": 0.42, "soc": 95.0, "kw": 12.4,
+    "rgn": 3, "tpms": [40.0, 39.0, 40.0, 35.0]
+  },
   "road": {
     "l": [[-5.0,-5.0,-4.9,-4.8,-4.7,-4.6,-4.4,-4.2,-4.0,-3.8], [-1.7,-1.7,-1.6,-1.6,-1.5,-1.4,-1.3,-1.2,-1.1,-1.0], [1.7,1.7,1.7,1.8,1.8,1.9,2.0,2.1,2.2,2.3], [5.0,5.0,5.0,5.1,5.1,5.2,5.3,5.4,5.5,5.6]],
     "lp": [0.42, 0.91, 0.89, 0.35],
@@ -387,7 +430,9 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
 ```
 
 - 단일 UDP MTU(`1,400 B`) 초과 시 서버가 `ar` 후반 → 가장 먼 비-선행 객체(`lead == 0`) 순으로 자동 축소해 단편화를 방지합니다.
-- `ego`: `v`(km/h), `vc`(SCC 설정 km/h), `st`(조향각 deg), `brk`(제동등 0/1), `act`(제어 활성 0/1), `lim`(도로 제한속도 km/h, 없으면 0).
+- `ego`:
+  - 기본: `v`(km/h), `vc`(SCC 설정 km/h), `st`(조향각 deg), `brk`(제동등 실점등 0/1), `act`(제어 활성 0/1), `lim`(도로 제한속도 km/h, 없으면 0).
+  - 확장(`vehicle_telemetry.py`): `lamps`(`uint16` `lamp_bits`, 2.1절 표 동일), `lsw`(`0..3`), `g`(`"U"|"P"|"R"|"N"|"D"|"S"|"L"|"B"`), `gap`(`0..4`), `hold`/`epb`/`belt`/`gp`/`bp`/`rb`/`sp`/`ss`/`chg`(`0/1`), `bsm`(`bit0=L, bit1=R`), `door`(`bits0..5=FL,FR,RL,RR,trunk,hood, bit6=any`), `wip`(`0..4`), `gas`(`0..100%`), `a`(종가속도 m/s²), `soc`(배터리 %, `null` 가능), `kw`(HV 전력 kW, 회생은 음수, `null` 가능), `rgn`(회생단수 `0..4`), `tpms`(`[fl,fr,rl,rr]` psi 또는 `null`).
 - `o[]`: `id`(추적 ID), `cls`, `x`/`y`(m), `yaw`(rad), `v`(지면 속도 m/s, 음수=대향), `w`/`l`(m), `brk`, `lead`, `src`.
 
 ### 4.5 `RVB1` 바이너리 포맷 (`format: "rvb1"`, 권장 · Little-Endian)
@@ -400,7 +445,7 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
 |---:|---:|---|---|---|
 | `0` | `4` | ASCII | `magic` | 고정 `"RVB1"` (`0x52 0x56 0x42 0x31`) |
 | `4` | `1` | `uint8` | `ver` | `1` |
-| `5` | `1` | `uint8` | `flags` | `bit0`=Jetson 활성, `bit1`=제어 활성(`act`), `bit2`=자차 브레이크(`brk`) |
+| `5` | `1` | `uint8` | `flags` | `bit0`=Jetson 활성, `bit1`=제어 활성(`act`), `bit2`=자차 제동등 실점등(`brk`), **`bit3` (`0x08`)=`EGO_EXT` 16B 후미 블록 포함** |
 | `6` | `2` | `uint16` | `v_kph_x10` | 자차 속도 (`÷ 10.0` km/h) |
 | `8` | `4` | `uint32` | `seq` | 단조 증가 프레임 번호 |
 | `12` | `8` | `float64` | `ts_s` | 송신 기기 단조 시각 (초) |
@@ -423,6 +468,23 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
 - **노면 화살표 (`n_arr × 8 B`, `<hhBBh`)**: `x_cm(i16 ÷100)`, `y_cm(i16 ÷100)`, `kind(u8)`, `rec(u8: 0/1 추천차로)`, `yaw_mrad(i16 ÷1000)`
 - **신호등 (`n_sig × 8 B`, `<hhBBBB`)**: `x_cm(i16 ÷100)`, `y_cm(i16 ÷100)`, `state(u8)`, `remain_s(u8)`, `src_code(u8)`, `reserved(u8)`
 - **정지선 (`n_stop × 2 B`, `<h`)**: `x_cm(i16 ÷100)`
+
+**④ 자차 확장 상태 블록 (`RVB1_EGO_EXT`, `16 Bytes`, `<HBBBBBBhhBBBB`, `flags & 0x08` 시 후미 부착)**
+
+> 기존 구버전 클라이언트(헤더 `flags & 0x08 == 0` 가정)와 하위 호환되도록 **정지선 블록 뒤**에 선택적으로 부착됩니다.
+
+| 블록 내 오프셋 | 크기 | 타입 | 필드 | 설명 |
+|---:|---:|---|---|---|
+| `0` | `2` | `uint16` | `lamp_bits` | 2.1절과 동일한 14비트 등화 비트마스크 (`0x0001 ~ 0x2000`) |
+| `2` | `1` | `uint8` | `gear_code` | `0=U`, `1=P`, `2=R`, `3=N`, `4=D`, `5=S`, `6=L`, `7=B` |
+| `3` | `1` | `uint8` | `light_wiper` | `bits0..1=light_sw(0..3)`, `bits2..4=wiper(0..4)`, `bit5=steer_pressed`, `bit6=standstill`, `bit7=charging` |
+| `4` | `1` | `uint8` | `chassis_flags` | `bit0=auto_hold`, `bit1=epb`, `bit2=bsm_l`, `bit3=bsm_r`, `bit4=belt_unlatched`, `bit5=gas_pressed`, `bit6=brake_pressed`, `bit7=regen_braking` |
+| `5` | `1` | `uint8` | `door_mask` | `bit0=FL`, `bit1=FR`, `bit2=RL`, `bit3=RR`, `bit4=trunk`, `bit5=hood`, `bit6=any_door_open` |
+| `6` | `1` | `uint8` | `cruise_regen` | `bits0..2=cruise_gap(0..4)`, `bits3..5=regen_level(0..4)` |
+| `7` | `1` | `uint8` | `soc_x2` | 배터리 SOC (`÷ 2.0` %, `0..200`), **`255`=미상(`null`)** |
+| `8` | `2` | `int16` | `a_cms2` | 종가속도 (`÷ 100.0` m/s²) |
+| `10` | `2` | `int16` | `kw_x10` | HV 전력 (`÷ 10.0` kW, 회생은 음수), **`-32768`=미상(`null`)** |
+| `12..15` | `4` | `uint8[4]` | `tpms_fl,fr,rl,rr` | 타이어 공기압 (psi), **`0`=미상(`null`)** |
 
 ### 4.6 HTTP Snapshot / SSE 경로 (`:7001`, LAN · Tailscale 공용)
 
@@ -467,7 +529,16 @@ data class RvObject(
   val v: Float, val w: Float, val l: Float, val brk: Boolean, val lead: Boolean, val src: Int
 )
 
-fun decodeRvb1(data: ByteArray, length: Int): Pair<Long, List<RvObject>>? {
+data class RvEgoExt(
+  val lampBits: Int, val gearCode: Int, val lightSw: Int, val wiper: Int,
+  val autoHold: Boolean, val epb: Boolean, val bsmLeft: Boolean, val bsmRight: Boolean,
+  val doorMask: Int, val beltUnlatched: Boolean, val cruiseGap: Int, val regenLevel: Int,
+  val socPct: Float?, val accelMs2: Float, val hvKw: Float?, val tpmsPsi: List<Int?>
+)
+
+data class RvFrame(val seq: Long, val flags: Int, val egoExt: RvEgoExt?, val objs: List<RvObject>)
+
+fun decodeRvb1(data: ByteArray, length: Int): RvFrame? {
   if (length < 176) return null
   val bb = ByteBuffer.wrap(data, 0, length).order(ByteOrder.LITTLE_ENDIAN)
   if (bb.get() != 'R'.code.toByte() || bb.get() != 'V'.code.toByte() ||
@@ -508,7 +579,36 @@ fun decodeRvb1(data: ByteArray, length: Int): Pair<Long, List<RvObject>>? {
       src = (oFlags shr 2) and 0x07
     )
   }
-  return seq to objs
+
+  // Skip arrows (8B), signals (8B), stoplines (2B) to reach optional 16B EGO_EXT trailer
+  val tailSkip = nArr * 8 + nSig * 8 + nStop * 2
+  var egoExt: RvEgoExt? = null
+  if ((flags and 0x08) != 0 && bb.remaining() >= tailSkip + 16) {
+    bb.position(bb.position() + tailSkip)
+    val lampBits = bb.short.toInt() and 0xFFFF
+    val gearCode = bb.get().toInt() and 0xFF
+    val lightWiper = bb.get().toInt() and 0xFF
+    val chassis = bb.get().toInt() and 0xFF
+    val doorMask = bb.get().toInt() and 0x7F
+    val cruiseRegen = bb.get().toInt() and 0xFF
+    val socRaw = bb.get().toInt() and 0xFF
+    val accelMs2 = bb.short / 100f
+    val kwRaw = bb.short.toInt()
+    val tpms = List(4) { val p = bb.get().toInt() and 0xFF; if (p > 0) p else null }
+    egoExt = RvEgoExt(
+      lampBits = lampBits, gearCode = gearCode,
+      lightSw = lightWiper and 0x03, wiper = (lightWiper shr 2) and 0x07,
+      autoHold = (chassis and 0x01) != 0, epb = (chassis and 0x02) != 0,
+      bsmLeft = (chassis and 0x04) != 0, bsmRight = (chassis and 0x08) != 0,
+      doorMask = doorMask, beltUnlatched = (chassis and 0x10) != 0,
+      cruiseGap = cruiseRegen and 0x07, regenLevel = (cruiseRegen shr 3) and 0x07,
+      socPct = if (socRaw == 255) null else socRaw / 2f,
+      accelMs2 = accelMs2,
+      hvKw = if (kwRaw == -32768) null else kwRaw / 10f,
+      tpmsPsi = tpms
+    )
+  }
+  return RvFrame(seq, flags, egoExt, objs)
 }
 
 // 구독 및 2.5초 Keepalive 예시 (백그라운드 IO 스레드에서 실행)

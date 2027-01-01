@@ -38,6 +38,12 @@ import threading
 import time
 from typing import Any
 
+from openpilot.selfdrive.carrot.vehicle_telemetry import (
+  GEAR_CODE_TO_STR,
+  VehicleTelemetryCollector,
+  gear_to_pair,
+)
+
 RV_VERSION = 1
 RV_UDP_PORT = 7707
 RV_JETSON_PORT = 7708
@@ -108,11 +114,13 @@ CODE_SRC = {v: k for k, v in SRC_CODE.items()}
 
 # RVB1 Little-Endian binary structs
 RVB1_MAGIC = b"RVB1"
+RVB1_FLAG_EGO_EXT = 0x08
 RVB1_HEADER = struct.Struct("<4sBBHIdBBBBHHf")       # 32 bytes
 RVB1_OBJ = struct.Struct("<HBBhhhHBBbB")              # 16 bytes
 RVB1_ARROW = struct.Struct("<hhBBh")                  # 8 bytes
 RVB1_SIGNAL = struct.Struct("<hhBBBB")                # 8 bytes
 RVB1_STOPLINE = struct.Struct("<h")                   # 2 bytes
+RVB1_EGO_EXT = struct.Struct("<HBBBBBBhhBBBB")        # 16 bytes
 
 # Verify exact binary layout sizes at import time
 assert RVB1_HEADER.size == 32, RVB1_HEADER.size
@@ -120,6 +128,7 @@ assert RVB1_OBJ.size == 16, RVB1_OBJ.size
 assert RVB1_ARROW.size == 8, RVB1_ARROW.size
 assert RVB1_SIGNAL.size == 8, RVB1_SIGNAL.size
 assert RVB1_STOPLINE.size == 2, RVB1_STOPLINE.size
+assert RVB1_EGO_EXT.size == 16, RVB1_EGO_EXT.size
 
 # Allowed client/Jetson unicast networks (RFC1918 192.168/16 & 172.16/12, loopback, Tailscale CGNAT)
 # Intentionally excludes 10.0.0.0/8 (cellular ppp0 carrier NAT), multicast, and broadcast.
@@ -604,6 +613,7 @@ class RealityViewTracker:
     radar_pts: list[tuple[float, float, float]] | None = None,
     leads: list[tuple[float, float, float]] | None = None,
     navi: dict[str, Any] | None = None,
+    ego_extra: dict[str, Any] | None = None,
   ) -> dict[str, Any]:
     """Fuse one 20 Hz tick and return a compact unified scene dictionary.
 
@@ -887,6 +897,17 @@ class RealityViewTracker:
     signals = j_signals if j_signals else n_signals
     stoplines = j_stoplines if j_stoplines else n_stoplines
 
+    ego_dict: dict[str, Any] = {
+      "v": round(v_ego * 3.6, 1),
+      "vc": round(v_cruise_kph, 0),
+      "st": round(steer_deg, 1),
+      "brk": int(bool(ego_brake)),
+      "act": int(bool(active)),
+      "lim": spd_limit,
+    }
+    if ego_extra:
+      ego_dict.update(ego_extra)
+
     self._seq = (self._seq + 1) & 0xFFFFFFFF
     return {
       "navi_debug": 2,
@@ -895,14 +916,7 @@ class RealityViewTracker:
       "seq": self._seq,
       "ts": round(now_s, 3),
       "jetson": 1 if jetson_active else 0,
-      "ego": {
-        "v": round(v_ego * 3.6, 1),
-        "vc": round(v_cruise_kph, 0),
-        "st": round(steer_deg, 1),
-        "brk": int(bool(ego_brake)),
-        "act": int(bool(active)),
-        "lim": spd_limit,
-      },
+      "ego": ego_dict,
       "road": road_use,
       "o": objs,
       "ar": arrows[:20],
@@ -974,7 +988,7 @@ def encode_rvb1(scene: dict[str, Any]) -> bytes:
   signals = (scene.get("sg") or [])[:6]
   stoplines = (scene.get("sl") or [])[:4]
 
-  flags = 0
+  flags = RVB1_FLAG_EGO_EXT
   if scene.get("jetson"):
     flags |= 0x01
   if ego.get("act"):
@@ -1051,6 +1065,61 @@ def encode_rvb1(scene: dict[str, Any]) -> bytes:
   for sl in stoplines:
     chunks.append(RVB1_STOPLINE.pack(_pack_i16(float(sl), 100.0)))
 
+  # 16-byte backward-compatible EGO_EXT trailer (signaled by RVB1_FLAG_EGO_EXT = 0x08)
+  lamp_bits = int(ego.get("lamps", 0) or 0) & 0xFFFF
+  _, gear_code = gear_to_pair(ego.get("g", "U"))
+  lsw = int(ego.get("lsw", 0) or 0) & 0x03
+  wip = int(ego.get("wip", 0) or 0) & 0x07
+  light_wiper = (
+    lsw
+    | (wip << 2)
+    | ((1 if ego.get("sp") else 0) << 5)
+    | ((1 if ego.get("ss") else 0) << 6)
+    | ((1 if ego.get("chg") else 0) << 7)
+  )
+  bsm_mask = int(ego.get("bsm", 0) or 0)
+  chassis_flags = (
+    (1 if ego.get("hold") else 0)
+    | ((1 if ego.get("epb") else 0) << 1)
+    | ((1 if (bsm_mask & 1) else 0) << 2)
+    | ((1 if (bsm_mask & 2) else 0) << 3)
+    | ((1 if ego.get("belt") else 0) << 4)
+    | ((1 if ego.get("gp") else 0) << 5)
+    | ((1 if ego.get("bp") else 0) << 6)
+    | ((1 if ego.get("rb") else 0) << 7)
+  )
+  door_mask = int(ego.get("door", 0) or 0) & 0x7F
+  gap = int(ego.get("gap", 0) or 0) & 0x07
+  rgn = int(ego.get("rgn", 0) or 0) & 0x07
+  cruise_regen = gap | (rgn << 3)
+  soc_val = ego.get("soc")
+  soc_x2 = 255 if soc_val is None else int(max(0, min(200, round(float(soc_val) * 2.0))))
+  a_cms2 = _pack_i16(float(ego.get("a", 0.0) or 0.0), 100.0)
+  kw_val = ego.get("kw")
+  kw_x10 = -32768 if kw_val is None else _pack_i16(float(kw_val), 10.0)
+  tpms_raw = ego.get("tpms")
+  tpms_bytes: list[int] = [0, 0, 0, 0]
+  if isinstance(tpms_raw, (list, tuple)) and len(tpms_raw) >= 4:
+    for idx in range(4):
+      tv = tpms_raw[idx]
+      if tv is not None:
+        tpms_bytes[idx] = int(max(1, min(254, round(float(tv)))))
+  chunks.append(RVB1_EGO_EXT.pack(
+    lamp_bits,
+    gear_code,
+    light_wiper,
+    chassis_flags,
+    door_mask,
+    cruise_regen,
+    soc_x2,
+    a_cms2,
+    kw_x10,
+    tpms_bytes[0],
+    tpms_bytes[1],
+    tpms_bytes[2],
+    tpms_bytes[3],
+  ))
+
   return b"".join(chunks)
 
 
@@ -1105,19 +1174,63 @@ def decode_rvb1(buf: bytes) -> dict[str, Any]:
     off += RVB1_STOPLINE.size
     stoplines.append(x_cm / 100.0)
 
+  ego_out: dict[str, Any] = {
+    "v": v_kph_x10 / 10.0,
+    "vc": float(vc_kph),
+    "st": steer_deg,
+    "brk": 1 if (flags & 0x04) else 0,
+    "act": 1 if (flags & 0x02) else 0,
+    "lim": lim_kph,
+  }
+  if (flags & RVB1_FLAG_EGO_EXT) and len(buf) >= off + RVB1_EGO_EXT.size:
+    (
+      lamp_bits,
+      gear_code,
+      light_wiper,
+      chassis_flags,
+      door_mask,
+      cruise_regen,
+      soc_x2,
+      a_cms2,
+      kw_x10,
+      tpms_fl,
+      tpms_fr,
+      tpms_rl,
+      tpms_rr,
+    ) = RVB1_EGO_EXT.unpack_from(buf, off)
+    off += RVB1_EGO_EXT.size
+    tpms_raw = [tpms_fl, tpms_fr, tpms_rl, tpms_rr]
+    tpms_out = [float(p) if p > 0 else None for p in tpms_raw] if any(p > 0 for p in tpms_raw) else None
+    ego_out.update({
+      "lamps": lamp_bits,
+      "g": GEAR_CODE_TO_STR.get(gear_code, "U"),
+      "lsw": light_wiper & 0x03,
+      "wip": (light_wiper >> 2) & 0x07,
+      "sp": 1 if (light_wiper & 0x20) else 0,
+      "ss": 1 if (light_wiper & 0x40) else 0,
+      "chg": 1 if (light_wiper & 0x80) else 0,
+      "hold": 1 if (chassis_flags & 0x01) else 0,
+      "epb": 1 if (chassis_flags & 0x02) else 0,
+      "bsm": ((1 if (chassis_flags & 0x04) else 0) | (2 if (chassis_flags & 0x08) else 0)),
+      "belt": 1 if (chassis_flags & 0x10) else 0,
+      "gp": 1 if (chassis_flags & 0x20) else 0,
+      "bp": 1 if (chassis_flags & 0x40) else 0,
+      "rb": 1 if (chassis_flags & 0x80) else 0,
+      "door": door_mask & 0x7F,
+      "gap": cruise_regen & 0x07,
+      "rgn": (cruise_regen >> 3) & 0x07,
+      "soc": None if soc_x2 == 255 else round(soc_x2 / 2.0, 1),
+      "a": round(a_cms2 / 100.0, 2),
+      "kw": None if kw_x10 == -32768 else round(kw_x10 / 10.0, 1),
+      "tpms": tpms_out,
+    })
+
   return {
     "ver": ver,
     "seq": seq,
     "ts": ts_s,
     "jetson": 1 if (flags & 0x01) else 0,
-    "ego": {
-      "v": v_kph_x10 / 10.0,
-      "vc": float(vc_kph),
-      "st": steer_deg,
-      "brk": 1 if (flags & 0x04) else 0,
-      "act": 1 if (flags & 0x02) else 0,
-      "lim": lim_kph,
-    },
+    "ego": ego_out,
     "road": {"l": l_arr, "lp": lp_arr, "e": e_arr, "p": p_arr},
     "o": objs,
     "ar": arrows,
@@ -1181,6 +1294,7 @@ class RealityViewServer:
     snapshot_path: Path = RV_SHM_SNAPSHOT,
     demand_path: Path = RV_SHM_DEMAND,
     enable_cereal: bool = True,
+    telemetry: VehicleTelemetryCollector | None = None,
   ) -> None:
     self.host = host
     self.ctrl_port = ctrl_port
@@ -1193,6 +1307,7 @@ class RealityViewServer:
     self._subscribers: dict[tuple[str, int], dict[str, Any]] = {}
     self._tracker = RealityViewTracker(dt=1.0 / RV_DEFAULT_HZ)
     self._mfc = Mfc238Assembler()
+    self._telemetry = telemetry if telemetry is not None else VehicleTelemetryCollector()
     self._stop_evt = threading.Event()
     self._ctrl_sock: socket.socket | None = None
     self._jetson_sock: socket.socket | None = None
@@ -1302,6 +1417,8 @@ class RealityViewServer:
     radar_pts: list[tuple[float, float, float]] = []
     leads: list[tuple[float, float, float]] = []
     navi: dict[str, Any] | None = None
+    cs_or_none: Any = None
+    cs_alive = False
 
     if self._sm is not None:
       import openpilot.cereal.messaging as messaging
@@ -1310,10 +1427,14 @@ class RealityViewServer:
         raw_cans = messaging.drain_sock(self._can_sock)
         for ev in raw_cans:
           if ev.which() == "can":
-            self._mfc.update_can(list(ev.can), now)
+            can_list = list(ev.can)
+            self._mfc.update_can(can_list, now)
+            self._telemetry.update_can(can_list, now)
 
       if self._sm.alive.get("carState", False):
         cs = self._sm["carState"]
+        cs_or_none = cs
+        cs_alive = True
         v_ego = float(cs.vEgo)
         v_cruise_kph = float(cs.cruiseState.speed * 3.6) if cs.cruiseState.enabled else 0.0
         steer_deg = float(cs.steeringAngleDeg)
@@ -1340,6 +1461,15 @@ class RealityViewServer:
             radar_pts.append((x, y, float(pt.vRel)))
       navi = _extract_navi_dict(self._sm)
 
+    navi_limit = int(navi.get("road_limit_kph") or 0) if isinstance(navi, dict) else 0
+    tele = self._telemetry.build_snapshot(
+      now,
+      is_onroad=cs_alive,
+      car_state=cs_or_none,
+      road_limit_kph=navi_limit,
+    )
+    ego_brake = 1 if tele["lamps"]["brake"] else 0
+
     return self._tracker.step(
       now_s=now,
       v_ego=v_ego,
@@ -1352,6 +1482,7 @@ class RealityViewServer:
       radar_pts=radar_pts,
       leads=leads,
       navi=navi,
+      ego_extra=tele["rv_ego_extra"],
     )
 
   def _handle_ctrl_packet(self, sock: socket.socket) -> None:

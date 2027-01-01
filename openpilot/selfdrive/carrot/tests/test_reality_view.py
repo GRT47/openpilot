@@ -12,7 +12,15 @@ if str(_ROOT) not in sys.path:
   sys.path.insert(0, str(_ROOT))
 
 from openpilot.selfdrive.carrot import reality_view as rv  # noqa: E402
+from openpilot.selfdrive.carrot import vehicle_telemetry as vt  # noqa: E402
 from tools.jetlink import reality_view_aux as rv_aux  # noqa: E402
+
+
+def _pack_le(pairs: list[tuple[int, int, int]]) -> bytes:
+  val = 0
+  for start, length, field in pairs:
+    val |= (field & ((1 << length) - 1)) << start
+  return val.to_bytes(8, "little")
 
 
 def _make_mfc_triplet(hdr: int, d_m: float, v_rel: float, cls_raw: int, f1_ang: float, f2_ang: float, flags: int = 0x61):
@@ -190,6 +198,238 @@ class TestRealityView(unittest.TestCase):
     ], now_s=1.0)
     self.assertEqual(len(asm.active(1.02)), 1)
     self.assertEqual(len(asm.active(1.25)), 0)
+
+  def test_vehicle_telemetry_niro_ev_can_decode(self):
+    col = vt.VehicleTelemetryCollector(ttl_s=1.5)
+    cgw1 = _pack_le([
+      (8, 2, 1),    # DrvDrSw (FL open)
+      (10, 2, 0),   # DrvSeatBeltSw (unlatched)
+      (12, 2, 1),   # TrunkTgSw (open)
+      (17, 2, 0),   # HoodSw
+      (19, 2, 0),   # TurnSigLh
+      (25, 1, 1),   # WiperLowSw -> wiper=2
+      (31, 1, 1),   # HeadLampLow
+      (32, 1, 1),   # HeadLampHigh
+      (33, 2, 1),   # HazardSw
+      (35, 1, 0),   # AstDrSw
+      (38, 2, 3),   # LightSwState = AUTO
+      (40, 1, 1),   # Frt_Fog_Act
+      (62, 2, 1),   # TurnSigRh (blinking right)
+    ])
+    cgw2 = _pack_le([
+      (16, 1, 1),   # AutoLightValue (dark)
+      (21, 1, 1),   # RearFogAct
+      (23, 1, 1),   # RRDrSw (open)
+      (24, 1, 0),   # RLDrSw
+      (25, 1, 1),   # IntTailAct
+    ])
+    tcs13 = _pack_le([(11, 1, 1), (53, 1, 0)])
+    b4a9 = bytes([0, 0, 0, 0, 0, 0, 0, 0x60])  # brake + reverse bits
+    epb11 = _pack_le([(19, 3, 2)])[:7]
+    tcs15 = _pack_le([(29, 3, 2)])[:4]
+    ev_info = _pack_le([(17, 7, 99)])
+    tpms11 = bytes([0, 0, 40, 39, 40, 255])  # RR=255 sentinel must become None
+    d595 = bytes([0, 0]) + int(242).to_bytes(2, "little", signed=True) + int(4029).to_bytes(2, "little") + b"\x00\x00"
+    d5c1 = bytes.fromhex("c9010000520f030a")
+
+    col.update_can([
+      SimpleNamespace(src=0, address=0x541, dat=cgw1),
+      SimpleNamespace(src=0, address=0x553, dat=cgw2),
+      SimpleNamespace(src=0, address=0x394, dat=tcs13),
+      SimpleNamespace(src=0, address=0x4A9, dat=b4a9),
+      SimpleNamespace(src=0, address=0x490, dat=epb11),
+      SimpleNamespace(src=0, address=0x507, dat=tcs15),
+      SimpleNamespace(src=0, address=0x50B, dat=ev_info),
+      SimpleNamespace(src=0, address=0x593, dat=tpms11),
+      SimpleNamespace(src=0, address=0x595, dat=d595),
+      SimpleNamespace(src=0, address=0x5C1, dat=d5c1),
+    ], now_s=10.0)
+
+    cs = SimpleNamespace(
+      gearShifter="drive",
+      gearStep=0,
+      vEgo=12.0,
+      aEgo=-1.25,
+      steeringAngleDeg=-14.5,
+      steeringPressed=True,
+      steeringTorque=2.1,
+      steeringTouch=SimpleNamespace(valid=True, touched=True),
+      gas=0.0,
+      gasPressed=False,
+      brake=0.0,
+      brakePressed=False,  # SCC automated braking -> lamp must still be True via 0x394/0x4A9!
+      brakeLights=False,
+      regenBraking=True,
+      brakeHoldActive=False,
+      parkingBrake=False,
+      standstill=False,
+      doorOpen=False,
+      seatbeltUnlatched=False,
+      leftBlindspot=True,
+      rightBlindspot=False,
+      pcmCruiseGap=3,
+      leftBlinker=False,
+      rightBlinker=True,
+      blinkerLamp=2,
+      charging=False,
+      fuelGauge=0.0,
+      tpms=SimpleNamespace(fl=0.0, fr=0.0, rl=0.0, rr=0.0),
+    )
+
+    snap = col.build_snapshot(10.2, is_onroad=True, car_state=cs, road_limit_kph=60)
+    lamps = snap["lamps"]
+    veh = snap["vehicle"]
+    bits = snap["lamp_bits"]
+
+    self.assertTrue(lamps["head_low"])
+    self.assertTrue(lamps["head_high"])
+    self.assertTrue(lamps["tail"])
+    self.assertTrue(lamps["brake"])
+    self.assertTrue(lamps["reverse"])
+    self.assertTrue(lamps["right_lamp"])
+    self.assertTrue(lamps["hazard"])
+    self.assertTrue(lamps["fog_front"])
+    self.assertTrue(lamps["fog_rear"])
+    self.assertTrue(lamps["auto_dark"])
+    self.assertEqual(lamps["light_sw"], 3)
+    for flag in (
+      vt.LAMP_HEAD_LOW, vt.LAMP_HEAD_HIGH, vt.LAMP_TAIL, vt.LAMP_BRAKE,
+      vt.LAMP_RIGHT_BLINKER, vt.LAMP_RIGHT_LIT, vt.LAMP_HAZARD,
+      vt.LAMP_REVERSE, vt.LAMP_FOG_FRONT, vt.LAMP_FOG_REAR,
+      vt.LAMP_AUTO_SW, vt.LAMP_AUTO_DARK,
+    ):
+      self.assertTrue(bits & flag, hex(flag))
+
+    self.assertEqual(veh["gear"], "D")
+    self.assertTrue(veh["auto_hold"])
+    self.assertTrue(veh["parking_brake"])
+    self.assertTrue(veh["bsm_left"])
+    self.assertFalse(veh["bsm_right"])
+    self.assertTrue(veh["doors"]["fl"])
+    self.assertFalse(veh["doors"]["fr"])
+    self.assertFalse(veh["doors"]["rl"])
+    self.assertTrue(veh["doors"]["rr"])
+    self.assertTrue(veh["doors"]["trunk"])
+    self.assertFalse(veh["doors"]["hood"])
+    self.assertTrue(veh["seatbelt_unlatched"])
+    self.assertEqual(veh["wiper"], 2)
+    self.assertEqual(veh["ev"]["soc_pct"], 99.0)
+    self.assertAlmostEqual(veh["ev"]["hv_v"], 402.9, delta=0.05)
+    self.assertAlmostEqual(veh["ev"]["hv_a"], 24.2, delta=0.05)
+    self.assertAlmostEqual(veh["ev"]["hv_kw"], 9.75, delta=0.05)
+    self.assertEqual(veh["ev"]["regen_level"], 3)
+    self.assertEqual(veh["tpms_psi"], {"fl": 40.0, "fr": 39.0, "rl": 40.0, "rr": None})
+
+    # Negative regen current on 0x595
+    d595_neg = bytes([0, 0]) + int(-125).to_bytes(2, "little", signed=True) + int(4000).to_bytes(2, "little") + b"\x00\x00"
+    col.update_can([SimpleNamespace(src=0, address=0x595, dat=d595_neg)], now_s=10.3)
+    snap_neg = col.build_snapshot(10.3, is_onroad=True, car_state=cs, road_limit_kph=60)
+    self.assertAlmostEqual(snap_neg["vehicle"]["ev"]["hv_kw"], -5.0, delta=0.05)
+
+    # CAN TTL expiry clears raw lamp bits cleanly
+    snap_exp = col.build_snapshot(12.5, is_onroad=True, car_state=cs, road_limit_kph=60)
+    self.assertFalse(snap_exp["lamps"]["head_low"])
+    self.assertFalse(snap_exp["lamps"]["fog_front"])
+    self.assertIsNone(snap_exp["vehicle"]["ev"]["hv_kw"])
+
+    # Offroad reset clears state
+    col.reset()
+    snap_off = col.build_snapshot(12.6, is_onroad=False, car_state=None)
+    self.assertEqual(snap_off["lamp_bits"], 0)
+    self.assertEqual(snap_off["vehicle"]["gear"], "U")
+
+  def test_rvb1_ego_ext_roundtrip_and_legacy_compat(self):
+    tracker = rv.RealityViewTracker()
+    ego_extra = {
+      "lamps": (
+        vt.LAMP_HEAD_LOW | vt.LAMP_TAIL | vt.LAMP_BRAKE |
+        vt.LAMP_RIGHT_BLINKER | vt.LAMP_RIGHT_LIT | vt.LAMP_AUTO_SW | vt.LAMP_AUTO_DARK
+      ),
+      "lsw": 3,
+      "g": "D",
+      "gap": 3,
+      "hold": 1,
+      "epb": 0,
+      "bsm": 2,  # right BSM
+      "door": 0x41,  # FL + any
+      "belt": 0,
+      "wip": 2,
+      "gas": 18,
+      "gp": 1,
+      "bp": 0,
+      "rb": 1,
+      "sp": 1,
+      "ss": 0,
+      "chg": 0,
+      "a": -0.85,
+      "soc": 87.5,
+      "kw": -12.4,
+      "rgn": 3,
+      "tpms": [40.0, 39.0, 40.0, 35.0],
+    }
+    scene = tracker.step(
+      now_s=20.0, v_ego=15.0, v_cruise_kph=70.0, steer_deg=-3.2, ego_brake=1, active=1, ego_extra=ego_extra,
+    )
+    raw = rv.encode_rvb1(scene)
+    self.assertLessEqual(len(raw), rv.RV_MAX_UDP_BYTES)
+    self.assertEqual(len(raw), 32 + 144 + 16)
+    self.assertTrue(raw[5] & rv.RVB1_FLAG_EGO_EXT)
+
+    dec = rv.decode_rvb1(raw)
+    ego = dec["ego"]
+    self.assertEqual(ego["lamps"], ego_extra["lamps"])
+    self.assertEqual(ego["g"], "D")
+    self.assertEqual(ego["lsw"], 3)
+    self.assertEqual(ego["wip"], 2)
+    self.assertEqual(ego["hold"], 1)
+    self.assertEqual(ego["epb"], 0)
+    self.assertEqual(ego["bsm"], 2)
+    self.assertEqual(ego["door"], 0x41)
+    self.assertEqual(ego["gp"], 1)
+    self.assertEqual(ego["rb"], 1)
+    self.assertEqual(ego["sp"], 1)
+    self.assertEqual(ego["gap"], 3)
+    self.assertEqual(ego["rgn"], 3)
+    self.assertAlmostEqual(ego["soc"], 87.5, delta=0.5)
+    self.assertAlmostEqual(ego["a"], -0.85, delta=0.02)
+    self.assertAlmostEqual(ego["kw"], -12.4, delta=0.15)
+    self.assertEqual(ego["tpms"], [40.0, 39.0, 40.0, 35.0])
+
+    # Strip trailing 16B and clear EGO_EXT flag to verify legacy 176B RVB1 compatibility
+    legacy = bytearray(raw[:-16])
+    legacy[5] &= ~rv.RVB1_FLAG_EGO_EXT
+    dec_leg = rv.decode_rvb1(bytes(legacy))
+    self.assertEqual(dec_leg["ego"]["brk"], 1)
+    self.assertEqual(dec_leg["ego"]["act"], 1)
+    self.assertNotIn("lamps", dec_leg["ego"])
+
+  def test_udp_7705_payload_budget(self):
+    col = vt.VehicleTelemetryCollector()
+    cs = SimpleNamespace(
+      gearShifter="drive", gearStep=0, vEgo=20.0, aEgo=0.25,
+      steeringAngleDeg=12.4, steeringPressed=False, steeringTorque=0.4,
+      steeringTouch=SimpleNamespace(valid=True, touched=False),
+      gas=0.35, gasPressed=True, brake=0.0, brakePressed=False, brakeLights=False,
+      regenBraking=False, brakeHoldActive=False, parkingBrake=False, standstill=False,
+      doorOpen=False, seatbeltUnlatched=False, leftBlindspot=True, rightBlindspot=True,
+      pcmCruiseGap=4, leftBlinker=True, rightBlinker=False, blinkerLamp=1,
+      charging=False, fuelGauge=0.82,
+      tpms=SimpleNamespace(fl=40.0, fr=39.0, rl=40.0, rr=35.0),
+    )
+    snap = col.build_snapshot(1.0, is_onroad=True, car_state=cs, road_limit_kph=100)
+    msg = {
+      "Carrot2": "0.11.1", "IsOnroad": True, "CarrotRouteActive": True,
+      "ip": "192.168.1.124", "port": 7706, "navi_debug": 0, "navi_http_port": 7713,
+      "rv_port": rv.RV_UDP_PORT, "rv_http_port": rv.RV_HTTP_PORT, "rv_ver": rv.RV_VERSION,
+      "log_carrot": "", "v_cruise_kph": 100, "carcruiseSpeed": 100.0, "v_ego_kph": 72,
+      "tbt_dist": 1250, "sdi_dist": 450, "active": True, "xState": 1, "trafficState": 0,
+      "lamp_bits": snap["lamp_bits"], "lamps": snap["lamps"], "vehicle": snap["vehicle"],
+    }
+    raw = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+    self.assertLessEqual(len(raw), 1300)
+    self.assertLessEqual(len(raw), rv.RV_MAX_UDP_BYTES)
+    for k in ("Carrot2", "IsOnroad", "port", "navi_debug", "rv_port", "v_ego_kph", "lamp_bits", "lamps", "vehicle"):
+      self.assertIn(k, msg)
 
 
 if __name__ == "__main__":
