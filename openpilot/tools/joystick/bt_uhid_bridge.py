@@ -316,6 +316,7 @@ def _publish_status(
   connected: bool,
   error: str = "",
   err_no: int = 0,
+  in_reports: int = 0,
 ) -> None:
   _write_json_atomic(UHID_STATUS_PATH, {
     "connected": bool(connected),
@@ -326,6 +327,7 @@ def _publish_status(
     "monotonic": time.monotonic(),
     "error": error,
     "errno": int(err_no or 0),
+    "in_reports": int(in_reports or 0),
   })
 
 
@@ -419,7 +421,7 @@ def connect_and_serve(
     while not _STOP_REQUESTED:
       now = time.monotonic()
       if now - last_hb >= 0.5:
-        _publish_status(mac_norm, name, used_sec, True)
+        _publish_status(mac_norm, name, used_sec, True, in_reports=in_reports)
         last_hb = now
 
       try:
@@ -460,6 +462,7 @@ def connect_and_serve(
               os.write(uhid_fd, build_uhid_input2(out_rep))
               in_reports += 1
               if in_reports == 1:
+                _publish_status(mac_norm, name, used_sec, True, in_reports=in_reports)
                 print(
                   f"[bt_uhid] first HID input report (raw_len={len(raw_rep)}, raw_id=0x{raw_rep[0]:02X}, out_id=0x{out_rep[0]:02X})",
                   flush=True,
@@ -515,7 +518,10 @@ def connect_and_serve(
             with suppress(OSError):
               os.write(uhid_fd, build_uhid_set_report_reply(req_id, err=0))
     if runtime_disconnect:
-      _publish_status(mac_norm, name, used_sec, False, disconnect_reason or "disconnected", disconnect_errno)
+      _publish_status(
+        mac_norm, name, used_sec, False,
+        disconnect_reason or "disconnected", disconnect_errno, in_reports=in_reports,
+      )
     return 0
   finally:
     if uhid_fd >= 0:

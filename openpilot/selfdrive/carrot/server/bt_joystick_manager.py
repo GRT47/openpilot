@@ -297,6 +297,80 @@ _MGMT_TOGGLE_SCRIPT = (
 )
 
 
+_MGMT_WIN_SSP_SCRIPT = (
+  "import ctypes, select, socket, struct, sys, time\n"
+  "libc = ctypes.CDLL('libc.so.6', use_errno=True)\n"
+  "s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)\n"
+  "addr = struct.pack('<HHH', socket.AF_BLUETOOTH, 0xFFFF, 3)\n"
+  "if libc.bind(s.fileno(), addr, len(addr)) != 0:\n"
+  "  raise OSError(ctypes.get_errno(), 'mgmt bind failed')\n"
+  "def call(op, param=b''):\n"
+  "  s.send(struct.pack('<HHH', op, 0, len(param)) + param)\n"
+  "  dl = time.monotonic() + 2.0\n"
+  "  while time.monotonic() < dl:\n"
+  "    r, _, _ = select.select([s], [], [], 0.2)\n"
+  "    if not r:\n"
+  "      continue\n"
+  "    data = s.recv(2048)\n"
+  "    if len(data) < 9:\n"
+  "      continue\n"
+  "    ev, _idx, ev_len = struct.unpack_from('<HHH', data, 0)\n"
+  "    body = data[6:6+ev_len]\n"
+  "    if ev in (1, 2) and len(body) >= 3:\n"
+  "      cop, st = struct.unpack_from('<HB', body, 0)\n"
+  "      if cop == op:\n"
+  "        return st, body[3:]\n"
+  "  return -1, b''\n"
+  "try:\n"
+  "  st_i, body = call(0x0004)\n"
+  "  cur = struct.unpack_from('<II', body, 9)[1] if (st_i == 0 and len(body) >= 20) else 0\n"
+  "  cycled = False\n"
+  "  if (cur & 0x0001) and (cur & 0x0040) and not (cur & 0x0800):\n"
+  "    st_b, _ = call(0x0009, b'\\x01')\n"
+  "    st_c, _ = call(0x0007, b'\\x01')\n"
+  "    st_d, _ = call(0x000E, b'\\x01\\x04')\n"
+  "    ok = (st_b == 0 and st_c == 0 and st_d == 0)\n"
+  "    cur2 = cur\n"
+  "    st_i2, body2 = call(0x0004)\n"
+  "    if st_i2 == 0 and len(body2) >= 20:\n"
+  "      cur2 = struct.unpack_from('<II', body2, 9)[1]\n"
+  "    print(f'inplace cycled=0 cur=0x{cur2:08x} bond={st_b} conn={st_c} cls={st_d}')\n"
+  "    sys.exit(0 if ok else 1)\n"
+  "  cycled = True\n"
+  "  st_off, _ = call(0x0005, b'\\x00')\n"
+  "  st_ssp, _ = call(0x000B, b'\\x01')\n"
+  "  st_sc, _ = call(0x002D, b'\\x00')\n"
+  "  st_b, _ = call(0x0009, b'\\x01')\n"
+  "  st_on, _ = call(0x0005, b'\\x01')\n"
+  "  st_c, _ = call(0x0007, b'\\x01')\n"
+  "  st_d, _ = call(0x000E, b'\\x01\\x04')\n"
+  "  cur2 = 0\n"
+  "  st_i2, body2 = call(0x0004)\n"
+  "  if st_i2 == 0 and len(body2) >= 20:\n"
+  "    cur2 = struct.unpack_from('<II', body2, 9)[1]\n"
+  "  print(f'cycle cycled=1 cur=0x{cur2:08x} off={st_off} ssp={st_ssp} sc={st_sc} bond={st_b} on={st_on} conn={st_c} cls={st_d}')\n"
+  "  ok = (st_ssp == 0 and st_on == 0 and bool(cur2 & 0x0001) and bool(cur2 & 0x0040) and not (cur2 & 0x0800))\n"
+  "  sys.exit(0 if ok else 1)\n"
+  "finally:\n"
+  "  s.close()\n"
+)
+
+
+def _ensure_hci_windows_compat_ssp() -> bool:
+  """Configure Windows-PC-compatible SSP (SSP=1, SC=0, Bondable=1, Connectable=1, Class=0x000104)."""
+  if not os.path.exists("/sys/class/bluetooth/hci0"):
+    return False
+  try:
+    res = subprocess.run(
+      ["sudo", "-n", "timeout", "8", "python3", "-c", _MGMT_WIN_SSP_SCRIPT],
+      check=False, timeout=9, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    _prepare_hci_radio()
+    return res.returncode == 0
+  except Exception:
+    return False
+
+
 def _set_hci_ssp_mode(enabled: bool, disable_sc: bool = False) -> tuple[bool, bool]:
   """Toggle hci0 SSP mode (and SC when enabling). Returns (ok, used_power_cycle)."""
   if not os.path.exists("/sys/class/bluetooth/hci0"):
@@ -819,11 +893,15 @@ class _AsyncBluezClient:
     except Exception:
       pass
 
-  async def _ensure_agent(self) -> None:
+  async def _ensure_agent(self, force_refresh: bool = False) -> None:
     from jeepney import DBusAddress, new_method_call
     from jeepney.wrappers import unwrap_msg
-    if self._agent_registered:
+    if self._agent_registered and not force_refresh:
       return
+    if force_refresh and self._agent_registered:
+      with suppress(Exception):
+        await self._call("/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent", "o", (AGENT_PATH,))
+      self._agent_registered = False
     owner_msg = new_method_call(
       DBusAddress("/org/freedesktop/DBus", bus_name="org.freedesktop.DBus", interface="org.freedesktop.DBus"),
       "GetNameOwner", "s", ("org.bluez",),
@@ -995,6 +1073,7 @@ class _AsyncBluezClient:
       le_scan_paused = False
       ssp_disabled = False
       used_power_cycle = False
+      hid_connected = False
       bridge_used = False
       btmon_proc = None
       try:
@@ -1095,19 +1174,17 @@ class _AsyncBluezClient:
               await asyncio.sleep(0.2)
 
             if preserve_seeded and not connected:
-              # Disable SSP BEFORE Inquiry so any MGMT power-cycle never flushes the hot Clock offset.
+              # Configure Windows-PC-exact SSP BEFORE Inquiry so any MGMT power-cycle never flushes Clock offset.
               if is_switch_pro:
                 self.pair_state = {
                   "state": "preparing",
                   "address": norm,
-                  "message": "Switch Pro 무선 보안(SSP) 우회 준비 중...",
+                  "message": "Switch Pro 호환 SSP(General Bonding) 설정 중...",
                 }
-                ssp_ok, pc_used = _set_hci_ssp_mode(False, disable_sc=True)
-                if ssp_ok:
-                  ssp_disabled = True
-                used_power_cycle = used_power_cycle or pc_used
+                _ensure_hci_windows_compat_ssp()
                 await self._set_adapter_pairable(adapter_path, discoverable=False)
                 _prepare_hci_radio()
+                await self._ensure_agent(force_refresh=True)
 
               # Confirm fresh live Inquiry Response (hot clock_offset) without wiping seeded SDP.
               self.pair_state = {
@@ -1218,23 +1295,20 @@ class _AsyncBluezClient:
             hid_connected = False
             bridge_used = False
             if is_switch_pro:
-              # Zero-SDP, zero-premature-SSP direct L2CAP -> /dev/uhid connection for Switch Pro.
-              # Attempt 1: SSP=0 + BT_SECURITY_LOW (prevents Jieli 0x05D6 power-off on No Bonding 0x00).
-              if not ssp_disabled:
-                ssp_ok, pc_used = _set_hci_ssp_mode(False, disable_sc=True)
-                if ssp_ok:
-                  ssp_disabled = True
-                used_power_cycle = used_power_cycle or pc_used
-                await self._set_adapter_pairable(adapter_path, discoverable=False)
-                _prepare_hci_radio()
+              # Zero-SDP, zero-0xA2-output direct L2CAP -> /dev/uhid with Windows-PC-exact SSP
+              # (SSP=1, SC=0, Bondable=1, Connectable=1, Class=0x000104, DisplayYesNo, General Bonding 0x04).
+              _ensure_hci_windows_compat_ssp()
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              _prepare_hci_radio()
+              await self._ensure_agent(force_refresh=True)
 
               self.pair_state = {
-                "state": "connecting",
+                "state": "pairing",
                 "address": norm,
-                "message": "Switch Pro 직접 HID 연결 중 (SSP/SDP 우회 모드)...",
+                "message": "Switch Pro 보안 페어링(SSP General Bonding) 및 HID 연결 중...",
               }
-              proc = _start_uhid_bridge(norm, dev_name, sec_mode="low", switch_pro=True)
-              deadline_b = time.monotonic() + 7.5
+              proc = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
+              deadline_b = time.monotonic() + 12.0
               while time.monotonic() < deadline_b:
                 if proc.poll() is not None:
                   break
@@ -1246,34 +1320,10 @@ class _AsyncBluezClient:
                   break
                 await asyncio.sleep(0.2)
 
-              # Attempt 2: Automatic fallback ONLY if controller rejected unencrypted L2CAP (EACCES/ECONNREFUSED).
               if not hid_connected:
                 fail_st = bt_uhid_bridge.read_status(max_age_s=10.0) or {}
                 fail_errno = int(fail_st.get("errno", 0) or 0)
-                if fail_errno in (13, 111):
-                  self.pair_state = {
-                    "state": "pairing",
-                    "address": norm,
-                    "message": "보안 채널(SSP General Bonding)로 재연결 중...",
-                  }
-                  _set_hci_ssp_mode(True, disable_sc=True)
-                  ssp_disabled = False
-                  used_power_cycle = True
-                  await self._set_adapter_pairable(adapter_path, discoverable=False)
-                  _prepare_hci_radio()
-                  proc2 = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
-                  deadline_b2 = time.monotonic() + 9.0
-                  while time.monotonic() < deadline_b2:
-                    if proc2.poll() is not None:
-                      break
-                    uhid_st = _read_uhid_status()
-                    live_s = bt_gamepad.sample_once(cfg)
-                    if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
-                      hid_connected = True
-                      bridge_used = True
-                      break
-                    await asyncio.sleep(0.2)
-                elif fail_st.get("error"):
+                if fail_st.get("error"):
                   pair_exc = RuntimeError(f"L2CAP HID 연결 실패 (errno={fail_errno}): {fail_st.get('error')}")
             elif known_bredr and not paired:
               # Stage 1: BlueZ unbonded Connect (succeeds cleanly on compliant Classic HID pads).
@@ -1385,11 +1435,11 @@ class _AsyncBluezClient:
               props = await self._device_props(path)
               hid_connected = _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg))
 
-            # Final verification: wait briefly for /dev/input/eventX registration and UHID stability.
+            # Final verification: hold LE scan paused across 1.5s stability window & wait for /dev/input/eventX.
             input_info = {}
             if hid_connected:
               if bridge_used:
-                stab_deadline = time.monotonic() + 0.6
+                stab_deadline = time.monotonic() + 1.5
                 while time.monotonic() < stab_deadline:
                   uhid_chk = _read_uhid_status()
                   if not (uhid_chk and uhid_chk.get("connected")):
@@ -1456,7 +1506,8 @@ class _AsyncBluezClient:
             _set_hci_ssp_mode(True, disable_sc=True)
         if le_scan_paused:
           _set_le_passive_scan(True)
-        if btmon_proc is not None and btmon_proc.poll() is None:
+        # Keep btmon running until its 28s timeout when hid_connected succeeded so post-connect frames are captured.
+        if (not hid_connected) and btmon_proc is not None and btmon_proc.poll() is None:
           with suppress(Exception):
             btmon_proc.terminate()
         self._pairing_active = False
@@ -1497,15 +1548,16 @@ class _AsyncBluezClient:
           adapter_mac = str(_props(objects[adapters[0]][ADAPTER_IFACE]).get("Address", "")) if adapters else ""
           if adapter_mac:
             _ensure_switch_pro_sdp_seeded(adapter_mac, norm, dev_name)
-          ssp_ok, used_pc = _set_hci_ssp_mode(False, disable_sc=True)
+          _ensure_hci_windows_compat_ssp()
           if adapters:
             await self._set_adapter_pairable(adapters[0], discoverable=False)
           _prepare_hci_radio()
+          await self._ensure_agent(force_refresh=True)
           _set_le_passive_scan(False)
           connected_ok = False
           try:
-            proc = _start_uhid_bridge(norm, dev_name, sec_mode="low", switch_pro=True)
-            deadline_b = time.monotonic() + 7.5
+            proc = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
+            deadline_b = time.monotonic() + 12.0
             while time.monotonic() < deadline_b:
               if proc.poll() is not None:
                 break
@@ -1514,28 +1566,16 @@ class _AsyncBluezClient:
                 connected_ok = True
                 break
               await asyncio.sleep(0.2)
-            if not connected_ok:
-              fail_st = bt_uhid_bridge.read_status(max_age_s=10.0) or {}
-              if int(fail_st.get("errno", 0) or 0) in (13, 111):
-                _set_hci_ssp_mode(True, disable_sc=True)
-                used_pc = True
-                if adapters:
-                  await self._set_adapter_pairable(adapters[0], discoverable=False)
-                _prepare_hci_radio()
-                proc2 = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
-                deadline_b2 = time.monotonic() + 9.0
-                while time.monotonic() < deadline_b2:
-                  if proc2.poll() is not None:
-                    break
-                  uhid_st = _read_uhid_status()
-                  if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
-                    connected_ok = True
-                    break
-                  await asyncio.sleep(0.2)
+            if connected_ok:
+              stab_deadline = time.monotonic() + 1.5
+              while time.monotonic() < stab_deadline:
+                uhid_chk = _read_uhid_status()
+                if not (uhid_chk and uhid_chk.get("connected")):
+                  connected_ok = False
+                  break
+                await asyncio.sleep(0.15)
           finally:
             _set_le_passive_scan(True)
-            if ssp_ok and (not connected_ok or not used_pc):
-              _set_hci_ssp_mode(True, disable_sc=True)
           if not connected_ok:
             raise RuntimeError("Switch Pro 컨트롤러와 HID 채널을 연결하지 못했습니다.")
         else:
