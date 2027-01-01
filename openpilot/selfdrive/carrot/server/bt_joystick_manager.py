@@ -225,6 +225,103 @@ def _prepare_hci_radio() -> None:
       ["sudo", "-n", "timeout", "3", "hciconfig", "hci0", "pageto", "24000"],
       check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
     )
+  with suppress(Exception):
+    subprocess.run(
+      ["sudo", "-n", "timeout", "3", "hciconfig", "hci0", "class", "0x000104"],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+
+
+def _parse_hci_ssp_enabled(text: str) -> bool | None:
+  for line in str(text or "").splitlines():
+    low = line.strip().lower()
+    if "simple pairing mode:" in low:
+      if "enabled" in low:
+        return True
+      if "disabled" in low:
+        return False
+  return None
+
+
+def _read_hci_ssp_enabled() -> bool | None:
+  try:
+    res = subprocess.run(
+      ["hciconfig", "hci0", "sspmode"],
+      check=False, timeout=3, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    if res.returncode == 0:
+      return _parse_hci_ssp_enabled(res.stdout)
+  except Exception:
+    pass
+  return None
+
+
+_MGMT_TOGGLE_SCRIPT = (
+  "import ctypes, select, socket, struct, sys, time\n"
+  "want_ssp = int(sys.argv[1])\n"
+  "want_sc = int(sys.argv[2])\n"
+  "libc = ctypes.CDLL('libc.so.6', use_errno=True)\n"
+  "s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)\n"
+  "addr = struct.pack('<HHH', socket.AF_BLUETOOTH, 0xFFFF, 3)\n"
+  "if libc.bind(s.fileno(), addr, len(addr)) != 0:\n"
+  "  raise OSError(ctypes.get_errno(), 'mgmt bind failed')\n"
+  "def call(op, param=b''):\n"
+  "  s.send(struct.pack('<HHH', op, 0, len(param)) + param)\n"
+  "  dl = time.monotonic() + 2.0\n"
+  "  while time.monotonic() < dl:\n"
+  "    r, _, _ = select.select([s], [], [], 0.2)\n"
+  "    if not r:\n"
+  "      continue\n"
+  "    data = s.recv(2048)\n"
+  "    if len(data) < 9:\n"
+  "      continue\n"
+  "    ev, _idx, ev_len = struct.unpack_from('<HHH', data, 0)\n"
+  "    body = data[6:6+ev_len]\n"
+  "    if ev in (1, 2) and len(body) >= 3:\n"
+  "      cop, st = struct.unpack_from('<HB', body, 0)\n"
+  "      if cop == op:\n"
+  "        return st, body[3:]\n"
+  "  return -1, b''\n"
+  "try:\n"
+  "  st_off, _ = call(0x0005, b'\\x00')\n"
+  "  st_ssp, _ = call(0x000B, bytes([want_ssp]))\n"
+  "  st_sc = 0\n"
+  "  if want_ssp:\n"
+  "    st_sc, _ = call(0x002D, bytes([want_sc]))\n"
+  "  st_cls, _ = call(0x000E, b'\\x01\\x04')\n"
+  "  st_on, _ = call(0x0005, b'\\x01')\n"
+  "  print(f'off={st_off} ssp={st_ssp} sc={st_sc} cls={st_cls} on={st_on}')\n"
+  "  sys.exit(0 if (st_ssp == 0 and st_on == 0) else 1)\n"
+  "finally:\n"
+  "  s.close()\n"
+)
+
+
+def _set_hci_ssp_mode(enabled: bool, disable_sc: bool = False) -> tuple[bool, bool]:
+  """Toggle hci0 SSP mode (and SC when enabling). Returns (ok, used_power_cycle)."""
+  if not os.path.exists("/sys/class/bluetooth/hci0"):
+    return False, False
+  want = bool(enabled)
+  want_sc = 0 if disable_sc else 1
+  if not (want and disable_sc):
+    with suppress(Exception):
+      subprocess.run(
+        ["sudo", "-n", "timeout", "3", "hciconfig", "hci0", "sspmode", "1" if want else "0"],
+        check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+      )
+    if _read_hci_ssp_enabled() is want:
+      return True, False
+
+  try:
+    res = subprocess.run(
+      ["sudo", "-n", "timeout", "8", "python3", "-c", _MGMT_TOGGLE_SCRIPT, "1" if want else "0", str(want_sc)],
+      check=False, timeout=9, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    ok = (res.returncode == 0) and (_read_hci_ssp_enabled() is want)
+    _prepare_hci_radio()
+    return ok, True
+  except Exception:
+    return False, True
 
 
 def _acquire_b1_discovery_pause(lock_path: str = PAIRING_LOCK_PATH, discovery_path: str = B1_DISCOVERY_PATH) -> dict:
@@ -334,7 +431,7 @@ def _stop_uhid_bridge(mac: str | None = None) -> None:
     bt_uhid_bridge.stop_existing_bridge()
 
 
-def _start_uhid_bridge(mac: str, name: str) -> subprocess.Popen:
+def _start_uhid_bridge(mac: str, name: str, sec_mode: str = "auto", switch_pro: bool = False) -> subprocess.Popen:
   _stop_uhid_bridge()
   log_file = open("/tmp/carrot_bt_uhid.log", "w", encoding="utf-8")
   try:
@@ -342,8 +439,15 @@ def _start_uhid_bridge(mac: str, name: str) -> subprocess.Popen:
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
     if "PYTHONPATH" not in env or repo_root not in env["PYTHONPATH"]:
       env["PYTHONPATH"] = f"{repo_root}:{env.get('PYTHONPATH', '')}".strip(":")
+    cmd = [
+      sys.executable, "-m", "openpilot.tools.joystick.bt_uhid_bridge",
+      "--mac", mac, "--name", name or "Pro Controller",
+      "--sec-mode", str(sec_mode or "auto"),
+    ]
+    if switch_pro:
+      cmd.append("--switch-pro")
     return subprocess.Popen(
-      [sys.executable, "-m", "openpilot.tools.joystick.bt_uhid_bridge", "--mac", mac, "--name", name or "Pro Controller"],
+      cmd,
       stdin=subprocess.DEVNULL,
       stdout=log_file,
       stderr=subprocess.STDOUT,
@@ -726,7 +830,7 @@ class _AsyncBluezClient:
     )
     self._owner = unwrap_msg(await asyncio.wait_for(self._router.send_and_get_reply(owner_msg), 5))[0]
     try:
-      await self._call("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", (AGENT_PATH, "NoInputNoOutput"))
+      await self._call("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", (AGENT_PATH, "DisplayYesNo"))
     except Exception as exc:
       if "AlreadyExists" not in str(exc):
         raise
@@ -889,6 +993,9 @@ class _AsyncBluezClient:
       self._pairing_active = True
       adapter_path = None
       le_scan_paused = False
+      ssp_disabled = False
+      used_power_cycle = False
+      bridge_used = False
       btmon_proc = None
       try:
         with suppress(Exception):
@@ -988,24 +1095,29 @@ class _AsyncBluezClient:
               await asyncio.sleep(0.2)
 
             if preserve_seeded and not connected:
+              # Disable SSP BEFORE Inquiry so any MGMT power-cycle never flushes the hot Clock offset.
+              if is_switch_pro:
+                self.pair_state = {
+                  "state": "preparing",
+                  "address": norm,
+                  "message": "Switch Pro 무선 보안(SSP) 우회 준비 중...",
+                }
+                ssp_ok, pc_used = _set_hci_ssp_mode(False, disable_sc=True)
+                if ssp_ok:
+                  ssp_disabled = True
+                used_power_cycle = used_power_cycle or pc_used
+                await self._set_adapter_pairable(adapter_path, discoverable=False)
+                _prepare_hci_radio()
+
               # Confirm fresh live Inquiry Response (hot clock_offset) without wiping seeded SDP.
               self.pair_state = {
                 "state": "preparing",
                 "address": norm,
                 "message": "컨트롤러 신호 탐색 중... 상단 SYNC 버튼을 LED가 좌우로 흐를 때까지 길게 눌러주세요.",
               }
+              await self.stop_scan(drain_s=0.15, clear_filter=True)
               await self._set_adapter_pairable(adapter_path, discoverable=False)
-              with suppress(Exception):
-                await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
-              await asyncio.sleep(0.15)
-              with suppress(Exception):
-                await self._call(
-                  adapter_path,
-                  ADAPTER_IFACE,
-                  "SetDiscoveryFilter",
-                  "a{sv}",
-                  ({"Transport": ("s", "bredr"), "DuplicateData": ("b", True)},),
-                )
+              # Call StartDiscovery WITHOUT SetDiscoveryFilter to avoid BlueZ's 1ms Inquiry cache wipe.
               with suppress(Exception):
                 await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
 
@@ -1019,8 +1131,9 @@ class _AsyncBluezClient:
                   break
                 await asyncio.sleep(0.2)
 
-              await self.stop_scan(drain_s=0.15, clear_filter=False)
-              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
+              await asyncio.sleep(0.08)
               if not found_fresh:
                 raise RuntimeError(
                   "컨트롤러 신호가 감지되지 않습니다. 컨트롤러 상단 SYNC(페어링) 버튼을 "
@@ -1105,53 +1218,63 @@ class _AsyncBluezClient:
             hid_connected = False
             bridge_used = False
             if is_switch_pro:
-              # Zero-SDP connection path for Switch Pro (NEVER call Device1.Connect or Device1.Pair!).
-              # Attempt 1: ConnectProfile(HID) with pre-seeded SDP cache (zero radio SDP!).
+              # Zero-SDP, zero-premature-SSP direct L2CAP -> /dev/uhid connection for Switch Pro.
+              # Attempt 1: SSP=0 + BT_SECURITY_LOW (prevents Jieli 0x05D6 power-off on No Bonding 0x00).
+              if not ssp_disabled:
+                ssp_ok, pc_used = _set_hci_ssp_mode(False, disable_sc=True)
+                if ssp_ok:
+                  ssp_disabled = True
+                used_power_cycle = used_power_cycle or pc_used
+                await self._set_adapter_pairable(adapter_path, discoverable=False)
+                _prepare_hci_radio()
+
               self.pair_state = {
                 "state": "connecting",
                 "address": norm,
-                "message": "Switch Pro HID 연결 중 (SDP 우회 모드)...",
+                "message": "Switch Pro 직접 HID 연결 중 (SSP/SDP 우회 모드)...",
               }
-              call_ok = False
-              try:
-                await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=9.0)
-                call_ok = True
-              except Exception as exc:
-                if "AlreadyConnected" in str(exc):
-                  call_ok = True
-                else:
-                  pair_exc = exc
-              if call_ok:
-                wait_ev = time.monotonic() + 1.5
-                while time.monotonic() < wait_ev:
-                  live_s = bt_gamepad.sample_once(cfg)
-                  if live_s.get("connected"):
-                    hid_connected = True
-                    break
-                  await asyncio.sleep(0.2)
-              if not hid_connected:
-                props = await self._device_props(path)
-                hid_connected = _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg))
+              proc = _start_uhid_bridge(norm, dev_name, sec_mode="low", switch_pro=True)
+              deadline_b = time.monotonic() + 7.5
+              while time.monotonic() < deadline_b:
+                if proc.poll() is not None:
+                  break
+                uhid_st = _read_uhid_status()
+                live_s = bt_gamepad.sample_once(cfg)
+                if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
+                  hid_connected = True
+                  bridge_used = True
+                  break
+                await asyncio.sleep(0.2)
 
-              # Attempt 2: Direct L2CAP (PSM 0x11/0x13) -> /dev/uhid bridge (zero radio SDP, MEDIUM then LOW).
+              # Attempt 2: Automatic fallback ONLY if controller rejected unencrypted L2CAP (EACCES/ECONNREFUSED).
               if not hid_connected:
-                self.pair_state = {
-                  "state": "connecting",
-                  "address": norm,
-                  "message": "직접 HID 채널(L2CAP→UHID) 연결 중...",
-                }
-                proc = _start_uhid_bridge(norm, dev_name)
-                deadline_b = time.monotonic() + 10.0
-                while time.monotonic() < deadline_b:
-                  if proc.poll() is not None:
-                    break
-                  uhid_st = _read_uhid_status()
-                  live_s = bt_gamepad.sample_once(cfg)
-                  if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
-                    hid_connected = True
-                    bridge_used = True
-                    break
-                  await asyncio.sleep(0.25)
+                fail_st = bt_uhid_bridge.read_status(max_age_s=10.0) or {}
+                fail_errno = int(fail_st.get("errno", 0) or 0)
+                if fail_errno in (13, 111):
+                  self.pair_state = {
+                    "state": "pairing",
+                    "address": norm,
+                    "message": "보안 채널(SSP General Bonding)로 재연결 중...",
+                  }
+                  _set_hci_ssp_mode(True, disable_sc=True)
+                  ssp_disabled = False
+                  used_power_cycle = True
+                  await self._set_adapter_pairable(adapter_path, discoverable=False)
+                  _prepare_hci_radio()
+                  proc2 = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
+                  deadline_b2 = time.monotonic() + 9.0
+                  while time.monotonic() < deadline_b2:
+                    if proc2.poll() is not None:
+                      break
+                    uhid_st = _read_uhid_status()
+                    live_s = bt_gamepad.sample_once(cfg)
+                    if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
+                      hid_connected = True
+                      bridge_used = True
+                      break
+                    await asyncio.sleep(0.2)
+                elif fail_st.get("error"):
+                  pair_exc = RuntimeError(f"L2CAP HID 연결 실패 (errno={fail_errno}): {fail_st.get('error')}")
             elif known_bredr and not paired:
               # Stage 1: BlueZ unbonded Connect (succeeds cleanly on compliant Classic HID pads).
               self.pair_state = {
@@ -1317,6 +1440,9 @@ class _AsyncBluezClient:
         if adapter_path:
           with suppress(Exception):
             await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
+        if ssp_disabled and (not bridge_used or not used_power_cycle):
+          with suppress(Exception):
+            _set_hci_ssp_mode(True, disable_sc=True)
         if le_scan_paused:
           _set_le_passive_scan(True)
         if btmon_proc is not None and btmon_proc.poll() is None:
@@ -1338,6 +1464,8 @@ class _AsyncBluezClient:
       path = await self._locate(norm)
       adapter_path = path.rsplit("/", 1)[0]
       await self._call(adapter_path, ADAPTER_IFACE, "RemoveDevice", "o", (path,))
+      if _read_hci_ssp_enabled() is False:
+        _set_hci_ssp_mode(True, disable_sc=True)
     elif action == "connect":
       with _pause_b1_discovery():
         _ensure_radio_powered()
@@ -1345,40 +1473,83 @@ class _AsyncBluezClient:
         if restarted:
           await self._reset_router()
         objects = await self._objects()
-        for adapter_path, ifaces in objects.items():
-          if ADAPTER_IFACE in ifaces:
-            await self._set_adapter_pairable(adapter_path, discoverable=False)
+        adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
+        for adapter_path in adapters:
+          await self._set_adapter_pairable(adapter_path, discoverable=False)
         _prepare_hci_radio()
         await self.stop_scan(drain_s=0.25)
         path = await self._locate(norm)
         props = await self._device_props(path)
         dev_name = str(props.get("Name") or props.get("Alias") or "Pro Controller")
         cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
-        call_ok = False
-        try:
-          if _is_switch_pro_device(props, norm, dev_name):
-            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=10.0)
-          else:
-            await self._call(path, DEVICE_IFACE, "Connect", timeout=12.0)
-          call_ok = True
-        except Exception as exc:
-          if "AlreadyConnected" in str(exc):
-            call_ok = True
-        props = await self._device_props(path)
-        if not _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg)):
-          proc = _start_uhid_bridge(norm, dev_name)
-          deadline_b = time.monotonic() + 8.0
+        if _is_switch_pro_device(props, norm, dev_name):
+          adapter_mac = str(_props(objects[adapters[0]][ADAPTER_IFACE]).get("Address", "")) if adapters else ""
+          if adapter_mac:
+            _ensure_switch_pro_sdp_seeded(adapter_mac, norm, dev_name)
+          ssp_ok, used_pc = _set_hci_ssp_mode(False, disable_sc=True)
+          if adapters:
+            await self._set_adapter_pairable(adapters[0], discoverable=False)
+          _prepare_hci_radio()
+          _set_le_passive_scan(False)
           connected_ok = False
-          while time.monotonic() < deadline_b:
-            if proc.poll() is not None:
-              break
-            uhid_st = _read_uhid_status()
-            if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
-              connected_ok = True
-              break
-            await asyncio.sleep(0.25)
+          try:
+            proc = _start_uhid_bridge(norm, dev_name, sec_mode="low", switch_pro=True)
+            deadline_b = time.monotonic() + 7.5
+            while time.monotonic() < deadline_b:
+              if proc.poll() is not None:
+                break
+              uhid_st = _read_uhid_status()
+              if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
+                connected_ok = True
+                break
+              await asyncio.sleep(0.2)
+            if not connected_ok:
+              fail_st = bt_uhid_bridge.read_status(max_age_s=10.0) or {}
+              if int(fail_st.get("errno", 0) or 0) in (13, 111):
+                _set_hci_ssp_mode(True, disable_sc=True)
+                used_pc = True
+                if adapters:
+                  await self._set_adapter_pairable(adapters[0], discoverable=False)
+                _prepare_hci_radio()
+                proc2 = _start_uhid_bridge(norm, dev_name, sec_mode="medium", switch_pro=True)
+                deadline_b2 = time.monotonic() + 9.0
+                while time.monotonic() < deadline_b2:
+                  if proc2.poll() is not None:
+                    break
+                  uhid_st = _read_uhid_status()
+                  if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
+                    connected_ok = True
+                    break
+                  await asyncio.sleep(0.2)
+          finally:
+            _set_le_passive_scan(True)
+            if ssp_ok and (not connected_ok or not used_pc):
+              _set_hci_ssp_mode(True, disable_sc=True)
           if not connected_ok:
-            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
+            raise RuntimeError("Switch Pro 컨트롤러와 HID 채널을 연결하지 못했습니다.")
+        else:
+          call_ok = False
+          try:
+            await self._call(path, DEVICE_IFACE, "Connect", timeout=12.0)
+            call_ok = True
+          except Exception as exc:
+            if "AlreadyConnected" in str(exc):
+              call_ok = True
+          props = await self._device_props(path)
+          if not _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg)):
+            proc = _start_uhid_bridge(norm, dev_name)
+            deadline_b = time.monotonic() + 8.0
+            connected_ok = False
+            while time.monotonic() < deadline_b:
+              if proc.poll() is not None:
+                break
+              uhid_st = _read_uhid_status()
+              if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
+                connected_ok = True
+                break
+              await asyncio.sleep(0.25)
+            if not connected_ok:
+              await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
         with suppress(Exception):
           await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
     else:
@@ -1386,6 +1557,8 @@ class _AsyncBluezClient:
       with suppress(Exception):
         path = await self._locate(norm)
         await self._call(path, DEVICE_IFACE, "Disconnect", timeout=15.0)
+      if _read_hci_ssp_enabled() is False:
+        _set_hci_ssp_mode(True, disable_sc=True)
 
 
 class BtJoystickManager:

@@ -448,4 +448,64 @@ def test_is_hid_profile_connected_rejects_bare_dying_acl():
   assert len(bytes.fromhex(ub.SWITCH_PRO_SDP_RECORD_00010000)) == 384
   assert len(bytes.fromhex(ub.SWITCH_PRO_SDP_RECORD_00010001)) == 143
   assert mgr._is_switch_pro_device({}, "98:B6:E9:FD:32:D1") is True
+
+
+def test_switch_pro_uhid_handshake_and_0x30_translation():
+  import struct
+  from openpilot.selfdrive.carrot.server import bt_joystick_manager as mgr
+  from openpilot.tools.joystick import bt_uhid_bridge as ub
+
+  # 50-byte Switch Pro Bluetooth HID_Interrupt (0xA2) Output Report 0x01 for Player 1 LED
+  led_pkt = ub.build_switch_subcmd_output_report(0, 0x30, 0x01)
+  assert len(led_pkt) == 50
+  assert led_pkt[0:3] == bytes([0xA2, 0x01, 0x00])
+  assert led_pkt[11:13] == bytes([0x30, 0x01])
+  assert led_pkt[13:] == bytes(37)
+
+  # Security mode order: auto and low MUST try BT_SECURITY_LOW (1) first
+  assert ub._sec_levels_for_mode("auto") == (ub.BT_SECURITY_LOW, ub.BT_SECURITY_MEDIUM)
+  assert ub._sec_levels_for_mode("low") == (ub.BT_SECURITY_LOW,)
+  assert ub._sec_levels_for_mode("medium") == (ub.BT_SECURITY_MEDIUM,)
+
+  # 0x3F passthrough
+  assert ub.translate_switch_input_to_0x3f(ub.NEUTRAL_0X3F_REPORT) == ub.NEUTRAL_0X3F_REPORT
+  assert len(ub.NEUTRAL_0X3F_REPORT) == 12
+
+  # 0x30 neutral report (lx=ly=rx=ry=2048 -> 32768, hat=0x08, btns=0)
+  def pack_12bit(x, y):
+    return bytes([x & 0xFF, ((x >> 8) & 0x0F) | ((y & 0x0F) << 4), (y >> 4) & 0xFF])
+
+  rep30_neutral = bytes([0x30, 0x00, 0x80, 0x00, 0x00, 0x00]) + pack_12bit(2048, 2048) + pack_12bit(2048, 2048) + bytes(37)
+  out_n = ub.translate_switch_input_to_0x3f(rep30_neutral)
+  assert out_n is not None and len(out_n) == 12
+  rid, btns, hat, lx16, ly16, rx16, ry16 = struct.unpack("<BHBHHHH", out_n)
+  assert rid == 0x3F
+  assert btns == 0
+  assert hat == 0x08
+  assert lx16 == 32768 and rx16 == 32768
+  assert ly16 == (4095 - 2048) * 16 and ry16 == (4095 - 2048) * 16
+
+  # 0x30 active: L(deadman r5&0x40), ZL(brake r5&0x80), ZR(gas r3&0x80), Plus(engage r4&0x02), A(cancel r3&0x08), Up(r5&0x02)
+  rep30_act = bytes([0x30, 0x01, 0x80, 0x88, 0x02, 0xC2]) + pack_12bit(0, 4095) + pack_12bit(4095, 0) + bytes(37)
+  out_a = ub.translate_switch_input_to_0x3f(rep30_act)
+  assert out_a is not None
+  rid, btns, hat, lx16, ly16, rx16, ry16 = struct.unpack("<BHBHHHH", out_a)
+  assert rid == 0x3F
+  assert btns & (1 << 1)   # A / cancel -> BTN_EAST
+  assert btns & (1 << 4)   # L / deadman -> BTN_WEST
+  assert btns & (1 << 6)   # ZL / brake -> BTN_TL
+  assert btns & (1 << 7)   # ZR / gas -> BTN_TR
+  assert btns & (1 << 9)   # Plus / engage -> BTN_TR2
+  assert hat == 0          # Up
+  assert (lx16, ly16, rx16, ry16) == (0, 0, 65520, 65520)
+
+  # 0x21 subcommand ACK report also translates cleanly
+  rep21 = bytes([0x21]) + rep30_neutral[1:]
+  out_21 = ub.translate_switch_input_to_0x3f(rep21)
+  assert out_21 == out_n
+
+  # SSP status parser
+  assert mgr._parse_hci_ssp_enabled("\tSimple Pairing mode: Enabled\n") is True
+  assert mgr._parse_hci_ssp_enabled("\tSimple Pairing mode: Disabled\n") is False
+  assert mgr._parse_hci_ssp_enabled("unrelated output\n") is None
   assert mgr._is_switch_pro_device({"Name": "Xbox Wireless Controller"}, "AA:BB:CC:11:22:33") is False

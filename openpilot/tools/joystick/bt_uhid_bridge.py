@@ -33,6 +33,7 @@ SWITCH_PRO_057E_2009_RDESC = bytes.fromhex(
   "017508953091028510091075089530910285110911750895309102851209127508"
   "95309102C0"
 )
+NEUTRAL_0X3F_REPORT = bytes.fromhex("3F0000080080008000800080")
 # Exact SDP records captured from Windows BTHPORT registry for 98:B6:E9:FD:32:D1
 # Used to pre-seed BlueZ so bluetoothd never sends multi-record SDP UUID=0x0100 (crashes Jieli 0x05D6 at tid 5).
 SWITCH_PRO_SDP_RECORD_00010000 = (
@@ -152,6 +153,89 @@ def build_uhid_set_report_reply(req_id: int, err: int = 0) -> bytes:
   return struct.pack("<IIH", UHID_SET_REPORT_REPLY, int(req_id), int(err))
 
 
+def build_switch_subcmd_output_report(packet_num: int, subcmd: int, arg: int) -> bytes:
+  """Build a 50-byte Bluetooth HID_Interrupt (0xA2) Output Report 0x01 for Switch Pro."""
+  return bytes([
+    0xA2, 0x01, packet_num & 0x0F,
+    0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40,
+    subcmd & 0xFF, arg & 0xFF,
+  ]) + bytes(37)
+
+
+_SWITCH_HAT_MAP = {
+  (True, False, False, False): 0,   # Up
+  (True, True, False, False): 1,    # Up-Right
+  (False, True, False, False): 2,   # Right
+  (False, True, True, False): 3,    # Down-Right
+  (False, False, True, False): 4,   # Down
+  (False, False, True, True): 5,    # Down-Left
+  (False, False, False, True): 6,   # Left
+  (True, False, False, True): 7,    # Up-Left
+}
+
+
+def _clamp_u16(val: int) -> int:
+  return 0 if val < 0 else (65535 if val > 65535 else val)
+
+
+def translate_switch_input_to_0x3f(report: bytes) -> bytes | None:
+  """Translate Switch Pro 0x30/0x21 full reports or 0x3F reports into 12-byte 0x3F."""
+  if not report or len(report) < 12:
+    return None
+  rid = report[0]
+  if rid == 0x3F:
+    return bytes(report[:12])
+  if rid not in (0x30, 0x21):
+    return None
+
+  r3, r4, r5 = report[3], report[4], report[5]
+  btns = 0
+  if r3 & 0x04:
+    btns |= (1 << 0)   # B
+  if r3 & 0x08:
+    btns |= (1 << 1)   # A
+  if r3 & 0x01:
+    btns |= (1 << 2)   # Y
+  if r3 & 0x02:
+    btns |= (1 << 3)   # X
+  if r5 & 0x40:
+    btns |= (1 << 4)   # L / deadman
+  if r3 & 0x40:
+    btns |= (1 << 5)   # R
+  if r5 & 0x80:
+    btns |= (1 << 6)   # ZL / brake
+  if r3 & 0x80:
+    btns |= (1 << 7)   # ZR / gas
+  if r4 & 0x01:
+    btns |= (1 << 8)   # Minus
+  if r4 & 0x02:
+    btns |= (1 << 9)   # Plus / engage
+  if r4 & 0x08:
+    btns |= (1 << 10)  # LStick
+  if r4 & 0x04:
+    btns |= (1 << 11)  # RStick
+  if r4 & 0x10:
+    btns |= (1 << 12)  # Home
+  if r4 & 0x20:
+    btns |= (1 << 13)  # Capture
+
+  hat = _SWITCH_HAT_MAP.get(
+    (bool(r5 & 0x02), bool(r5 & 0x04), bool(r5 & 0x01), bool(r5 & 0x08)),
+    0x08,
+  )
+
+  lx = report[6] | ((report[7] & 0x0F) << 8)
+  ly = (report[7] >> 4) | (report[8] << 4)
+  rx = report[9] | ((report[10] & 0x0F) << 8)
+  ry = (report[10] >> 4) | (report[11] << 4)
+
+  lx16 = _clamp_u16(lx * 16)
+  ly16 = _clamp_u16((4095 - ly) * 16)
+  rx16 = _clamp_u16(rx * 16)
+  ry16 = _clamp_u16((4095 - ry) * 16)
+  return struct.pack("<BH BHHHH", 0x3F, btns, hat, lx16, ly16, rx16, ry16)
+
+
 def ensure_uhid_access() -> None:
   if os.access(UHID_PATH, os.R_OK | os.W_OK):
     return
@@ -225,7 +309,14 @@ def _connect_l2cap_pair(mac: str, sec_level: int, timeout_s: float = 8.0) -> tup
     raise
 
 
-def _publish_status(mac: str, name: str, sec_level: int, connected: bool, error: str = "") -> None:
+def _publish_status(
+  mac: str,
+  name: str,
+  sec_level: int,
+  connected: bool,
+  error: str = "",
+  err_no: int = 0,
+) -> None:
   _write_json_atomic(UHID_STATUS_PATH, {
     "connected": bool(connected),
     "address": mac,
@@ -234,7 +325,17 @@ def _publish_status(mac: str, name: str, sec_level: int, connected: bool, error:
     "pid": os.getpid(),
     "monotonic": time.monotonic(),
     "error": error,
+    "errno": int(err_no or 0),
   })
+
+
+def _sec_levels_for_mode(sec_mode: str) -> tuple[int, ...]:
+  mode = str(sec_mode or "auto").strip().lower()
+  if mode == "low":
+    return (BT_SECURITY_LOW,)
+  if mode == "medium":
+    return (BT_SECURITY_MEDIUM,)
+  return (BT_SECURITY_LOW, BT_SECURITY_MEDIUM)
 
 
 def connect_and_serve(
@@ -243,6 +344,8 @@ def connect_and_serve(
   vendor: int = 0x057E,
   product: int = 0x2009,
   rdesc: bytes = SWITCH_PRO_057E_2009_RDESC,
+  sec_mode: str = "auto",
+  switch_pro: bool = False,
 ) -> int:
   global _STOP_REQUESTED
   _STOP_REQUESTED = False
@@ -250,6 +353,7 @@ def connect_and_serve(
   signal.signal(signal.SIGINT, _handle_stop)
 
   mac_norm = str(mac or "").strip().upper()
+  is_switch = bool(switch_pro or int(vendor) == 0x057E)
   stop_existing_bridge()
   with open(UHID_PID_PATH, "w", encoding="utf-8") as f:
     f.write(f"{os.getpid()}\n")
@@ -258,11 +362,13 @@ def connect_and_serve(
   intr = None
   uhid_fd = -1
   used_sec = 0
+  connect_failed = False
   try:
     ensure_uhid_access()
-    _publish_status(mac_norm, name, 0, False, "connecting L2CAP HID")
+    _publish_status(mac_norm, name, 0, False, "connecting L2CAP HID", 0)
     last_exc = None
-    for sec_level in (BT_SECURITY_MEDIUM, BT_SECURITY_LOW):
+    last_errno = 0
+    for sec_level in _sec_levels_for_mode(sec_mode):
       try:
         print(f"[bt_uhid] connecting L2CAP {mac_norm} (sec_level={sec_level})...", flush=True)
         ctrl, intr = _connect_l2cap_pair(mac_norm, sec_level, timeout_s=8.0)
@@ -271,19 +377,39 @@ def connect_and_serve(
         break
       except OSError as exc:
         last_exc = exc
-        print(f"[bt_uhid] sec_level={sec_level} failed: {exc}", flush=True)
+        last_errno = int(getattr(exc, "errno", 0) or 0)
+        print(f"[bt_uhid] sec_level={sec_level} failed (errno={last_errno}): {exc}", flush=True)
         time.sleep(0.25)
 
     if ctrl is None or intr is None:
-      _publish_status(mac_norm, name, 0, False, str(last_exc or "L2CAP connect failed"))
+      connect_failed = True
+      _publish_status(mac_norm, name, 0, False, str(last_exc or "L2CAP connect failed"), last_errno)
       return 1
+
+    # Switch Pro Player-1 LED lock & simple HID mode (0x3F) so controller stays awake.
+    if is_switch:
+      for pkt_num, subcmd, arg, label in (
+        (0, 0x30, 0x01, "SET_PLAYER_LIGHTS=1"),
+        (1, 0x03, 0x3F, "SET_INPUT_REPORT_MODE=0x3F"),
+        (2, 0x30, 0x01, "SET_PLAYER_LIGHTS=1 (confirm)"),
+      ):
+        with suppress(OSError):
+          intr.send(build_switch_subcmd_output_report(pkt_num, subcmd, arg))
+          print(f"[bt_uhid] sent Switch subcmd {label}", flush=True)
+        time.sleep(0.04)
 
     uhid_fd = os.open(UHID_PATH, os.O_RDWR | os.O_NONBLOCK)
     os.write(uhid_fd, build_uhid_create2(name, mac_norm, rdesc, vendor=vendor, product=product))
     print(f"[bt_uhid] /dev/uhid device created for {name} ({mac_norm})", flush=True)
+    if is_switch:
+      for _ in range(2):
+        time.sleep(0.04)
+        with suppress(BlockingIOError, OSError):
+          os.write(uhid_fd, build_uhid_input2(NEUTRAL_0X3F_REPORT))
 
     last_hb = 0.0
     in_reports = 0
+    seen_ack = False
     while not _STOP_REQUESTED:
       now = time.monotonic()
       if now - last_hb >= 0.5:
@@ -308,11 +434,22 @@ def connect_and_serve(
             print("[bt_uhid] intr closed by peer", flush=True)
             break
           if pkt[0] == 0xA1 and len(pkt) > 1:
+            raw_rep = pkt[1:]
+            if raw_rep[0] == 0x21 and not seen_ack:
+              seen_ack = True
+              sub_ack = raw_rep[14] if len(raw_rep) > 14 else -1
+              print(f"[bt_uhid] Switch 0x21 subcmd ACK (len={len(raw_rep)}, subcmd=0x{sub_ack:02X})", flush=True)
+            out_rep = translate_switch_input_to_0x3f(raw_rep) if is_switch else raw_rep
+            if out_rep is None:
+              out_rep = raw_rep
             with suppress(BlockingIOError, OSError):
-              os.write(uhid_fd, build_uhid_input2(pkt[1:]))
+              os.write(uhid_fd, build_uhid_input2(out_rep))
               in_reports += 1
               if in_reports == 1:
-                print(f"[bt_uhid] first HID input report ({len(pkt) - 1} bytes, id=0x{pkt[1]:02X})", flush=True)
+                print(
+                  f"[bt_uhid] first HID input report (raw_len={len(raw_rep)}, raw_id=0x{raw_rep[0]:02X}, out_id=0x{out_rep[0]:02X})",
+                  flush=True,
+                )
 
       if ctrl in readable:
         try:
@@ -366,7 +503,8 @@ def connect_and_serve(
       if sock is not None:
         with suppress(OSError):
           sock.close()
-    _unlink_quiet(UHID_STATUS_PATH)
+    if not connect_failed:
+      _unlink_quiet(UHID_STATUS_PATH)
     _unlink_quiet(UHID_PID_PATH)
 
 
@@ -378,7 +516,6 @@ def run_self_test() -> int:
   uhid_fd = os.open(UHID_PATH, os.O_RDWR | os.O_NONBLOCK)
   try:
     os.write(uhid_fd, build_uhid_create2("Pro Controller", dummy_mac, SWITCH_PRO_057E_2009_RDESC, 0x057E, 0x2009))
-    neutral_report = bytes.fromhex("3F0000080080008000800080")
     cfg = {**bt_gamepad.DEFAULT_CONFIG, "preferred_mac": dummy_mac}
     sample = {}
     reader = bt_gamepad.UniversalGamepad()
@@ -386,9 +523,13 @@ def run_self_test() -> int:
       deadline = time.monotonic() + 1.5
       while time.monotonic() < deadline:
         with suppress(OSError):
-          os.write(uhid_fd, build_uhid_input2(neutral_report))
+          os.write(uhid_fd, build_uhid_input2(NEUTRAL_0X3F_REPORT))
         sample = reader.read(cfg)
         if sample.get("connected"):
+          with suppress(OSError):
+            os.write(uhid_fd, build_uhid_input2(NEUTRAL_0X3F_REPORT))
+          time.sleep(0.03)
+          sample = reader.read(cfg)
           break
         time.sleep(0.1)
     finally:
@@ -415,6 +556,8 @@ def main(argv=None) -> int:
   parser = argparse.ArgumentParser(description="Direct L2CAP -> /dev/uhid bridge for Switch Pro gamepads")
   parser.add_argument("--mac", default="", help="Target Bluetooth MAC address")
   parser.add_argument("--name", default="Pro Controller", help="Device name")
+  parser.add_argument("--sec-mode", choices=("auto", "low", "medium"), default="auto", help="L2CAP security level order")
+  parser.add_argument("--switch-pro", action="store_true", help="Enable Switch Pro LED/report handshake & 0x30->0x3F translation")
   parser.add_argument("--stop", action="store_true", help="Stop any running bridge")
   parser.add_argument("--self-test", action="store_true", help="Verify /dev/uhid descriptor and bt_gamepad parsing")
   args = parser.parse_args(argv)
@@ -426,7 +569,7 @@ def main(argv=None) -> int:
     return run_self_test()
   if not args.mac:
     parser.error("--mac is required")
-  return connect_and_serve(args.mac, name=args.name)
+  return connect_and_serve(args.mac, name=args.name, sec_mode=args.sec_mode, switch_pro=args.switch_pro)
 
 
 if __name__ == "__main__":
