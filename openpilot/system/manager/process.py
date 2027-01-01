@@ -181,6 +181,7 @@ class PythonProcess(ManagerProcess):
     self.should_run = should_run
     self.enabled = enabled
     self.sigkill = sigkill
+    self.spawn = spawn
     self.launcher = launcher
     self.process_factory = get_context('spawn').Process if spawn else Process
     self.restart_if_crash = restart_if_crash

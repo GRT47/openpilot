@@ -50,11 +50,16 @@ def main():
   radar_track_flip = Params().get_bool('RadarTrackFlip')
   batches = RadarCanBatches()
   diagnostics = RuntimeDiagnostics('radarcan', cloudlog.event)
+  replay = 'REPLAY' in os.environ
+  if not replay:
+    # Discard packets queued while waiting for CarParams and building DBC parsers
+    # so the first live iteration does not emit a stale processingTimeout canError.
+    messaging.drain_sock_raw(can_sock)
+    messaging.drain_sock_raw(state_sock)
   last_input_ns = time.monotonic_ns()
   last_can_input_ns = last_input_ns
   last_error_publish_ns = 0
   needs_reset = False
-  replay = 'REPLAY' in os.environ
   replay_ns = last_input_ns
   bosch_replay_ns = 0
 

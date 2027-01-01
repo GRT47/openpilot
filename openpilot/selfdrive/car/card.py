@@ -43,6 +43,22 @@ REPLAY = "REPLAY" in os.environ
 XIAOGE_LANE_ERROR_LOG_INTERVAL_NS = 5_000_000_000
 XIAOGE_SOURCE_HEARTBEAT_NS = 1_000_000_000
 OEM_LANE_TYPE_TIMEOUT_NS = 500_000_000
+RADAR_INIT_READY_SERVICES = (
+  'pandaStates', 'carControl', 'longitudinalPlan', 'modelV2',
+  'liveParameters', 'livePose', 'selfdriveState',
+)
+
+
+def radar_tracks_need_car_init(CP: car.CarParams, enable_radar_tracks: int, *, replay: bool = REPLAY) -> bool:
+  """True when classic-CAN Hyundai radar tracks require CarInterface.init() UDS enablement."""
+  if replay or CP.brand != "hyundai" or CP.passive or CP.radarUnavailable or enable_radar_tracks <= 0:
+    return False
+  from opendbc.car.hyundai.values import HyundaiFlags, HyundaiExtFlags
+  flags, ext_flags = int(CP.flags), int(CP.extFlags)
+  return (
+    not (flags & int(HyundaiFlags.CANFD | HyundaiFlags.PEDAL_INTERCEPTOR))
+    and not (ext_flags & int(HyundaiExtFlags.BOSCH_RADAR))
+  )
 
 
 def _decode_niro_ev_lane_type(b0: int) -> int:
@@ -159,6 +175,9 @@ class Car:
     stock_signal = native_indicator(self.CP)
     self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
+    self.radar_tracks_need_car_init = radar_tracks_need_car_init(
+      self.CP, self.params.get_int("EnableRadarTracks"),
+    )
 
     if self.CP.secOcRequired:
       # Copy user key if available
@@ -590,6 +609,17 @@ class Car:
 
     initialized = (not any(e.name == EventName.selfdriveInitializing for e in self.sm['onroadEvents']) and
                    self.sm.seen['onroadEvents'])
+    if not initialized and self.radar_tracks_need_car_init:
+      # Classic-CAN Hyundai radar tracks (0x500+) do not transmit until CI.init()
+      # sends enable_radar_tracks, while selfdrived waits on radarState.valid.
+      # Once CAN and all non-radar control/model inputs are healthy, run inactive
+      # controls_update so CI.init() unlocks liveTracks while selfdrived keeps
+      # engagement blocked until radarState turns valid.
+      initialized = self.initialized_prev or (
+        CS.canValid and self.sm.seen['onroadEvents']
+        and all(self.sm.seen[s] for s in RADAR_INIT_READY_SERVICES)
+        and self.sm.all_checks(list(RADAR_INIT_READY_SERVICES))
+      )
     if not self.CP.passive and initialized:
       self.controls_update(CS, self.sm['carControl'])
 

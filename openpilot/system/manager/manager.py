@@ -7,7 +7,7 @@ import sys
 import time
 import traceback
 
-from openpilot.cereal import log
+from openpilot.cereal import car, log
 import openpilot.cereal.messaging as messaging
 import openpilot.system.sentry as sentry
 from openpilot.common.utils import atomic_write
@@ -24,7 +24,7 @@ from openpilot.common.startup_display import migrate_legacy_mici_ui_default
 from openpilot.selfdrive.monitoring.config import configure_monitoring, migrate_driver_monitoring_default_off
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
-from openpilot.system.manager.process_config import managed_processes
+from openpilot.system.manager.process_config import cluster_hud_active, enable_webrtc, managed_processes
 from openpilot.system.manager.update_status import UpdateStatus
 from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
@@ -67,6 +67,36 @@ def write_supported_cars_files() -> None:
           f.write("\n")
     except Exception:
       cloudlog.exception(f"failed to write {filename} from opendbc.car.{brand}.values")
+
+def should_preimport_process(proc, params: Params, *, prepare_only: bool = False) -> bool:
+  if not getattr(proc, "enabled", True):
+    return False
+  if prepare_only:
+    return True
+  # Spawned processes execute in a fresh interpreter and cannot share parent imports.
+  if getattr(proc, "spawn", False):
+    return False
+  name = getattr(proc, "name", "")
+  if name == "webrtcd":
+    return False
+  if name == "carrot_webrtcd":
+    return enable_webrtc(True, params, car.CarParams.new_message())
+  if name == "dmonitoringmodeld":
+    return params.get_bool("DriverMonitoringEnabled") or params.get_bool("IsDriverViewEnabled")
+  if name == "carrot_cluster":
+    return cluster_hud_active(params)
+  if name in ("joystickd", "joystick"):
+    return params.get_bool("JoystickDebugMode")
+  if name == "maneuversd":
+    return params.get_bool("LongitudinalManeuverMode")
+  if name == "lateral_maneuversd":
+    return params.get_bool("LateralManeuverMode")
+  if name == "beep":
+    return params.get_bool("HardwareC3xLite")
+  if name == "updated":
+    return params.get_bool("SoftwareMenu")
+  return True
+
 
 def manager_init() -> UpdateStatus:
   save_bootlog()
@@ -144,9 +174,11 @@ def manager_init() -> UpdateStatus:
                        dirty=build_metadata.openpilot.is_dirty,
                        device=HARDWARE.get_device_type())
 
-  # preimport all processes
+  # preimport fork-shared active processes (full preimport remains enabled under PREPAREONLY)
+  prepare_only = os.getenv("PREPAREONLY") is not None
   for p in managed_processes.values():
-    p.prepare()
+    if should_preimport_process(p, params, prepare_only=prepare_only):
+      p.prepare()
 
   return update_status
 
