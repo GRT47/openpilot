@@ -1101,7 +1101,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       try:
         self._send_json(_BT_JOYSTICK.get_status())
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
     if path == "/api/tailscale":
       self._send_json({"ok": True, **_TAILSCALE.get_status()})
@@ -1568,7 +1568,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         cfg, mtime = _BT_JOYSTICK.save_config(body)
         self._send_json({"ok": True, "config": cfg, "updated_at": mtime})
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/bt_joystick/reset":
@@ -1576,7 +1576,7 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         cfg, mtime = _BT_JOYSTICK.reset_config()
         self._send_json({"ok": True, "config": cfg, "updated_at": mtime})
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/bt_joystick/mode":
@@ -1587,16 +1587,16 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         res = _BT_JOYSTICK.set_joystick_mode(bool(body.get("enabled", False)))
         self._send_json({"ok": True, **res})
       except RuntimeError as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=409)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=409)
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/bt_joystick/scan":
       try:
         self._send_json(_BT_JOYSTICK.start_scan())
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/bt_joystick/pair":
@@ -1606,11 +1606,11 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       try:
         self._send_json(_BT_JOYSTICK.pair_and_connect(str(body.get("address", ""))))
       except ValueError as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=400)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=400)
       except RuntimeError as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=409)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=409)
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/bt_joystick/action":
@@ -1620,9 +1620,9 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       try:
         self._send_json(_BT_JOYSTICK.device_action(str(body.get("address", "")), str(body.get("action", ""))))
       except ValueError as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=400)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=400)
       except Exception as exc:
-        self._send_json({"ok": False, "error": str(exc)}, status=500)
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
     if path == "/api/tailscale/install":

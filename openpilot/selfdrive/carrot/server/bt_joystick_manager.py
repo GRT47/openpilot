@@ -57,23 +57,15 @@ def _is_gamepad_device(name: str, uuids: list[str], icon: str = "") -> bool:
 
 
 def _ensure_radio_powered() -> None:
-  try:
-    subprocess.run(["sudo", "-n", "mkdir", "-p", "/data/bluetooth"], check=False, timeout=3, capture_output=True)
-    subprocess.run(["sudo", "-n", "touch", "/data/bluetooth/ENABLED"], check=False, timeout=3, capture_output=True)
-    subprocess.run(["sudo", "-n", "systemctl", "start", "carrot-bluetooth-radio"], check=False, timeout=8, capture_output=True)
-  except Exception:
-    pass
-
-
-def _prepare_adapter_for_hid() -> None:
-  _ensure_radio_powered()
-  for args in (
-    ["sudo", "-n", "btmgmt", "connectable", "on"],
-    ["sudo", "-n", "btmgmt", "bondable", "on"],
-    ["sudo", "-n", "btmgmt", "ssp", "on"],
+  if os.path.exists("/sys/class/bluetooth/hci0"):
+    return
+  for args, to in (
+    (["sudo", "-n", "mkdir", "-p", "/data/bluetooth"], 3),
+    (["sudo", "-n", "touch", "/data/bluetooth/ENABLED"], 3),
+    (["sudo", "-n", "systemctl", "start", "carrot-bluetooth-radio"], 8),
   ):
     try:
-      subprocess.run(args, check=False, timeout=4, capture_output=True)
+      subprocess.run(args, check=False, timeout=to, stdin=subprocess.DEVNULL, capture_output=True)
     except Exception:
       pass
 
@@ -275,6 +267,10 @@ class _AsyncBluezClient:
       await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Pairable", ("b", True)))
     with suppress(Exception):
       await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "PairableTimeout", ("u", 0)))
+    with suppress(Exception):
+      await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "DiscoverableTimeout", ("u", 180)))
+    with suppress(Exception):
+      await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Discoverable", ("b", True)))
 
   async def stop_scan(self) -> None:
     if self._scan_task and not self._scan_task.done():
@@ -371,7 +367,7 @@ class _AsyncBluezClient:
     return {"adapters": adapters, "devices": devices, "pair": dict(self.pair_state)}
 
   async def start_scan(self, duration_s: float = 20.0) -> None:
-    _prepare_adapter_for_hid()
+    _ensure_radio_powered()
     objects = await self._objects()
     adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
     if not adapters:
@@ -398,7 +394,7 @@ class _AsyncBluezClient:
       raise ValueError("유효하지 않은 MAC 주소입니다.")
     if self._pair_task and not self._pair_task.done():
       raise RuntimeError("이미 다른 기기와 페어링이 진행 중입니다.")
-    _prepare_adapter_for_hid()
+    _ensure_radio_powered()
     await self._ensure()
     await self._ensure_agent()
     self.pair_state = {"state": "preparing", "address": norm, "message": "검색 중지 및 컨트롤러 탐색 중..."}
@@ -502,7 +498,7 @@ class _AsyncBluezClient:
       adapter_path = path.rsplit("/", 1)[0]
       await self._call(adapter_path, ADAPTER_IFACE, "RemoveDevice", "o", (path,))
     elif action == "connect":
-      _prepare_adapter_for_hid()
+      _ensure_radio_powered()
       objects = await self._objects()
       for adapter_path, ifaces in objects.items():
         if ADAPTER_IFACE in ifaces:
