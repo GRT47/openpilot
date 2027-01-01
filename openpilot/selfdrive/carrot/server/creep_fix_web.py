@@ -21,9 +21,12 @@ import urllib.parse
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _ROOT_DIR = os.path.dirname(_THIS_DIR)
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_ROOT_DIR)))
+if _REPO_ROOT not in sys.path:
+  sys.path.insert(0, _REPO_ROOT)
 if _THIS_DIR not in sys.path:
   sys.path.insert(0, _THIS_DIR)
 import agent_gateway
+import bt_joystick_manager
 import cellular_status
 import jetson_admin_bridge
 import pairing_manager
@@ -40,6 +43,7 @@ if _CARROT_DIR not in sys.path:
 import reality_view  # noqa: E402
 
 _TAILSCALE = TailscaleManager()
+_BT_JOYSTICK = bt_joystick_manager.BtJoystickManager()
 _WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
 _PARAMS_PATH = os.path.join(
   os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
@@ -1093,6 +1097,12 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         "server_ts": round(time.time(), 3),
       })
       return
+    if path == "/api/bt_joystick":
+      try:
+        self._send_json(_BT_JOYSTICK.get_status())
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
     if path == "/api/tailscale":
       self._send_json({"ok": True, **_TAILSCALE.get_status()})
       return
@@ -1548,6 +1558,71 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc)}, status=500)
         return
       self._send_json({"ok": True, "config": cfg, "config_path": _TURN_LIMIT_CONFIG_PATH, "updated_at": mtime})
+      return
+
+    if path == "/api/bt_joystick/config":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        cfg, mtime = _BT_JOYSTICK.save_config(body)
+        self._send_json({"ok": True, "config": cfg, "updated_at": mtime})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+
+    if path == "/api/bt_joystick/reset":
+      try:
+        cfg, mtime = _BT_JOYSTICK.reset_config()
+        self._send_json({"ok": True, "config": cfg, "updated_at": mtime})
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+
+    if path == "/api/bt_joystick/mode":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        res = _BT_JOYSTICK.set_joystick_mode(bool(body.get("enabled", False)))
+        self._send_json({"ok": True, **res})
+      except RuntimeError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=409)
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+
+    if path == "/api/bt_joystick/scan":
+      try:
+        self._send_json(_BT_JOYSTICK.start_scan())
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+
+    if path == "/api/bt_joystick/pair":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        self._send_json(_BT_JOYSTICK.pair_and_connect(str(body.get("address", ""))))
+      except ValueError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=400)
+      except RuntimeError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=409)
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
+      return
+
+    if path == "/api/bt_joystick/action":
+      body = self._read_json_body()
+      if body is None:
+        return
+      try:
+        self._send_json(_BT_JOYSTICK.device_action(str(body.get("address", "")), str(body.get("action", ""))))
+      except ValueError as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=400)
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc)}, status=500)
       return
 
     if path == "/api/tailscale/install":

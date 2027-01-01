@@ -172,6 +172,7 @@ class VCruiseCarrot:
   def __init__(self, CP):
     self.CP = CP
     self.bluetooth_commands = CommandReader('cruise')
+    self.joystick_commands = CommandReader('joystick_cruise')
     self.assistant_speed = AssistantSpeed()
     self.assistant_speed_valid = False
     self.runtime_timing = {}
@@ -668,6 +669,11 @@ class VCruiseCarrot:
     command_start, command_cpu_start = time.monotonic_ns(), time.thread_time_ns()
     remote = self.bluetooth_commands.read(allowed=(CS.canValid and CS.cruiseState.available and
       CS.gearShifter == GearShifter.drive and not CS.buttonEvents and self.button_cnt == 0))
+    if remote is None:
+      remote = self.joystick_commands.read(allowed=(CS.canValid and CS.cruiseState.available and
+        CS.gearShifter == GearShifter.drive and not CS.buttonEvents and self.button_cnt == 0))
+      if getattr(self.joystick_commands, 'is_repeat', False) and not CC.enabled:
+        remote = None
     bluetooth_end, bluetooth_cpu_end = time.monotonic_ns(), time.thread_time_ns()
     if getattr(self.bluetooth_commands, 'is_repeat', False) and not CC.enabled:
       remote = None  # Holding a remote must never re-engage after disengagement.

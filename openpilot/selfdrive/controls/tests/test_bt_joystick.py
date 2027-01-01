@@ -1,0 +1,251 @@
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from openpilot.tools.joystick import bt_gamepad as bg
+
+
+def _make_fake_vm(steer_ratio: float = 13.6, wheelbase: float = 2.7):
+  class FakeVM:
+    def get_steer_from_curvature(self, curv, v_ego, roll=0.0):
+      return curv * wheelbase * steer_ratio
+
+    def calc_curvature(self, steer_rad, v_ego, roll=0.0):
+      return steer_rad / (wheelbase * steer_ratio)
+
+  return FakeVM()
+
+
+def _import_joystick_controller():
+  import sys, types
+  if "openpilot.cereal" not in sys.modules:
+    cereal_mod = types.ModuleType("openpilot.cereal")
+    long_state = types.SimpleNamespace(off=0, pid=1, stopping=2)
+    cereal_mod.car = types.SimpleNamespace(
+      CarControl=types.SimpleNamespace(Actuators=types.SimpleNamespace(LongControlState=long_state))
+    )
+    cereal_mod.messaging = types.SimpleNamespace()
+    sys.modules["openpilot.cereal"] = cereal_mod
+  if "opendbc.car.vehicle_model" not in sys.modules:
+    vm_mod = types.ModuleType("opendbc.car.vehicle_model")
+    vm_mod.VehicleModel = object
+    sys.modules["opendbc.car.vehicle_model"] = vm_mod
+  if "openpilot.common.realtime" not in sys.modules:
+    rt_mod = types.ModuleType("openpilot.common.realtime")
+    rt_mod.DT_CTRL = 0.01
+    rt_mod.Ratekeeper = object
+    sys.modules["openpilot.common.realtime"] = rt_mod
+  if "openpilot.common.params" not in sys.modules:
+    pm_mod = types.ModuleType("openpilot.common.params")
+    pm_mod.Params = object
+    sys.modules["openpilot.common.params"] = pm_mod
+  if "openpilot.common.swaglog" not in sys.modules:
+    sl_mod = types.ModuleType("openpilot.common.swaglog")
+    sl_mod.cloudlog = types.SimpleNamespace(info=lambda *a, **kw: None)
+    sys.modules["openpilot.common.swaglog"] = sl_mod
+  from openpilot.tools.joystick.joystickd import JoystickActuatorController, LongCtrlState
+  return JoystickActuatorController, LongCtrlState
+
+
+def test_xbox_signed_and_sony_unsigned_zero_rest():
+  xbox_ranges = {
+    bg.ABS_X: (-32768, 32767),
+    bg.ABS_Y: (-32768, 32767),
+    bg.ABS_RX: (-32768, 32767),
+    bg.ABS_RY: (-32768, 32767),
+    bg.ABS_GAS: (0, 1023),
+    bg.ABS_BRAKE: (0, 1023),
+    bg.ABS_HAT0X: (-1, 1),
+  }
+  p_xbox = bg.detect_axis_profile(0x045E, 0x0B13, "Xbox Wireless Controller", xbox_ranges, {bg.BTN_SOUTH, bg.BTN_TL})
+  assert p_xbox["kind"] == "gas_brake_triggers"
+  cmd_xbox = bg.compute_gamepad_command(
+    p_xbox,
+    {bg.ABS_X: 0, bg.ABS_Y: 0, bg.ABS_GAS: 0, bg.ABS_BRAKE: 0, bg.ABS_HAT0X: 0},
+    xbox_ranges,
+    set(),
+    bg.DEFAULT_CONFIG,
+  )
+  assert cmd_xbox["steer_norm"] == 0.0
+  assert cmd_xbox["gas_norm"] == 0.0
+  assert cmd_xbox["brake_norm"] == 0.0
+  assert cmd_xbox["gb_norm"] == 0.0
+
+  sony_ranges = {
+    bg.ABS_X: (0, 255),
+    bg.ABS_Y: (0, 255),
+    bg.ABS_Z: (0, 255),
+    bg.ABS_RZ: (0, 255),
+    bg.ABS_RX: (0, 255),
+    bg.ABS_RY: (0, 255),
+  }
+  p_sony = bg.detect_axis_profile(
+    0x054C, 0x0CE6, "Wireless Controller", sony_ranges, {bg.BTN_SOUTH, bg.BTN_TL, bg.BTN_TL2, bg.BTN_C}
+  )
+  assert p_sony["kind"] == "sony_legacy_hid"
+  cmd_sony = bg.compute_gamepad_command(
+    p_sony,
+    {bg.ABS_X: 128, bg.ABS_Y: 128, bg.ABS_RX: 0, bg.ABS_RY: 0, bg.ABS_Z: 128, bg.ABS_RZ: 128},
+    sony_ranges,
+    set(),
+    bg.DEFAULT_CONFIG,
+  )
+  assert cmd_sony["steer_norm"] == 0.0
+  assert cmd_sony["gb_norm"] == 0.0
+
+
+def test_layouts_and_brake_overrides_gas():
+  ranges = {
+    bg.ABS_X: (-32768, 32767),
+    bg.ABS_Y: (-32768, 32767),
+    bg.ABS_RY: (-32768, 32767),
+    bg.ABS_GAS: (0, 1023),
+    bg.ABS_BRAKE: (0, 1023),
+  }
+  prof = bg.detect_axis_profile(0x045E, 0x0B13, "Xbox", ranges, {bg.BTN_SOUTH, bg.BTN_TL})
+
+  # Racing: full gas + partial brake -> brake strictly wins
+  cmd = bg.compute_gamepad_command(
+    prof,
+    {bg.ABS_X: -32768, bg.ABS_GAS: 1023, bg.ABS_BRAKE: 512},
+    ranges,
+    {bg.BTN_TL},
+    {**bg.DEFAULT_CONFIG, "layout_mode": "racing"},
+  )
+  assert cmd["steer_norm"] == pytest.approx(1.0)
+  assert cmd["gas_norm"] == 0.0
+  assert cmd["brake_norm"] > 0.4
+  assert cmd["gb_norm"] < -0.4
+
+  # Twin-stick: right stick up = gas
+  cmd_ts = bg.compute_gamepad_command(
+    prof,
+    {bg.ABS_X: 0, bg.ABS_RY: -32768},
+    ranges,
+    {bg.BTN_TL},
+    {**bg.DEFAULT_CONFIG, "layout_mode": "twinstick"},
+  )
+  assert cmd_ts["gas_norm"] == pytest.approx(1.0)
+  assert cmd_ts["gb_norm"] == pytest.approx(1.0)
+
+  # Single-stick: left stick down = brake
+  cmd_ss = bg.compute_gamepad_command(
+    prof,
+    {bg.ABS_X: 0, bg.ABS_Y: 32767},
+    ranges,
+    set(),
+    {**bg.DEFAULT_CONFIG, "layout_mode": "singlestick"},
+  )
+  assert cmd_ss["brake_norm"] == pytest.approx(1.0)
+  assert cmd_ss["gb_norm"] == pytest.approx(-1.0)
+
+
+def test_deadman_blocks_gas_and_steer_but_never_brake_or_cancel():
+  Ctrl, LongCtrlState = _import_joystick_controller()
+  cfg = dict(bg.DEFAULT_CONFIG)
+  loader = SimpleNamespace(get=lambda now=None: cfg)
+  CP = SimpleNamespace(vEgoStopping=0.25)
+  ctrl = Ctrl(CP, _make_fake_vm(), config_loader=loader)
+
+  # Deadman released with full gas & steer -> no positive accel, torque=0
+  out = ctrl.step(
+    fresh=True, axes=[1.0, 1.0], buttons=[True, False, False, False],
+    v_ego=2.0, standstill=False, steering_angle_deg=0.0, steering_rate_deg=0.0,
+    angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+  )
+  assert out["deadman_ok"] is False
+  assert out["torque"] == 0.0
+  assert out["accel"] <= 0.0
+
+  # Deadman released with brake & B cancel -> brake and cancel ALWAYS pass through
+  out_b = ctrl.step(
+    fresh=True, axes=[-1.0, 1.0], buttons=[True, False, True, False],
+    v_ego=3.0, standstill=False, steering_angle_deg=0.0, steering_rate_deg=0.0,
+    angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+  )
+  assert out_b["cancel"] is True
+  assert out_b["accel"] < 0.0
+  assert out_b["torque"] == 0.0
+
+
+def test_angle_steering_tracks_target_and_returns_to_zero():
+  Ctrl, _ = _import_joystick_controller()
+  cfg = {**bg.DEFAULT_CONFIG, "steer_mode": "angle", "max_steer_angle_deg": 120, "max_torque_pct": 75}
+  ctrl = Ctrl(SimpleNamespace(vEgoStopping=0.25), _make_fake_vm(), config_loader=SimpleNamespace(get=lambda now=None: cfg))
+
+  # Left stick full left -> positive target angle & positive torque clamped to 0.75
+  for _ in range(100):
+    out = ctrl.step(
+      fresh=True, axes=[0.0, 1.0], buttons=[True, True, False, False],
+      v_ego=1.0, standstill=False, steering_angle_deg=0.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out["target_angle_deg"] == pytest.approx(120.0, abs=1.0)
+  assert 0.0 < out["torque"] <= 0.75
+
+  # Stick released while wheel is still at +60 deg -> target returns to 0 deg, negative torque pulls back to center
+  for _ in range(100):
+    out_r = ctrl.step(
+      fresh=True, axes=[0.0, 0.0], buttons=[True, True, False, False],
+      v_ego=1.0, standstill=False, steering_angle_deg=60.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out_r["target_angle_deg"] == pytest.approx(0.0, abs=1.0)
+  assert out_r["torque"] < 0.0
+
+
+def test_standstill_hold_and_launch_creep_fix_compatibility():
+  Ctrl, LongCtrlState = _import_joystick_controller()
+  cfg = dict(bg.DEFAULT_CONFIG)
+  ctrl = Ctrl(SimpleNamespace(vEgoStopping=0.25), _make_fake_vm(), config_loader=SimpleNamespace(get=lambda now=None: cfg))
+
+  # Stopped with no gas -> stopping hold <= -0.60
+  for _ in range(20):
+    out = ctrl.step(
+      fresh=True, axes=[0.0, 0.0], buttons=[True, True, False, False],
+      v_ego=0.0, standstill=True, steering_angle_deg=0.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out["long_state"] == LongCtrlState.stopping
+  assert out["accel"] <= -0.60
+  assert out["resume"] is False
+
+  # Pull gas with deadman -> switches to pid, positive accel, resume=True
+  for _ in range(60):
+    out_go = ctrl.step(
+      fresh=True, axes=[0.8, 0.0], buttons=[True, True, False, False],
+      v_ego=0.0, standstill=True, steering_angle_deg=0.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out_go["long_state"] == LongCtrlState.pid
+  assert out_go["accel"] > 0.5
+  assert out_go["resume"] is True
+
+
+def test_speed_cap_and_disconnect_failsafe():
+  Ctrl, LongCtrlState = _import_joystick_controller()
+  cfg = {**bg.DEFAULT_CONFIG, "max_speed_kph": 25}
+  ctrl = Ctrl(SimpleNamespace(vEgoStopping=0.25), _make_fake_vm(), config_loader=SimpleNamespace(get=lambda now=None: cfg))
+
+  # At 27 km/h (> 25 + 1.5), pulling full gas gently brakes instead of accelerating
+  for _ in range(30):
+    out = ctrl.step(
+      fresh=True, axes=[1.0, 0.0], buttons=[True, True, False, False],
+      v_ego=27.0 / 3.6, standstill=False, steering_angle_deg=0.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out["accel"] < 0.0
+  assert out["resume"] is False
+
+  # Link lost while moving -> gentle stop (-1.0) and torque ramps to 0
+  ctrl.cmd_torque = 0.5
+  for _ in range(25):
+    out_lost = ctrl.step(
+      fresh=False, axes=(), buttons=(),
+      v_ego=4.0, standstill=False, steering_angle_deg=20.0, steering_rate_deg=0.0,
+      angle_offset_deg=0.0, roll=0.0, long_active=True, lat_active=True, dt=0.01,
+    )
+  assert out_lost["connected"] is False
+  assert out_lost["torque"] == 0.0
+  assert out_lost["accel"] <= -0.95

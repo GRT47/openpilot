@@ -2915,6 +2915,7 @@
         </div>
         <div class="nav-group">
           <div class="nav-group__label">시스템</div>
+          <button type="button" class="top-tab" id="tab-btn-joystick" role="tab" aria-selected="false">조이스틱</button>
           <button type="button" class="top-tab" id="tab-btn-tailscale" role="tab" aria-selected="false">네트워크</button>
           <button type="button" class="top-tab" id="tab-btn-jetson" role="tab" aria-selected="false">Jetson</button>
         </div>
@@ -4190,6 +4191,157 @@
       </section>
     </div>
 
+    <div id="panel-joystick" class="tab-panel" hidden style="display:grid; gap:22px;">
+      <!-- 1. Safety & Mode Switch -->
+      <section class="lb-group lb-group--single">
+        <div class="lb-group__head">
+          <div class="lb-group__titlewrap">
+            <h2 class="lb-group__title">블루투스 조이스틱 차량 시험</h2>
+            <span class="lb-group__tag lb-group__tag--single" id="bj-mode-tag">꺼짐</span>
+          </div>
+          <span class="section__hint">시동을 끄면 자동 해제됨</span>
+        </div>
+        <div class="settings-list">
+          <div class="banner warn">
+            <strong>안전 주의:</strong> 반드시 주변에 차량·장애물이 없는 안전한 공터 또는 시험장 저속 환경에서만 시험하세요.<br />
+            1) 아래에서 컨트롤러를 페어링·연결 → 2) 실시간 입력 모니터로 축 방향 확인 → 3) <strong>조이스틱 시험 모드</strong> 켜기 → 4) 정차 중 크루즈 진입(<code>A / Start</code>) 후 <code>L1 / LB</code> 데드맨을 누른 채로 조작 (브레이크와 <code>B / Circle</code> 해제는 데드맨 없이도 즉시 동작)
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">조이스틱 시험 모드<span class="row-key">JoystickDebugMode</span></div>
+              <p class="row-desc">
+                켜면 다음 온로드 전환 시 <code>controlsd</code> 대신 <code>joystickd</code> + <code>joystick_control</code>이 실행됩니다.<br />
+                주행 중(<code>0.3 m/s↑</code>)이거나 크루즈 활성 상태에서는 안전을 위해 전환이 차단됩니다.
+              </p>
+            </div>
+            <label class="switch" aria-label="조이스틱 시험 모드">
+              <input type="checkbox" id="sw-bj-mode" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-cell">
+              <div class="meta-cell__label">연결된 패드</div>
+              <div class="meta-cell__value" id="bj-pad-name">미연결</div>
+            </div>
+            <div class="meta-cell">
+              <div class="meta-cell__label">인식 프로필</div>
+              <div class="meta-cell__value" id="bj-pad-profile">-</div>
+            </div>
+            <div class="meta-cell">
+              <div class="meta-cell__label">차량 / 입력 소스</div>
+              <div class="meta-cell__value" id="bj-pad-source">-</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Bluetooth Pairing & Device List -->
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">블루투스 컨트롤러 검색 · 페어링</h2>
+          <div class="util-row" style="gap:8px;">
+            <span class="section__hint" id="bj-bt-status">-</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-bj-scan">주변 컨트롤러 검색</button>
+          </div>
+        </div>
+        <div class="settings-list" id="bj-bt-list">
+          <div class="setting-row"><p class="row-desc">검색 버튼을 눌러 주변 블루투스 게임패드를 찾으세요.</p></div>
+        </div>
+      </section>
+
+      <!-- 3. Live Input & Target Monitor -->
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">실시간 입력 · 목표 출력 모니터</h2>
+          <span class="section__hint">오프로드·온로드 모두 250ms 주기 갱신</span>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row" style="display:grid; gap:12px;">
+            <div>
+              <div class="row-head">
+                <div class="row-title">조향 (Steering)</div>
+                <span class="val-chip" id="bj-live-steer-txt">0% · 0°</span>
+              </div>
+              <div style="position:relative;height:14px;background:var(--cw-surface-3,#222731);border-radius:999px;overflow:hidden;">
+                <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.25);"></div>
+                <div id="bj-bar-steer" style="position:absolute;top:0;bottom:0;left:50%;width:0%;background:#4da3ff;transition:width 0.06s,left 0.06s;"></div>
+              </div>
+            </div>
+            <div>
+              <div class="row-head">
+                <div class="row-title">악셀 (Accelerator)</div>
+                <span class="val-chip" id="bj-live-gas-txt">0% · +0.0 m/s²</span>
+              </div>
+              <div style="position:relative;height:14px;background:var(--cw-surface-3,#222731);border-radius:999px;overflow:hidden;">
+                <div id="bj-bar-gas" style="position:absolute;top:0;bottom:0;left:0;width:0%;background:#3bd16f;transition:width 0.06s;"></div>
+              </div>
+            </div>
+            <div>
+              <div class="row-head">
+                <div class="row-title">브레이크 (Brake · 최우선)</div>
+                <span class="val-chip" id="bj-live-brake-txt">0% · -0.0 m/s²</span>
+              </div>
+              <div style="position:relative;height:14px;background:var(--cw-surface-3,#222731);border-radius:999px;overflow:hidden;">
+                <div id="bj-bar-brake" style="position:absolute;top:0;bottom:0;left:0;width:0%;background:#ff5d5d;transition:width 0.06s;"></div>
+              </div>
+            </div>
+            <div class="util-row" style="gap:8px;flex-wrap:wrap;">
+              <span class="val-chip" id="bj-chip-deadman">L1/LB 데드맨: 해제</span>
+              <span class="val-chip" id="bj-chip-engage">A/Start 크루즈 시작: 대기</span>
+              <span class="val-chip" id="bj-chip-cancel">B/Circle 즉시 해제: 대기</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Layout, Steering Mode & Safety Limits -->
+      <section class="section">
+        <div class="section__header">
+          <h2 class="section__title">조작 방식 · 안전 제한 설정</h2>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-bj-reset">기본값 복원</button>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="row-title">조작 배치<span class="row-key">layout_mode</span></div>
+            <div class="snd-seg" role="group" aria-label="조작 배치" style="margin-top:8px;">
+              <button type="button" class="snd-seg-btn active" data-bj-layout="racing">레이싱 (좌스틱 + R2/L2)</button>
+              <button type="button" class="snd-seg-btn" data-bj-layout="twinstick">투스틱 (좌스틱 + 우스틱)</button>
+              <button type="button" class="snd-seg-btn" data-bj-layout="singlestick">원스틱 (좌스틱 통합)</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="row-title">스티어링 제어 방식<span class="row-key">steer_mode</span></div>
+            <div class="snd-seg" role="group" aria-label="스티어링 제어 방식" style="margin-top:8px;">
+              <button type="button" class="snd-seg-btn active" data-bj-steer="angle">목표 조향각 추종 (0° 자동 복귀)</button>
+              <button type="button" class="snd-seg-btn" data-bj-steer="torque">순수 토크 직접 인가</button>
+            </div>
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">L1/LB 데드맨 안전 버튼 필수<span class="row-key">deadman_required</span></div>
+              <p class="row-desc">켜두면 <code>L1/LB</code>를 누르고 있을 때만 조향·가속이 동작합니다. (브레이크·<code>B</code> 해제는 항상 동작)</p>
+            </div>
+            <label class="switch" aria-label="L1/LB 데드맨 안전 버튼 필수">
+              <input type="checkbox" id="sw-bj-deadman" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div class="setting-row setting-row--inline">
+            <div>
+              <div class="row-title">조향 좌우 반전<span class="row-key">steer_invert</span></div>
+              <p class="row-desc">스틱을 왼쪽으로 밀 때 핸들이 오른쪽으로 도는 컨트롤러에서만 켜세요.</p>
+            </div>
+            <label class="switch" aria-label="조향 좌우 반전">
+              <input type="checkbox" id="sw-bj-invert" />
+              <span class="switch__track"></span>
+            </label>
+          </div>
+          <div id="bj-slider-grid"></div>
+        </div>
+      </section>
+    </div>
+
     <div id="panel-jetson" hidden>
       <!-- 1. 실시간 연결 요약 -->
       <section class="lb-group lb-group--auto">
@@ -4571,6 +4723,7 @@
       steer_delta: makeAutoSaveChannel(),
       turn_limit: makeAutoSaveChannel(),
       cutin: makeAutoSaveChannel(),
+      bt_joystick: makeAutoSaveChannel(),
     };
 
     function fmtClock(tsMs) {
@@ -4581,6 +4734,7 @@
       if (tab === "lane") return ["lane"];
       if (tab === "steer") return ["steer", "steer_delta", "turn_limit"];
       if (tab === "cutin") return ["cutin"];
+      if (tab === "joystick") return ["bt_joystick"];
       if (tab === "tailscale" || tab === "sound" || tab === "traj") return [];
       return ["creep"];
     }
@@ -4592,6 +4746,7 @@
       if (name === "steer_delta") return JSON.stringify(sdState.config);
       if (name === "turn_limit") return JSON.stringify(tlState.config);
       if (name === "cutin") return JSON.stringify(ciState.config);
+      if (name === "bt_joystick") return JSON.stringify(bjState.config);
       return "";
     }
 
@@ -4602,6 +4757,7 @@
       if (name === "steer_delta") return sdState.savedJson;
       if (name === "turn_limit") return tlState.savedJson;
       if (name === "cutin") return ciState.savedJson;
+      if (name === "bt_joystick") return bjState.savedJson;
       return "";
     }
 
@@ -4616,6 +4772,7 @@
       if (name === "steer_delta") return "/api/steer_delta";
       if (name === "turn_limit") return "/api/turn_limit";
       if (name === "cutin") return "/api/cutin";
+      if (name === "bt_joystick") return "/api/bt_joystick/config";
       return null;
     }
 
@@ -4769,12 +4926,18 @@
           tlState.savedJson = JSON.stringify(tlState.config);
           document.getElementById("sw-tl-enabled").checked = !!tlState.config.enabled;
           document.getElementById("sw-tl-speed-drop").checked = !!tlState.config.speed_drop_enabled;
+          const swPre = document.getElementById("sw-tl-pre-decel");
+          if (swPre) swPre.checked = !!tlState.config.pre_decel_enabled;
           tlState.specs.forEach((spec) => {
             const v = tlState.config[spec.key] ?? 0;
             syncControlInPlace(`tl-rng-${spec.key}`, `tl-val-${spec.key}`, `tl-row-${spec.key}`, spec, v, tlFmtVal(spec, v));
           });
           updateTlPreview();
           renderTlJson();
+        } else if (name === "bt_joystick") {
+          bjState.config = { ...BJ_DEFAULT, ...data.config };
+          bjState.savedJson = JSON.stringify(bjState.config);
+          renderBjConfig();
         } else if (name === "cutin") {
           ciState.config = { ...CI_DEFAULT, ...data.config };
           ciState.savedJson = JSON.stringify(ciState.config);
@@ -5634,12 +5797,13 @@
       cutin: ["끼어들기", "속도 구간별 끼어들기 감지 민감도"],
       traj: ["궤적 비교", "모델 의도(modelV2) vs 실제 주행 궤적"],
       sound: ["사운드", "볼륨 조정 및 효과음 미리듣기"],
+      joystick: ["조이스틱", "블루투스 게임패드 차량 시험 · 실시간 모니터"],
       tailscale: ["네트워크", "셀룰러(LTE) · Tailscale · 과금 방지"],
       jetson: ["Jetson", "SSH 키 · setup.json · :7011 관리 페이지"],
     };
 
     function switchTab(tab) {
-      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "tailscale" || tab === "jetson") ? tab : "creep";
+      activeTab = (tab === "lane" || tab === "steer" || tab === "cutin" || tab === "sound" || tab === "traj" || tab === "joystick" || tab === "tailscale" || tab === "jetson") ? tab : "creep";
       const [pTitle, pSub] = PAGE_HEADERS[activeTab] || PAGE_HEADERS.creep;
       const titleEl = document.getElementById("page-title");
       const subEl = document.getElementById("page-subtitle");
@@ -5650,6 +5814,7 @@
       const isCutin = activeTab === "cutin";
       const isSound = activeTab === "sound";
       const isTraj = activeTab === "traj";
+      const isJoystick = activeTab === "joystick";
       const isTailscale = activeTab === "tailscale";
       const isJetson = activeTab === "jetson";
       const isCreep = activeTab === "creep";
@@ -5659,6 +5824,7 @@
       document.getElementById("panel-cutin").hidden = !isCutin;
       document.getElementById("panel-sound").hidden = !isSound;
       document.getElementById("panel-traj").hidden = !isTraj;
+      document.getElementById("panel-joystick").hidden = !isJoystick;
       document.getElementById("panel-tailscale").hidden = !isTailscale;
       document.getElementById("panel-jetson").hidden = !isJetson;
       document.getElementById("tab-btn-creep").classList.toggle("active", isCreep);
@@ -5667,6 +5833,7 @@
       document.getElementById("tab-btn-cutin").classList.toggle("active", isCutin);
       document.getElementById("tab-btn-sound").classList.toggle("active", isSound);
       document.getElementById("tab-btn-traj").classList.toggle("active", isTraj);
+      document.getElementById("tab-btn-joystick").classList.toggle("active", isJoystick);
       document.getElementById("tab-btn-tailscale").classList.toggle("active", isTailscale);
       document.getElementById("tab-btn-jetson").classList.toggle("active", isJetson);
       document.getElementById("tab-btn-creep").setAttribute("aria-selected", String(isCreep));
@@ -5675,6 +5842,7 @@
       document.getElementById("tab-btn-cutin").setAttribute("aria-selected", String(isCutin));
       document.getElementById("tab-btn-sound").setAttribute("aria-selected", String(isSound));
       document.getElementById("tab-btn-traj").setAttribute("aria-selected", String(isTraj));
+      document.getElementById("tab-btn-joystick").setAttribute("aria-selected", String(isJoystick));
       document.getElementById("tab-btn-tailscale").setAttribute("aria-selected", String(isTailscale));
       document.getElementById("tab-btn-jetson").setAttribute("aria-selected", String(isJetson));
       try { window.location.hash = activeTab; } catch (_) {}
@@ -5687,6 +5855,12 @@
         requestAnimationFrame(() => renderTrajAll());
       } else {
         stopTrajPlayback();
+      }
+      if (isJoystick) {
+        loadBtJoystick(true);
+        startBjPoll();
+      } else {
+        stopBjPoll();
       }
       if (isJetson) {
         loadJetsonAdmin();
@@ -6712,8 +6886,336 @@
     document.getElementById("tab-btn-cutin").addEventListener("click", () => switchTab("cutin"));
     document.getElementById("tab-btn-sound").addEventListener("click", () => switchTab("sound"));
     document.getElementById("tab-btn-traj").addEventListener("click", () => switchTab("traj"));
+    document.getElementById("tab-btn-joystick").addEventListener("click", () => switchTab("joystick"));
     document.getElementById("tab-btn-tailscale").addEventListener("click", () => switchTab("tailscale"));
     document.getElementById("tab-btn-jetson").addEventListener("click", () => switchTab("jetson"));
+
+    // --- Bluetooth Joystick Test tab ---
+    const BJ_DEFAULT = {
+      layout_mode: "racing",
+      steer_mode: "angle",
+      deadman_required: true,
+      steer_invert: false,
+      preferred_mac: "",
+      max_steer_angle_deg: 120,
+      max_steer_rate_deg_s: 180,
+      max_torque_pct: 75,
+      max_accel_mps2: 12,
+      max_decel_mps2: 20,
+      max_speed_kph: 25,
+      deadzone_pct: 6,
+      expo_pct: 35,
+    };
+    const BJ_FALLBACK_SPECS = [
+      { key: "max_steer_angle_deg", min: 30, max: 360, step: 10, unit: "°", scale: 1, label: "최대 목표 조향각 (각도 추종 모드)" },
+      { key: "max_steer_rate_deg_s", min: 60, max: 360, step: 15, unit: "°/s", scale: 1, label: "핸들 목표 회전 속도 상한" },
+      { key: "max_torque_pct", min: 20, max: 100, step: 5, unit: "%", scale: 1, label: "최대 조향 토크 제한" },
+      { key: "max_accel_mps2", min: 3, max: 20, step: 1, unit: "m/s²", scale: 0.1, label: "최대 가속도 (악셀 100%)" },
+      { key: "max_decel_mps2", min: 5, max: 35, step: 1, unit: "m/s²", scale: 0.1, label: "최대 감속도 (브레이크 100%)" },
+      { key: "max_speed_kph", min: 5, max: 60, step: 5, unit: "km/h", scale: 1, label: "시험 최고 제한 속도" },
+      { key: "deadzone_pct", min: 2, max: 20, step: 1, unit: "%", scale: 1, label: "스틱 중앙 데드존" },
+      { key: "expo_pct", min: 0, max: 80, step: 5, unit: "%", scale: 1, label: "중앙 미세 조작 곡선 (Expo)" },
+    ];
+    const bjState = {
+      specs: BJ_FALLBACK_SPECS,
+      config: { ...BJ_DEFAULT },
+      savedJson: JSON.stringify(BJ_DEFAULT),
+      joystickMode: false,
+      pollTimer: null,
+      slidersRendered: false,
+      inFlight: false,
+    };
+    function bjFmtVal(spec, raw) {
+      const n = Number(raw);
+      if (spec.scale && spec.scale !== 1) return `${(n * spec.scale).toFixed(1)} ${spec.unit || ""}`.trim();
+      return spec.unit ? `${Math.round(n)} ${spec.unit}` : `${Math.round(n)}`;
+    }
+    function renderBjConfig() {
+      const c = bjState.config;
+      document.querySelectorAll("[data-bj-layout]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-bj-layout") === c.layout_mode);
+      });
+      document.querySelectorAll("[data-bj-steer]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-bj-steer") === c.steer_mode);
+      });
+      document.getElementById("sw-bj-deadman").checked = !!c.deadman_required;
+      document.getElementById("sw-bj-invert").checked = !!c.steer_invert;
+      if (!bjState.slidersRendered) {
+        const grid = document.getElementById("bj-slider-grid");
+        grid.innerHTML = "";
+        bjState.specs.forEach((spec) => {
+          const val = c[spec.key] ?? 0;
+          const row = document.createElement("div");
+          row.className = "setting-row";
+          row.id = `bj-row-${spec.key}`;
+          row.innerHTML = `
+            <div class="row-head">
+              <div><div class="row-title">${spec.label}<span class="row-key">${spec.key}</span></div></div>
+              <span class="val-chip" id="bj-val-${spec.key}">${bjFmtVal(spec, val)}</span>
+            </div>
+            <div class="slider-wrap">
+              <button type="button" class="step-btn" data-dir="-1" aria-label="${spec.label} 감소">−</button>
+              <span class="slider-bound">${spec.scale && spec.scale !== 1 ? (spec.min * spec.scale).toFixed(1) : spec.min}</span>
+              <input type="range" id="bj-rng-${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${val}" aria-label="${spec.label}" />
+              <span class="slider-bound right">${spec.scale && spec.scale !== 1 ? (spec.max * spec.scale).toFixed(1) : spec.max}</span>
+              <button type="button" class="step-btn" data-dir="1" aria-label="${spec.label} 증가">+</button>
+            </div>
+          `;
+          const rng = row.querySelector("input");
+          const btnDec = row.querySelector('[data-dir="-1"]');
+          const btnInc = row.querySelector('[data-dir="1"]');
+          const applyVal = (next) => {
+            const clamped = Math.max(spec.min, Math.min(spec.max, Number(next)));
+            bjState.config[spec.key] = clamped;
+            rng.value = String(clamped);
+            btnDec.disabled = clamped <= spec.min;
+            btnInc.disabled = clamped >= spec.max;
+            document.getElementById(`bj-val-${spec.key}`).textContent = bjFmtVal(spec, clamped);
+            updateDirtyUi();
+            return clamped;
+          };
+          btnDec.disabled = Number(val) <= spec.min;
+          btnInc.disabled = Number(val) >= spec.max;
+          bindRangeAutoSave(rng, "bt_joystick", applyVal);
+          bindStepperButton(btnDec, -spec.step, (d) => {
+            applyVal(bjState.config[spec.key] + d);
+            scheduleAutoSave("bt_joystick", AUTO_SAVE_STEP_MS);
+          });
+          bindStepperButton(btnInc, spec.step, (d) => {
+            applyVal(bjState.config[spec.key] + d);
+            scheduleAutoSave("bt_joystick", AUTO_SAVE_STEP_MS);
+          });
+          grid.appendChild(row);
+        });
+        bjState.slidersRendered = true;
+      } else {
+        bjState.specs.forEach((spec) => {
+          const v = c[spec.key] ?? 0;
+          syncControlInPlace(`bj-rng-${spec.key}`, `bj-val-${spec.key}`, `bj-row-${spec.key}`, spec, v, bjFmtVal(spec, v));
+        });
+      }
+    }
+    function renderBjLive(live, isOnroad) {
+      const l = live || {};
+      const c = bjState.config;
+      document.getElementById("bj-pad-name").textContent = l.connected ? (l.name || "게임패드") : "미연결";
+      document.getElementById("bj-pad-profile").textContent = l.connected ? (l.profile || "generic") : "-";
+      document.getElementById("bj-pad-source").textContent = `${isOnroad ? "온로드" : "오프로드"} · ${l.source === "onroad" ? "100Hz 제어" : "미리보기"}`;
+
+      const steer = Number(l.steer_norm || 0);
+      const steerPct = Math.round(steer * 100);
+      const steerAng = Math.round(steer * Number(c.max_steer_angle_deg || 120));
+      const barS = document.getElementById("bj-bar-steer");
+      if (steer >= 0) {
+        barS.style.left = `${Math.max(0, 50 - steer * 50)}%`;
+        barS.style.width = `${steer * 50}%`;
+      } else {
+        barS.style.left = "50%";
+        barS.style.width = `${Math.min(50, -steer * 50)}%`;
+      }
+      document.getElementById("bj-live-steer-txt").textContent = c.steer_mode === "angle"
+        ? `${steerPct >= 0 ? "+" : ""}${steerPct}% · ${steerAng >= 0 ? "+" : ""}${steerAng}°`
+        : `${steerPct >= 0 ? "+" : ""}${steerPct}% · 토크`;
+
+      const gas = Math.max(0, Math.min(1, Number(l.gas_norm || 0)));
+      const brake = Math.max(0, Math.min(1, Number(l.brake_norm || 0)));
+      document.getElementById("bj-bar-gas").style.width = `${(gas * 100).toFixed(1)}%`;
+      document.getElementById("bj-live-gas-txt").textContent = `${Math.round(gas * 100)}% · +${(gas * Number(c.max_accel_mps2 || 12) * 0.1).toFixed(2)} m/s²`;
+      document.getElementById("bj-bar-brake").style.width = `${(brake * 100).toFixed(1)}%`;
+      document.getElementById("bj-live-brake-txt").textContent = `${Math.round(brake * 100)}% · -${(brake * Number(c.max_decel_mps2 || 20) * 0.1).toFixed(2)} m/s²`;
+
+      const dm = document.getElementById("bj-chip-deadman");
+      dm.textContent = `L1/LB 데드맨: ${l.deadman_held ? "눌림 (동작 가능)" : "해제"}`;
+      dm.style.borderColor = l.deadman_held ? "#3bd16f" : "";
+      const eg = document.getElementById("bj-chip-engage");
+      eg.textContent = `A/Start 크루즈 시작: ${l.engage_pressed ? "눌림" : "대기"}`;
+      const cx = document.getElementById("bj-chip-cancel");
+      cx.textContent = `B/Circle 즉시 해제: ${l.cancel_pressed ? "눌림" : "대기"}`;
+    }
+    function renderBjDevices(bz) {
+      const box = document.getElementById("bj-bt-list");
+      const statusEl = document.getElementById("bj-bt-status");
+      const adapters = bz?.adapters || [];
+      const devices = bz?.devices || [];
+      const pair = bz?.pair || {};
+      const discovering = adapters.some((a) => a.discovering);
+      const pairTxt = pair.state && pair.state !== "idle" ? ` · 페어링: ${pair.state}${pair.error ? ` (${pair.error})` : ""}` : "";
+      statusEl.textContent = (bz?.error ? `오류: ${bz.error}` : (discovering ? "검색 중..." : `기기 ${devices.length}대`)) + pairTxt;
+      box.innerHTML = "";
+      if (!devices.length) {
+        box.innerHTML = `<div class="setting-row"><p class="row-desc">검색된 블루투스 기기가 없습니다. 컨트롤러를 페어링 모드로 두고 검색 버튼을 눌러주세요.</p></div>`;
+        return;
+      }
+      devices.forEach((dev) => {
+        const row = document.createElement("div");
+        row.className = "setting-row setting-row--inline";
+        const tags = [];
+        if (dev.is_gamepad) tags.push("게임패드");
+        if (dev.is_carrot_remote) tags.push("Carrot 리모컨(제외)");
+        if (dev.connected) tags.push("연결됨");
+        else if (dev.paired) tags.push("페어링됨");
+        if (dev.battery !== null && dev.battery !== undefined) tags.push(`배터리 ${dev.battery}%`);
+        if (dev.rssi !== null && dev.rssi !== undefined) tags.push(`RSSI ${dev.rssi}`);
+        row.innerHTML = `
+          <div>
+            <div class="row-title">${dev.name || dev.address}<span class="row-key">${dev.address}</span></div>
+            <p class="row-desc">${tags.join(" · ") || "미연결"}</p>
+          </div>
+          <div class="util-row" style="gap:6px;"></div>
+        `;
+        const btns = row.querySelector(".util-row");
+        if (!dev.is_carrot_remote) {
+          if (!dev.paired) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "페어링·연결";
+            b.addEventListener("click", () => bjPairDevice(dev.address));
+            btns.appendChild(b);
+          } else if (!dev.connected) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "연결";
+            b.addEventListener("click", () => bjDeviceAction(dev.address, "connect"));
+            btns.appendChild(b);
+          } else {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-sm"; b.textContent = "해제";
+            b.addEventListener("click", () => bjDeviceAction(dev.address, "disconnect"));
+            btns.appendChild(b);
+          }
+          if (dev.paired) {
+            const f = document.createElement("button");
+            f.type = "button"; f.className = "btn btn-danger btn-sm"; f.textContent = "삭제";
+            f.addEventListener("click", () => bjDeviceAction(dev.address, "forget"));
+            btns.appendChild(f);
+          }
+        }
+        box.appendChild(row);
+      });
+    }
+    async function loadBtJoystick(syncCfg = false) {
+      if (bjState.inFlight) return;
+      bjState.inFlight = true;
+      try {
+        const res = await fetch("/api/bt_joystick", { cache: "no-store" });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        bjState.joystickMode = !!d.joystick_mode;
+        document.getElementById("sw-bj-mode").checked = bjState.joystickMode;
+        const mTag = document.getElementById("bj-mode-tag");
+        mTag.textContent = bjState.joystickMode ? "활성" : "꺼짐";
+        if (syncCfg || !isChannelDirty("bt_joystick")) {
+          if (d.specs && d.specs.length) bjState.specs = d.specs;
+          bjState.config = { ...BJ_DEFAULT, ...(d.config || {}) };
+          bjState.savedJson = JSON.stringify(bjState.config);
+          renderBjConfig();
+        }
+        renderBjLive(d.live, !!d.is_onroad);
+        renderBjDevices(d.bluez);
+      } catch (err) {
+        if (syncCfg) showToast(`조이스틱 상태 로드 실패: ${err.message}`, true);
+      } finally {
+        bjState.inFlight = false;
+      }
+    }
+    function startBjPoll() {
+      if (bjState.pollTimer) return;
+      bjState.pollTimer = setInterval(() => {
+        if (activeTab === "joystick") loadBtJoystick(false);
+      }, 250);
+    }
+    function stopBjPoll() {
+      if (bjState.pollTimer) {
+        clearInterval(bjState.pollTimer);
+        bjState.pollTimer = null;
+      }
+    }
+    async function bjPairDevice(addr) {
+      try {
+        const res = await fetch("/api/bt_joystick/pair", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr }),
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        showToast(d.notice || "페어링을 시작했습니다");
+        loadBtJoystick(false);
+      } catch (err) {
+        showToast(`페어링 실패: ${err.message}`, true);
+      }
+    }
+    async function bjDeviceAction(addr, action) {
+      try {
+        const res = await fetch("/api/bt_joystick/action", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: addr, action }),
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        showToast(d.notice || "완료");
+        loadBtJoystick(false);
+      } catch (err) {
+        showToast(`요청 실패: ${err.message}`, true);
+      }
+    }
+    document.getElementById("btn-bj-scan").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/api/bt_joystick/scan", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        showToast(d.notice || "검색 시작");
+        loadBtJoystick(false);
+      } catch (err) {
+        showToast(`검색 실패: ${err.message}`, true);
+      }
+    });
+    document.getElementById("sw-bj-mode").addEventListener("change", async (e) => {
+      const want = e.target.checked;
+      try {
+        const res = await fetch("/api/bt_joystick/mode", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }),
+        });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        showToast(d.notice || "변경됨");
+        loadBtJoystick(false);
+      } catch (err) {
+        e.target.checked = !want;
+        showToast(`전환 거부: ${err.message}`, true);
+      }
+    });
+    document.querySelectorAll("[data-bj-layout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bjState.config.layout_mode = btn.getAttribute("data-bj-layout");
+        renderBjConfig();
+        scheduleAutoSave("bt_joystick", 0);
+      });
+    });
+    document.querySelectorAll("[data-bj-steer]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bjState.config.steer_mode = btn.getAttribute("data-bj-steer");
+        renderBjConfig();
+        scheduleAutoSave("bt_joystick", 0);
+      });
+    });
+    document.getElementById("sw-bj-deadman").addEventListener("change", (e) => {
+      bjState.config.deadman_required = e.target.checked;
+      scheduleAutoSave("bt_joystick", 0);
+    });
+    document.getElementById("sw-bj-invert").addEventListener("change", (e) => {
+      bjState.config.steer_invert = e.target.checked;
+      scheduleAutoSave("bt_joystick", 0);
+    });
+    document.getElementById("btn-bj-reset").addEventListener("click", async () => {
+      cancelAutoSave("bt_joystick");
+      try {
+        const res = await fetch("/api/bt_joystick/reset", { method: "POST" });
+        const d = await res.json();
+        if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        bjState.config = { ...BJ_DEFAULT, ...d.config };
+        bjState.savedJson = JSON.stringify(bjState.config);
+        renderBjConfig();
+        showToast("조이스틱 설정을 기본값으로 복원했습니다");
+      } catch (err) {
+        showToast(`복원 실패: ${err.message}`, true);
+      }
+    });
 
     // --- Jetson Admin tab ---
     let jetsonPollTimer = null;
@@ -7470,6 +7972,7 @@
       if (activeTab === "lane") await loadLaneBias();
       else if (activeTab === "steer") await reloadSteerTab();
       else if (activeTab === "cutin") await loadCutIn();
+      else if (activeTab === "joystick") await loadBtJoystick(true);
       else if (activeTab === "sound") await loadSoundState(false);
       else if (activeTab === "traj") { await loadTrajectorySegments(false); if (trajState.data?.segment) await loadTrajectorySegment(trajState.data.segment); }
       else if (activeTab === "tailscale") { await loadCellular(); await loadSms(true, false); await loadTailscale(); await loadWifiLocalOnly(); await loadAgentToken(); }
@@ -10110,6 +10613,7 @@
     else if (window.location.hash === "#cutin") switchTab("cutin");
     else if (window.location.hash === "#sound") switchTab("sound");
     else if (window.location.hash === "#traj") switchTab("traj");
+    else if (window.location.hash === "#joystick") switchTab("joystick");
     else if (window.location.hash === "#tailscale" || window.location.hash === "#network") switchTab("tailscale");
     else if (window.location.hash === "#jetson") switchTab("jetson");
     loadAllTabs();
