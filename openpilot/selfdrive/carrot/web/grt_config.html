@@ -4245,6 +4245,14 @@
             <button type="button" class="btn btn-primary btn-sm" id="btn-bj-scan">주변 컨트롤러 검색</button>
           </div>
         </div>
+        <div class="banner" id="bj-pair-banner" hidden></div>
+        <div class="settings-list">
+          <div class="setting-row" style="padding:10px 16px;">
+            <p class="row-desc" style="margin:0;">
+              <strong>페어링 팁:</strong> 컨트롤러를 단순 전원 켜기가 아닌 <strong>페어링(SYNC) 전용 버튼</strong>을 3초 이상 길게 눌러 LED가 빠르게 깜빡이거나 좌우로 흐르는 상태에서 검색 후 <strong>[페어링·연결]</strong>을 눌러주세요. (페어링 시 검색을 자동 중지하고 연결합니다)
+            </p>
+          </div>
+        </div>
         <div class="settings-list" id="bj-bt-list">
           <div class="setting-row"><p class="row-desc">검색 버튼을 눌러 주변 블루투스 게임패드를 찾으세요.</p></div>
         </div>
@@ -7035,12 +7043,41 @@
     function renderBjDevices(bz) {
       const box = document.getElementById("bj-bt-list");
       const statusEl = document.getElementById("bj-bt-status");
+      const bannerEl = document.getElementById("bj-pair-banner");
       const adapters = bz?.adapters || [];
       const devices = bz?.devices || [];
       const pair = bz?.pair || {};
       const discovering = adapters.some((a) => a.discovering);
-      const pairTxt = pair.state && pair.state !== "idle" ? ` · 페어링: ${pair.state}${pair.error ? ` (${pair.error})` : ""}` : "";
+      const pairBusy = pair.state === "preparing" || pair.state === "pairing" || pair.state === "connecting";
+      const pairLabels = {
+        preparing: "탐색/준비 중",
+        pairing: "인증 중",
+        connecting: "연결 중",
+        connected: "완료",
+        error: "실패",
+      };
+      const pairTxt = pair.state && pair.state !== "idle" ? ` · 페어링: ${pairLabels[pair.state] || pair.state}` : "";
       statusEl.textContent = (bz?.error ? `오류: ${bz.error}` : (discovering ? "검색 중..." : `기기 ${devices.length}대`)) + pairTxt;
+
+      if (bannerEl) {
+        if (pair.state && pair.state !== "idle") {
+          bannerEl.hidden = false;
+          bannerEl.classList.toggle("warn", pair.state === "error");
+          const head = pair.address ? `[${pair.address}] ` : "";
+          const msg = pair.state === "error"
+            ? `${head}페어링 실패: ${pair.error || "알 수 없는 오류"}`
+            : `${head}${pair.message || pairLabels[pair.state] || pair.state}`;
+          bannerEl.textContent = msg;
+          if (pair.state === "connected") {
+            bannerEl.style.borderColor = "#3bd16f";
+          } else {
+            bannerEl.style.borderColor = "";
+          }
+        } else {
+          bannerEl.hidden = true;
+        }
+      }
+
       box.innerHTML = "";
       if (!devices.length) {
         box.innerHTML = `<div class="setting-row"><p class="row-desc">검색된 블루투스 기기가 없습니다. 컨트롤러를 페어링 모드로 두고 검색 버튼을 눌러주세요.</p></div>`;
@@ -7054,6 +7091,7 @@
         if (dev.is_carrot_remote) tags.push("Carrot 리모컨(제외)");
         if (dev.connected) tags.push("연결됨");
         else if (dev.paired) tags.push("페어링됨");
+        else if (dev.present === false) tags.push("최근 감지(재검색/바로 페어링 가능)");
         if (dev.battery !== null && dev.battery !== undefined) tags.push(`배터리 ${dev.battery}%`);
         if (dev.rssi !== null && dev.rssi !== undefined) tags.push(`RSSI ${dev.rssi}`);
         row.innerHTML = `
@@ -7067,12 +7105,17 @@
         if (!dev.is_carrot_remote) {
           if (!dev.paired) {
             const b = document.createElement("button");
-            b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "페어링·연결";
+            const isTargetBusy = pairBusy && pair.address === dev.address;
+            b.type = "button";
+            b.className = "btn btn-primary btn-sm";
+            b.textContent = isTargetBusy ? "페어링 중..." : "페어링·연결";
+            b.disabled = pairBusy;
             b.addEventListener("click", () => bjPairDevice(dev.address));
             btns.appendChild(b);
           } else if (!dev.connected) {
             const b = document.createElement("button");
             b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "연결";
+            b.disabled = pairBusy;
             b.addEventListener("click", () => bjDeviceAction(dev.address, "connect"));
             btns.appendChild(b);
           } else {

@@ -68,6 +68,17 @@ ABS_BRAKE = 10
 ABS_HAT0X = 16
 ABS_HAT0Y = 17
 
+BTN_TRIGGER = 288
+BTN_THUMB = 289
+BTN_THUMB2 = 290
+BTN_TOP = 291
+BTN_TOP2 = 292
+BTN_PINKIE = 293
+BTN_BASE = 294
+BTN_BASE2 = 295
+BTN_BASE3 = 296
+BTN_BASE4 = 297
+
 BTN_SOUTH = 304
 BTN_EAST = 305
 BTN_C = 306
@@ -217,6 +228,7 @@ def detect_axis_profile(
   left_y = ABS_Y if ABS_Y in abs_ranges else (ABS_HAT0Y if ABS_HAT0Y in abs_ranges else None)
 
   name_str = str(name or "")
+  name_low = name_str.lower()
   if ABS_GAS in abs_ranges and ABS_BRAKE in abs_ranges:
     kind = "gas_brake_triggers"
     gas_axis = ABS_GAS
@@ -250,6 +262,52 @@ def detect_axis_profile(
     brake_axis = None
     right_y = ABS_RY if ABS_RY in abs_ranges else (ABS_RZ if ABS_RZ in abs_ranges else None)
 
+  # Kernel hid-generic (no hid-nintendo / hid-sony) emits BTN_JOYSTICK (288..297).
+  hid_generic_joy = (BTN_TRIGGER in key_codes) and (BTN_SOUTH not in key_codes)
+  stick_scale = 1.0
+  if hid_generic_joy and (int(vendor) == 0x057E or "pro controller" in name_low or "joy-con" in name_low):
+    kind = "switch_pro_hid_generic"
+    # Switch Pro uses digital ZL/ZR buttons; ABS_Z/ABS_RZ are the right analog stick under hid-generic.
+    gas_axis = None
+    brake_axis = None
+    right_y = ABS_RZ if ABS_RZ in abs_ranges else right_y
+    deadman_keys = (BTN_TOP2, BTN_TL)
+    gas_keys = (BTN_BASE2, BTN_TR2)
+    brake_keys = (BTN_BASE, BTN_TL2)
+    engage_keys = (BTN_TRIGGER, BTN_BASE4, BTN_SOUTH, BTN_START)
+    cancel_keys = (BTN_THUMB, BTN_EAST)
+    if abs_ranges.get(ABS_X) == (0, 65535):
+      stick_scale = 1.32
+  elif hid_generic_joy and int(vendor) == 0x054C:
+    kind = "sony_hid_generic"
+    # Raw hid-generic Sony exposes right stick on ABS_Z/ABS_RZ and digital fallback buttons on 294/295 unless RX/RY exist.
+    if ABS_RX in abs_ranges and ABS_RY in abs_ranges and abs_ranges[ABS_RX] == (0, 255):
+      gas_axis = ABS_RY
+      brake_axis = ABS_RX
+      right_y = ABS_RZ if ABS_RZ in abs_ranges else right_y
+    else:
+      gas_axis = None
+      brake_axis = None
+      right_y = ABS_RZ if ABS_RZ in abs_ranges else right_y
+    deadman_keys = (BTN_TOP2, BTN_TL)
+    gas_keys = (BTN_BASE2, BTN_TR2)
+    brake_keys = (BTN_BASE, BTN_TL2)
+    engage_keys = (BTN_THUMB, BTN_BASE4, BTN_SOUTH, BTN_START)
+    cancel_keys = (BTN_THUMB2, BTN_EAST)
+  elif hid_generic_joy:
+    kind = "dinput_hid_generic"
+    deadman_keys = (BTN_TOP2, BTN_TL)
+    gas_keys = (BTN_BASE2, BTN_TR2)
+    brake_keys = (BTN_BASE, BTN_TL2)
+    engage_keys = (BTN_TRIGGER, BTN_THUMB, BTN_BASE4, BTN_SOUTH, BTN_START)
+    cancel_keys = (BTN_THUMB2, BTN_EAST)
+  else:
+    deadman_keys = (BTN_TL,)
+    gas_keys = (BTN_TR2,)
+    brake_keys = (BTN_TL2,)
+    engage_keys = (BTN_SOUTH, BTN_START)
+    cancel_keys = (BTN_EAST,)
+
   return {
     "kind": kind,
     "vendor": int(vendor),
@@ -260,9 +318,15 @@ def detect_axis_profile(
     "right_y": right_y,
     "gas_axis": gas_axis,
     "brake_axis": brake_axis,
+    "stick_scale": stick_scale,
+    "deadman_keys": deadman_keys,
+    "gas_keys": gas_keys,
+    "brake_keys": brake_keys,
+    "engage_keys": engage_keys,
+    "cancel_keys": cancel_keys,
     "has_hat_x": ABS_HAT0X in abs_ranges,
     "has_hat_y": ABS_HAT0Y in abs_ranges,
-    "has_digital_triggers": (BTN_TR2 in key_codes) or (BTN_TL2 in key_codes),
+    "has_digital_triggers": any(k in key_codes for k in (gas_keys + brake_keys)),
   }
 
 
@@ -277,6 +341,13 @@ def compute_gamepad_command(
 ) -> dict:
   dz = float(cfg.get("deadzone_pct", 6)) * 0.01
   ex = float(cfg.get("expo_pct", 35)) * 0.01
+  stick_scale = float(profile.get("stick_scale", 1.0))
+  gas_keys = tuple(profile.get("gas_keys", (BTN_TR2,)))
+  brake_keys = tuple(profile.get("brake_keys", (BTN_TL2,)))
+  deadman_keys = tuple(profile.get("deadman_keys", (BTN_TL,)))
+  engage_keys = tuple(profile.get("engage_keys", (BTN_SOUTH, BTN_START)))
+  cancel_keys = tuple(profile.get("cancel_keys", (BTN_EAST,)))
+
   layout = str(cfg.get("layout_mode", "racing")).strip().lower()
   if layout not in VALID_LAYOUTS:
     layout = "racing"
@@ -290,7 +361,7 @@ def compute_gamepad_command(
     if sx == ABS_HAT0X:
       steer_raw_norm = -float(np.clip(val, -1.0, 1.0))
     else:
-      steer_raw_norm = -normalize_stick_axis(val, lo, hi)
+      steer_raw_norm = float(np.clip(-normalize_stick_axis(val, lo, hi) * stick_scale, -1.0, 1.0))
   steer_norm = apply_deadzone_and_expo(steer_raw_norm, dz, ex)
   if abs(steer_norm) < 1e-6 and profile.get("has_hat_x") and sx != ABS_HAT0X:
     hat_x = float(abs_values.get(ABS_HAT0X, 0.0))
@@ -308,14 +379,14 @@ def compute_gamepad_command(
       lo, hi = abs_ranges[ga]
       gas_norm = normalize_trigger_axis(abs_values.get(ga, lo), lo, hi)
       gas_norm = apply_deadzone_and_expo(gas_norm, min(dz, 0.05), ex * 0.5)
-    elif BTN_TR2 in active_keys or digital_gas_ramp > 0.0:
+    elif any(k in active_keys for k in gas_keys) or digital_gas_ramp > 0.0:
       gas_norm = float(np.clip(digital_gas_ramp, 0.0, 1.0))
 
     if ba is not None and ba in abs_ranges:
       lo, hi = abs_ranges[ba]
       brake_norm = normalize_trigger_axis(abs_values.get(ba, lo), lo, hi)
       brake_norm = apply_deadzone_and_expo(brake_norm, min(dz, 0.04), ex * 0.5)
-    elif BTN_TL2 in active_keys or digital_brake_ramp > 0.0:
+    elif any(k in active_keys for k in brake_keys) or digital_brake_ramp > 0.0:
       brake_norm = float(np.clip(digital_brake_ramp, 0.0, 1.0))
   else:
     axis_code = profile.get("right_y") if layout == "twinstick" else profile.get("left_y")
@@ -323,7 +394,7 @@ def compute_gamepad_command(
       lo, hi = abs_ranges[axis_code]
       val = abs_values.get(axis_code, 0.5 * (lo + hi))
       # Stick up is negative in Linux evdev -> positive gas.
-      y_norm = -normalize_stick_axis(val, lo, hi)
+      y_norm = float(np.clip(-normalize_stick_axis(val, lo, hi) * stick_scale, -1.0, 1.0))
       y_shaped = apply_deadzone_and_expo(y_norm, dz, ex)
       if y_shaped > 0.0:
         gas_norm = y_shaped
@@ -338,9 +409,9 @@ def compute_gamepad_command(
     gb_norm = gas_norm
     effective_gas = gas_norm
 
-  deadman_held = BTN_TL in active_keys
-  engage_pressed = (BTN_SOUTH in active_keys) or (BTN_START in active_keys)
-  cancel_pressed = BTN_EAST in active_keys
+  deadman_held = any(k in active_keys for k in deadman_keys)
+  cancel_pressed = any(k in active_keys for k in cancel_keys)
+  engage_pressed = (not cancel_pressed) and any(k in active_keys for k in engage_keys)
 
   return {
     "steer_norm": float(np.clip(steer_norm, -1.0, 1.0)),
@@ -358,8 +429,8 @@ def is_gamepad_capability(abs_codes: set[int], key_codes: set[int]) -> bool:
   has_btn = bool(key_codes & _GAMEPAD_BTN_CODES)
   if not (has_axis and has_btn):
     return False
-  # Exclude touchscreens that happen to expose BTN_TOUCH without gamepad buttons.
-  if BTN_TOUCH in key_codes and not (key_codes & {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR}):
+  # Exclude touchscreens that happen to expose BTN_TOUCH without gamepad/joystick buttons.
+  if BTN_TOUCH in key_codes and not (key_codes & {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TRIGGER, BTN_TOP2}):
     return False
   return True
 
@@ -569,8 +640,10 @@ class UniversalGamepad:
       return _empty_snapshot(str(exc))
 
     # Update digital trigger ramps for controllers without analog triggers (e.g. Switch Pro).
+    gas_keys = tuple(self._profile.get("gas_keys", (BTN_TR2,)))
+    brake_keys = tuple(self._profile.get("brake_keys", (BTN_TL2,)))
     if self._profile.get("gas_axis") is None:
-      if BTN_TR2 in self._active_keys:
+      if any(k in self._active_keys for k in gas_keys):
         self._digital_gas_ramp = min(1.0, self._digital_gas_ramp + _DIGITAL_RAMP_UP_PER_S * dt)
       else:
         self._digital_gas_ramp = max(0.0, self._digital_gas_ramp - _DIGITAL_RAMP_DOWN_PER_S * dt)
@@ -578,7 +651,7 @@ class UniversalGamepad:
       self._digital_gas_ramp = 0.0
 
     if self._profile.get("brake_axis") is None:
-      if BTN_TL2 in self._active_keys:
+      if any(k in self._active_keys for k in brake_keys):
         self._digital_brake_ramp = min(1.0, self._digital_brake_ramp + _DIGITAL_RAMP_UP_PER_S * dt)
       else:
         self._digital_brake_ramp = max(0.0, self._digital_brake_ramp - _DIGITAL_RAMP_DOWN_PER_S * dt)

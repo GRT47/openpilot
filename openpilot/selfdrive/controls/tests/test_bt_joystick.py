@@ -249,3 +249,68 @@ def test_speed_cap_and_disconnect_failsafe():
   assert out_lost["connected"] is False
   assert out_lost["torque"] == 0.0
   assert out_lost["accel"] <= -0.95
+
+
+def test_switch_pro_hid_generic_profile_sticks_and_buttons():
+  ranges = {
+    bg.ABS_X: (0, 65535),
+    bg.ABS_Y: (0, 65535),
+    bg.ABS_Z: (0, 65535),
+    bg.ABS_RZ: (0, 65535),
+    bg.ABS_HAT0X: (-1, 1),
+    bg.ABS_HAT0Y: (-1, 1),
+  }
+  keys = {bg.BTN_TRIGGER, bg.BTN_THUMB, bg.BTN_TOP2, bg.BTN_BASE, bg.BTN_BASE2, bg.BTN_BASE4}
+  prof = bg.detect_axis_profile(0x057E, 0x2009, "Pro Controller", ranges, keys)
+  assert prof["kind"] == "switch_pro_hid_generic"
+  assert prof["stick_scale"] == pytest.approx(1.32)
+
+  # Center rest produces 0.0
+  cmd_mid = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 32768, bg.ABS_Y: 32768, bg.ABS_HAT0X: 0}, ranges, set(), bg.DEFAULT_CONFIG
+  )
+  assert cmd_mid["steer_norm"] == 0.0
+  assert cmd_mid["gas_norm"] == 0.0
+  assert cmd_mid["brake_norm"] == 0.0
+
+  # Switch Pro ~7500 left / ~58000 right reaches full +/-1.0 with stick_scale=1.32
+  cmd_left = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 7500, bg.ABS_Y: 32768}, ranges, {bg.BTN_TOP2, bg.BTN_BASE2, bg.BTN_TRIGGER},
+    bg.DEFAULT_CONFIG, digital_gas_ramp=0.7,
+  )
+  assert cmd_left["steer_norm"] == pytest.approx(1.0)
+  assert cmd_left["deadman_held"] is True
+  assert cmd_left["gas_norm"] == pytest.approx(0.7)
+  assert cmd_left["engage_pressed"] is True
+  assert cmd_left["cancel_pressed"] is False
+
+  # Digital brake (294=ZL) + A cancel (289=BTN_THUMB) override gas and engage
+  cmd_cancel = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 58000, bg.ABS_Y: 32768}, ranges, {bg.BTN_BASE, bg.BTN_BASE2, bg.BTN_THUMB, bg.BTN_BASE4},
+    bg.DEFAULT_CONFIG, digital_gas_ramp=0.8, digital_brake_ramp=0.6,
+  )
+  assert cmd_cancel["steer_norm"] == pytest.approx(-1.0)
+  assert cmd_cancel["gas_norm"] == 0.0
+  assert cmd_cancel["brake_norm"] == pytest.approx(0.6)
+  assert cmd_cancel["cancel_pressed"] is True
+  assert cmd_cancel["engage_pressed"] is False
+
+
+def test_sony_hid_generic_buttons():
+  ranges = {bg.ABS_X: (0, 255), bg.ABS_Y: (0, 255), bg.ABS_Z: (0, 255), bg.ABS_RZ: (0, 255)}
+  keys = {bg.BTN_TRIGGER, bg.BTN_THUMB, bg.BTN_THUMB2, bg.BTN_TOP2, bg.BTN_BASE, bg.BTN_BASE2, bg.BTN_BASE4}
+  prof = bg.detect_axis_profile(0x054C, 0x09CC, "Wireless Controller", ranges, keys)
+  assert prof["kind"] == "sony_hid_generic"
+
+  cmd_e = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 128, bg.ABS_Y: 128}, ranges, {bg.BTN_TOP2, bg.BTN_THUMB}, bg.DEFAULT_CONFIG
+  )
+  assert cmd_e["deadman_held"] is True
+  assert cmd_e["engage_pressed"] is True
+  assert cmd_e["cancel_pressed"] is False
+
+  cmd_c = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 128, bg.ABS_Y: 128}, ranges, {bg.BTN_THUMB2}, bg.DEFAULT_CONFIG
+  )
+  assert cmd_c["cancel_pressed"] is True
+  assert cmd_c["engage_pressed"] is False
