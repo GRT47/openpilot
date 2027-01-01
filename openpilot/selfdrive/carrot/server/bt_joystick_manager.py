@@ -300,15 +300,40 @@ def _is_dbus_reconnect_error(exc: Exception) -> bool:
   )
 
 
-def _is_known_bredr(props: dict) -> bool:
+_KNOWN_SWITCH_OUIS = (
+  "98:B6:E9", "DC:68:EB", "04:03:D6", "7C:BB:8A",
+  "58:2F:40", "B8:8A:EC", "E0:E7:51", "94:58:CB",
+)
+
+
+def _set_le_passive_scan(enabled: bool) -> None:
+  """Pause or resume kernel passive LE background scan during BR/EDR pairing."""
+  if not os.path.exists("/sys/class/bluetooth/hci0"):
+    return
+  args = (
+    ["sudo", "-n", "timeout", "2", "hcitool", "cmd", "0x08", "0x000c", "01", "01"]
+    if enabled
+    else ["sudo", "-n", "timeout", "2", "hcitool", "cmd", "0x08", "0x000c", "00", "00"]
+  )
+  with suppress(Exception):
+    subprocess.run(args, check=False, timeout=3, stdin=subprocess.DEVNULL, capture_output=True)
+
+
+def _is_known_bredr(props: dict, mac: str = "") -> bool:
   techs = [str(t).upper() for t in (props.get("SupportedTechnologies") or [])]
   if "BR/EDR" in techs:
     return True
   cls = props.get("Class")
   if isinstance(cls, int) and ((cls & 0x0500) == 0x0500 or cls == 0x002508):
     return True
+  norm = bt_gamepad.normalize_mac(mac or props.get("Address", ""))
+  if norm and norm[:8] in _KNOWN_SWITCH_OUIS:
+    return True
   icon = str(props.get("Icon", "") or "").lower()
-  return "gaming" in icon
+  addr_type = str(props.get("AddressType", "") or "").lower()
+  if "gaming" in icon and not (techs == ["LE"] or addr_type == "random"):
+    return True
+  return False
 
 
 def _write_json_atomic(path: str, data: dict) -> float:
@@ -529,7 +554,7 @@ class _AsyncBluezClient:
     with suppress(Exception):
       await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Discoverable", ("b", bool(discoverable))))
 
-  async def stop_scan(self, drain_s: float = 0.25) -> None:
+  async def stop_scan(self, drain_s: float = 0.25, clear_filter: bool = True) -> None:
     if self._scan_task and not self._scan_task.done():
       self._scan_task.cancel()
       with suppress(asyncio.CancelledError, Exception):
@@ -542,9 +567,10 @@ class _AsyncBluezClient:
       if discovering:
         with suppress(Exception):
           await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
-      with suppress(Exception):
-        await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
-    # Drain QCA 115200 UART inquiry traffic before ACL paging while clock_offset stays fresh.
+      if clear_filter:
+        with suppress(Exception):
+          await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
+    # Drain QCA 115200/3M UART inquiry traffic before ACL paging while clock_offset stays fresh.
     if drain_s > 0.0:
       await asyncio.sleep(drain_s)
 
@@ -590,6 +616,7 @@ class _AsyncBluezClient:
           "rssi": p.get("RSSI"),
           "battery": int(battery) if isinstance(battery, (int, float)) else None,
           "is_gamepad": _is_gamepad_device(name, uuids, icon),
+          "is_bredr": _is_known_bredr(p, mac),
           "is_carrot_remote": mac in reserved,
           "present": True,
         }
@@ -664,6 +691,8 @@ class _AsyncBluezClient:
 
     async def _run_pair():
       self._pairing_active = True
+      adapter_path = None
+      le_scan_paused = False
       try:
         with _pause_b1_discovery():
           _ensure_radio_powered()
@@ -696,16 +725,17 @@ class _AsyncBluezClient:
 
           paired = bool(props.get("Paired", False))
           connected = bool(props.get("Connected", False))
+          last_rssi = props.get("RSSI")
 
           if path and connected:
             self._target_path = path
             with suppress(Exception):
               await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
           else:
-            known_bredr = _is_known_bredr(props)
+            known_bredr = _is_known_bredr(props, norm)
             if not known_bredr:
               cached = self._seen_devices.get(norm)
-              if cached and cached[1].get("is_gamepad"):
+              if cached and (cached[1].get("is_bredr") or cached[1].get("is_gamepad")):
                 known_bredr = True
 
             # Purge unbonded stale Device1 entries so BlueZ performs a fresh inquiry and populates clock_offset.
@@ -762,7 +792,8 @@ class _AsyncBluezClient:
                   break
                 await asyncio.sleep(0.25)
 
-              await self.stop_scan(drain_s=0.25)
+              # Preserve inquiry clock_offset by NOT clearing discovery filter until finally.
+              await self.stop_scan(drain_s=0.15, clear_filter=False)
               await self._set_adapter_pairable(adapter_path, discoverable=False)
 
               if path is None:
@@ -772,64 +803,111 @@ class _AsyncBluezClient:
                 )
               path = await self._locate(norm)
             else:
-              await self.stop_scan(drain_s=0.25)
+              await self.stop_scan(drain_s=0.15, clear_filter=False)
               await self._set_adapter_pairable(adapter_path, discoverable=False)
 
             self._target_path = path
             props = await self._device_props(path)
             paired = bool(props.get("Paired", False))
             connected = bool(props.get("Connected", False))
+            if props.get("RSSI") is not None:
+              last_rssi = props.get("RSSI")
+            known_bredr = known_bredr or _is_known_bredr(props, norm)
 
-            # Do NOT set Trusted=True before bonding/connection succeeds (avoids stale unbonded cache).
+            # Pause kernel's 50% passive LE background scan while negotiating Classic BR/EDR HID.
+            if known_bredr:
+              _set_le_passive_scan(False)
+              le_scan_paused = True
+
+            # Do NOT set Trusted=True before connection/bonding succeeds (avoids stale unbonded cache).
             pair_exc = None
-            if not paired and not connected:
-              self.pair_state = {"state": "pairing", "address": norm, "message": "컨트롤러 인증(Just Works) 진행 중..."}
-              try:
-                await self._call(path, DEVICE_IFACE, "Pair", timeout=22.0)
-              except Exception as exc:
-                if "AlreadyExists" in str(exc):
-                  paired = True
-                else:
-                  pair_exc = exc
-
-              props = await self._device_props(path)
-              paired = paired or bool(props.get("Paired", False))
-              connected = bool(props.get("Connected", False))
-
-            if not paired and not connected:
-              self.pair_state = {"state": "connecting", "address": norm, "message": "클래식 HID 직접 연결 시도 중..."}
+            if known_bredr and not paired and not connected:
+              # Attempt 1: Unbonded Classic HID (BT_IO_SEC_LOW) matching Windows ProtectionLevelUsed=None.
+              # Essential for Zhuhai Jieli (0x05D6) Switch Pro controllers that stall on Dedicated Bonding (0x02).
+              self.pair_state = {
+                "state": "connecting",
+                "address": norm,
+                "message": "클래식 HID 직접 연결 중 (무인증 고속 모드)...",
+              }
               with suppress(Exception):
-                await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+                await self._call(path, DEVICE_IFACE, "Connect", timeout=14.0)
               props = await self._device_props(path)
               connected = bool(props.get("Connected", False))
               paired = paired or bool(props.get("Paired", False))
               if not connected:
                 with suppress(Exception):
-                  await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
+                  await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
                 props = await self._device_props(path)
                 connected = bool(props.get("Connected", False))
                 paired = paired or bool(props.get("Paired", False))
-              if not (paired or connected):
-                if pair_exc is not None:
-                  raise RuntimeError(_format_pair_error(pair_exc)) from pair_exc
-                raise RuntimeError(_AUTH_TIMEOUT_GUIDE)
 
-            if paired and not connected:
-              self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
-              try:
-                await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
-              except Exception as conn_exc:
-                if "AlreadyConnected" not in str(conn_exc):
+              # Attempt 2: SSP Just Works bonding fallback for BR/EDR pads requiring encryption (e.g. Xbox One S).
+              if not connected and not paired:
+                self.pair_state = {
+                  "state": "pairing",
+                  "address": norm,
+                  "message": "컨트롤러 보안 페어링(Just Works) 시도 중...",
+                }
+                try:
+                  await self._call(path, DEVICE_IFACE, "Pair", timeout=18.0)
+                except Exception as exc:
+                  if "AlreadyExists" in str(exc):
+                    paired = True
+                  else:
+                    pair_exc = exc
+                props = await self._device_props(path)
+                paired = paired or bool(props.get("Paired", False))
+                connected = bool(props.get("Connected", False))
+                if not connected:
                   with suppress(Exception):
-                    await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+                    await self._call(path, DEVICE_IFACE, "Connect", timeout=14.0)
+                  props = await self._device_props(path)
+                  connected = bool(props.get("Connected", False))
+                  if not connected:
+                    with suppress(Exception):
+                      await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
+                    props = await self._device_props(path)
+                    connected = bool(props.get("Connected", False))
+            else:
+              # BLE HOGP controllers: Pair first, then Connect.
+              if not paired and not connected:
+                self.pair_state = {
+                  "state": "pairing",
+                  "address": norm,
+                  "message": "컨트롤러 인증(Just Works) 진행 중...",
+                }
+                try:
+                  await self._call(path, DEVICE_IFACE, "Pair", timeout=20.0)
+                except Exception as exc:
+                  if "AlreadyExists" in str(exc):
+                    paired = True
+                  else:
+                    pair_exc = exc
+                props = await self._device_props(path)
+                paired = paired or bool(props.get("Paired", False))
+                connected = bool(props.get("Connected", False))
 
-            props = await self._device_props(path)
-            paired = paired or bool(props.get("Paired", False))
-            connected = bool(props.get("Connected", False))
+              if not connected:
+                self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
+                try:
+                  await self._call(path, DEVICE_IFACE, "Connect", timeout=15.0)
+                except Exception as conn_exc:
+                  if "AlreadyConnected" not in str(conn_exc):
+                    with suppress(Exception):
+                      await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
+                props = await self._device_props(path)
+                connected = bool(props.get("Connected", False))
+                paired = paired or bool(props.get("Paired", False))
+
             if not connected:
+              weak_note = (
+                f" (감지 신호가 매우 약함: {last_rssi} dBm — 콤마 기기 1m 이내로 가까이 이동 후 재시도 권장)"
+                if isinstance(last_rssi, (int, float)) and last_rssi <= -90
+                else ""
+              )
               if pair_exc is not None:
-                raise RuntimeError(_format_pair_error(pair_exc)) from pair_exc
-              raise RuntimeError("컨트롤러와 연결되지 않았습니다. SYNC 모드 상태에서 다시 시도해 주세요.")
+                raise RuntimeError(_format_pair_error(pair_exc) + weak_note) from pair_exc
+              raise RuntimeError("컨트롤러와 연결되지 않았습니다. SYNC 모드 상태에서 다시 시도해 주세요." + weak_note)
 
             with suppress(Exception):
               await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
@@ -837,23 +915,33 @@ class _AsyncBluezClient:
           # Wait briefly for kernel hid-generic /dev/input/eventX creation and fix permissions.
           cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
           input_info = {}
-          input_deadline = time.monotonic() + 2.5
+          input_deadline = time.monotonic() + 3.0
           while time.monotonic() < input_deadline:
             input_info = bt_gamepad.sample_once(cfg)
             if input_info.get("connected"):
               break
             await asyncio.sleep(0.25)
 
+          weak_tag = (
+            f" · 약한 신호({last_rssi} dBm)"
+            if isinstance(last_rssi, (int, float)) and last_rssi <= -90
+            else ""
+          )
           if input_info.get("connected"):
             pad_name = input_info.get("name") or norm
             pad_profile = input_info.get("profile") or "evdev"
-            msg = f"연결 완료: {pad_name} ({pad_profile})"
+            msg = f"연결 완료: {pad_name} ({pad_profile}){weak_tag}"
           else:
-            msg = "블루투스 연결은 완료되었으나 입력 장치(/dev/input) 등록을 대기 중입니다."
+            msg = f"블루투스 연결은 완료되었으나 입력 장치(/dev/input) 등록을 대기 중입니다.{weak_tag}"
           self.pair_state = {"state": "connected", "address": norm, "message": msg}
       except Exception as exc:
         self.pair_state = {"state": "error", "address": norm, "error": str(exc)}
       finally:
+        if adapter_path:
+          with suppress(Exception):
+            await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
+        if le_scan_paused:
+          _set_le_passive_scan(True)
         self._pairing_active = False
         self._target_path = None
 

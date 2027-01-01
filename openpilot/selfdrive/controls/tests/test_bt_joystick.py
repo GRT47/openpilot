@@ -334,7 +334,8 @@ def test_bt_manager_hci_handle_extraction_and_bytes():
   assert mgr._input_conf_allows_unbonded("#ClassicBondedOnly=false\n") is False
   assert mgr._is_known_bredr({"SupportedTechnologies": ["BR/EDR"]}) is True
   assert mgr._is_known_bredr({"Class": 0x002508}) is True
-  assert mgr._is_known_bredr({"SupportedTechnologies": ["LE"]}) is False
+  assert mgr._is_known_bredr({}, "98:B6:E9:FD:32:D1") is True
+  assert mgr._is_known_bredr({"SupportedTechnologies": ["LE"]}, "41:42:75:B2:FB:4D") is False
 
 
 def test_bt_manager_format_error_and_b1_discovery_pause(tmp_path=None):
