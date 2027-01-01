@@ -364,6 +364,153 @@ def _is_hid_profile_connected(props: dict, call_succeeded: bool, live_sample: di
   return any(u.startswith("00001124-") or u.startswith("00001812-") for u in uuids)
 
 
+def _is_switch_pro_device(props: dict, mac: str = "", name: str = "") -> bool:
+  norm = bt_gamepad.normalize_mac(mac or (props or {}).get("Address", ""))
+  if norm and norm[:8] in _KNOWN_SWITCH_OUIS:
+    return True
+  low_name = str(name or (props or {}).get("Name") or (props or {}).get("Alias") or "").lower()
+  return "pro controller" in low_name or "joy-con" in low_name
+
+
+def _extract_ini_section(text: str, header: str) -> str:
+  lines = str(text or "").splitlines()
+  out: list[str] = []
+  in_sec = False
+  target = f"[{header}]"
+  for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+      if in_sec:
+        break
+      in_sec = (stripped == target)
+      if in_sec:
+        out.append(line)
+    elif in_sec:
+      out.append(line)
+  return "\n".join(out).strip()
+
+
+def _ensure_switch_pro_sdp_seeded(adapter_mac: str, target_mac: str, name: str = "Pro Controller") -> bool:
+  """Pre-seed BlueZ info/cache SDP records so bluetoothd never queries UUID=0x0100.
+
+  Zhuhai Jieli (0x05D6) Switch Pro controllers crash their baseband CPU at SDP
+  continuation offset 0x0140 (tid 5) when BlueZ sends multi-record L2CAP SDP searches.
+  Returns True if bluetooth.service was restarted to load the seeded records.
+  """
+  ad_mac = bt_gamepad.normalize_mac(adapter_mac)
+  tg_mac = bt_gamepad.normalize_mac(target_mac)
+  if not ad_mac or not tg_mac or not os.path.isdir("/var/lib/bluetooth"):
+    return False
+
+  dev_dir = f"/var/lib/bluetooth/{ad_mac}/{tg_mac}"
+  info_path = f"{dev_dir}/info"
+  cache_dir = f"/var/lib/bluetooth/{ad_mac}/cache"
+  cache_path = f"{cache_dir}/{tg_mac}"
+
+  existing_info = ""
+  existing_cache = ""
+  with suppress(Exception):
+    r1 = subprocess.run(
+      ["sudo", "-n", "timeout", "3", "cat", info_path],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    if r1.returncode == 0:
+      existing_info = r1.stdout or ""
+  with suppress(Exception):
+    r2 = subprocess.run(
+      ["sudo", "-n", "timeout", "3", "cat", cache_path],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    if r2.returncode == 0:
+      existing_cache = r2.stdout or ""
+
+  if (
+    "00001124-0000-1000-8000-00805f9b34fb" in existing_info.lower()
+    and "0x00010000=" in existing_cache
+    and "0x00010001=" in existing_cache
+  ):
+    return False
+
+  safe_name = str(name or "Pro Controller").replace("\r", " ").replace("\n", " ").strip() or "Pro Controller"
+  link_key_sec = _extract_ini_section(existing_info, "LinkKey")
+  info_body = (
+    "[General]\n"
+    f"Name={safe_name}\n"
+    "Class=0x002508\n"
+    "SupportedTechnologies=BR/EDR;\n"
+    "Trusted=true\n"
+    "Blocked=false\n"
+    "Services=00001124-0000-1000-8000-00805f9b34fb;00001200-0000-1000-8000-00805f9b34fb;\n"
+    "\n"
+    "[DeviceID]\n"
+    "Source=2\n"
+    "Vendor=1406\n"
+    "Product=8201\n"
+    "Version=1\n"
+  )
+  if link_key_sec:
+    info_body += "\n" + link_key_sec + "\n"
+
+  cache_body = (
+    "[General]\n"
+    f"Name={safe_name}\n"
+    "\n"
+    "[ServiceRecords]\n"
+    f"0x00010000={bt_uhid_bridge.SWITCH_PRO_SDP_RECORD_00010000}\n"
+    f"0x00010001={bt_uhid_bridge.SWITCH_PRO_SDP_RECORD_00010001}\n"
+  )
+
+  tmp_info = None
+  tmp_cache = None
+  try:
+    fd_i, tmp_info = tempfile.mkstemp(prefix="carrot_bt_info_", dir="/tmp")
+    with os.fdopen(fd_i, "w", encoding="utf-8", newline="\n") as f:
+      f.write(info_body)
+      f.flush()
+      os.fsync(f.fileno())
+    fd_c, tmp_cache = tempfile.mkstemp(prefix="carrot_bt_cache_", dir="/tmp")
+    with os.fdopen(fd_c, "w", encoding="utf-8", newline="\n") as f:
+      f.write(cache_body)
+      f.flush()
+      os.fsync(f.fileno())
+
+    for args in (
+      ["sudo", "-n", "timeout", "3", "mkdir", "-p", dev_dir, cache_dir],
+      ["sudo", "-n", "timeout", "3", "cp", tmp_info, info_path],
+      ["sudo", "-n", "timeout", "3", "cp", tmp_cache, cache_path],
+      ["sudo", "-n", "timeout", "3", "chmod", "700", dev_dir, cache_dir],
+      ["sudo", "-n", "timeout", "3", "chmod", "600", info_path, cache_path],
+    ):
+      res = subprocess.run(args, check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True)
+      if res.returncode != 0:
+        return False
+
+    restart_res = subprocess.run(
+      ["sudo", "-n", "timeout", "10", "systemctl", "restart", "bluetooth.service"],
+      check=False, timeout=11, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    if restart_res.returncode != 0:
+      return False
+
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+      chk = subprocess.run(
+        ["busctl", "--system", "status", "org.bluez"],
+        check=False, timeout=2, stdin=subprocess.DEVNULL, capture_output=True,
+      )
+      if chk.returncode == 0:
+        break
+      time.sleep(0.15)
+    return True
+  except Exception:
+    return False
+  finally:
+    for p in (tmp_info, tmp_cache):
+      if p and os.path.exists(p):
+        with suppress(OSError):
+          os.unlink(p)
+
+
 def _is_known_bredr(props: dict, mac: str = "") -> bool:
   techs = [str(t).upper() for t in (props.get("SupportedTechnologies") or [])]
   if "BR/EDR" in techs:
@@ -766,6 +913,7 @@ class _AsyncBluezClient:
           if not adapters:
             raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
           adapter_path = adapters[0]
+          adapter_mac = str(_props(objects[adapter_path][ADAPTER_IFACE]).get("Address", ""))
           await self._set_adapter_pairable(adapter_path, discoverable=False)
           _prepare_hci_radio()
 
@@ -782,6 +930,36 @@ class _AsyncBluezClient:
             path = await self._locate(norm)
             props = await self._device_props(path)
 
+          cached_entry = self._seen_devices.get(norm)
+          dev_name_hint = str(
+            props.get("Name") or props.get("Alias")
+            or (cached_entry[1].get("name") if cached_entry else "")
+            or "Pro Controller"
+          )
+          is_switch_pro = _is_switch_pro_device(props, norm, dev_name_hint)
+
+          # Pre-seed SDP records for Switch Pro BEFORE any connection attempt so bluetoothd
+          # never sends multi-record SDP_SVC_SEARCH_ATTR_REQ (UUID=0x0100).
+          if is_switch_pro and adapter_mac:
+            self.pair_state = {"state": "preparing", "address": norm, "message": "Switch Pro SDP 캐시 사전 등록 중..."}
+            seeded_restarted = _ensure_switch_pro_sdp_seeded(adapter_mac, norm, dev_name_hint)
+            if seeded_restarted:
+              await self._reset_router()
+              await self._ensure()
+              await self._ensure_agent()
+              objects = await self._objects()
+              adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
+              if not adapters:
+                raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
+              adapter_path = adapters[0]
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              _prepare_hci_radio()
+              path = None
+              props = {}
+              with suppress(ValueError):
+                path = await self._locate(norm)
+                props = await self._device_props(path)
+
           paired = bool(props.get("Paired", False))
           connected = bool(props.get("Connected", False))
           last_rssi = props.get("RSSI")
@@ -792,21 +970,64 @@ class _AsyncBluezClient:
             with suppress(Exception):
               await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
           else:
-            known_bredr = _is_known_bredr(props, norm)
-            if not known_bredr:
-              cached = self._seen_devices.get(norm)
-              if cached and (cached[1].get("is_bredr") or cached[1].get("is_gamepad")):
-                known_bredr = True
+            known_bredr = is_switch_pro or _is_known_bredr(props, norm)
+            if not known_bredr and cached_entry and (cached_entry[1].get("is_bredr") or cached_entry[1].get("is_gamepad")):
+              known_bredr = True
 
-            # Purge unbonded stale Device1 entries so BlueZ performs a fresh inquiry and populates clock_offset.
-            if path and not paired:
+            has_hid_uuid = any(
+              str(u).lower().startswith("00001124-") for u in (props.get("UUIDs") or [])
+            )
+            preserve_seeded = bool(path and (is_switch_pro or has_hid_uuid))
+
+            # Only remove stale unbonded entries for non-Switch devices (never wipe pre-seeded SDP!).
+            if path and not paired and not preserve_seeded:
               with suppress(Exception):
                 await self._call(adapter_path, ADAPTER_IFACE, "RemoveDevice", "o", (path,))
               path = None
               props = {}
               await asyncio.sleep(0.2)
 
-            if not paired:
+            if preserve_seeded and not connected:
+              # Confirm fresh live Inquiry Response (hot clock_offset) without wiping seeded SDP.
+              self.pair_state = {
+                "state": "preparing",
+                "address": norm,
+                "message": "컨트롤러 신호 탐색 중... 상단 SYNC 버튼을 LED가 좌우로 흐를 때까지 길게 눌러주세요.",
+              }
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
+              await asyncio.sleep(0.15)
+              with suppress(Exception):
+                await self._call(
+                  adapter_path,
+                  ADAPTER_IFACE,
+                  "SetDiscoveryFilter",
+                  "a{sv}",
+                  ({"Transport": ("s", "bredr"), "DuplicateData": ("b", True)},),
+                )
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
+
+              found_fresh = False
+              deadline = time.monotonic() + 20.0
+              while time.monotonic() < deadline:
+                cur_props = await self._device_props(path)
+                if cur_props.get("RSSI") is not None:
+                  last_rssi = cur_props.get("RSSI")
+                  found_fresh = True
+                  break
+                await asyncio.sleep(0.2)
+
+              await self.stop_scan(drain_s=0.15, clear_filter=False)
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              if not found_fresh:
+                raise RuntimeError(
+                  "컨트롤러 신호가 감지되지 않습니다. 컨트롤러 상단 SYNC(페어링) 버튼을 "
+                  "LED가 좌우로 빠르게 흐를 때까지 길게 누른 뒤 다시 시도해 주세요."
+                )
+              path = await self._locate(norm)
+            elif not paired:
               self.pair_state = {
                 "state": "preparing",
                 "address": norm,
@@ -868,7 +1089,7 @@ class _AsyncBluezClient:
 
             self._target_path = path
             props = await self._device_props(path)
-            dev_name = str(props.get("Name") or props.get("Alias") or "Pro Controller")
+            dev_name = str(props.get("Name") or props.get("Alias") or dev_name_hint or "Pro Controller")
             paired = bool(props.get("Paired", False))
             if props.get("RSSI") is not None:
               last_rssi = props.get("RSSI")
@@ -883,7 +1104,55 @@ class _AsyncBluezClient:
             pair_exc = None
             hid_connected = False
             bridge_used = False
-            if known_bredr and not paired:
+            if is_switch_pro:
+              # Zero-SDP connection path for Switch Pro (NEVER call Device1.Connect or Device1.Pair!).
+              # Attempt 1: ConnectProfile(HID) with pre-seeded SDP cache (zero radio SDP!).
+              self.pair_state = {
+                "state": "connecting",
+                "address": norm,
+                "message": "Switch Pro HID 연결 중 (SDP 우회 모드)...",
+              }
+              call_ok = False
+              try:
+                await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=9.0)
+                call_ok = True
+              except Exception as exc:
+                if "AlreadyConnected" in str(exc):
+                  call_ok = True
+                else:
+                  pair_exc = exc
+              if call_ok:
+                wait_ev = time.monotonic() + 1.5
+                while time.monotonic() < wait_ev:
+                  live_s = bt_gamepad.sample_once(cfg)
+                  if live_s.get("connected"):
+                    hid_connected = True
+                    break
+                  await asyncio.sleep(0.2)
+              if not hid_connected:
+                props = await self._device_props(path)
+                hid_connected = _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg))
+
+              # Attempt 2: Direct L2CAP (PSM 0x11/0x13) -> /dev/uhid bridge (zero radio SDP, MEDIUM then LOW).
+              if not hid_connected:
+                self.pair_state = {
+                  "state": "connecting",
+                  "address": norm,
+                  "message": "직접 HID 채널(L2CAP→UHID) 연결 중...",
+                }
+                proc = _start_uhid_bridge(norm, dev_name)
+                deadline_b = time.monotonic() + 10.0
+                while time.monotonic() < deadline_b:
+                  if proc.poll() is not None:
+                    break
+                  uhid_st = _read_uhid_status()
+                  live_s = bt_gamepad.sample_once(cfg)
+                  if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
+                    hid_connected = True
+                    bridge_used = True
+                    break
+                  await asyncio.sleep(0.25)
+            elif known_bredr and not paired:
               # Stage 1: BlueZ unbonded Connect (succeeds cleanly on compliant Classic HID pads).
               self.pair_state = {
                 "state": "connecting",
@@ -1087,7 +1356,10 @@ class _AsyncBluezClient:
         cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
         call_ok = False
         try:
-          await self._call(path, DEVICE_IFACE, "Connect", timeout=12.0)
+          if _is_switch_pro_device(props, norm, dev_name):
+            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=10.0)
+          else:
+            await self._call(path, DEVICE_IFACE, "Connect", timeout=12.0)
           call_ok = True
         except Exception as exc:
           if "AlreadyConnected" in str(exc):

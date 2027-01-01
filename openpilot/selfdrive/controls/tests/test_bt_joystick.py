@@ -444,3 +444,8 @@ def test_is_hid_profile_connected_rejects_bare_dying_acl():
   assert len(ub.SWITCH_PRO_057E_2009_RDESC) == 170
   pkt = ub.build_uhid_create2("Pro Controller", "98:B6:E9:FD:32:D1", ub.SWITCH_PRO_057E_2009_RDESC)
   assert len(pkt) == 4 + 128 + 64 + 64 + 2 + 2 + 16 + 170
+  # Pre-seeded SDP record lengths (384B HID + 143B PnP) & Switch Pro detector
+  assert len(bytes.fromhex(ub.SWITCH_PRO_SDP_RECORD_00010000)) == 384
+  assert len(bytes.fromhex(ub.SWITCH_PRO_SDP_RECORD_00010001)) == 143
+  assert mgr._is_switch_pro_device({}, "98:B6:E9:FD:32:D1") is True
+  assert mgr._is_switch_pro_device({"Name": "Xbox Wireless Controller"}, "AA:BB:CC:11:22:33") is False
