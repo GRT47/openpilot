@@ -15,6 +15,7 @@ from openpilot.tools.joystick.bt_gamepad import (
   LIVE_STATUS_PATH,
   LiveJoystickConfig,
   UniversalGamepad,
+  read_combined_joystick,
 )
 from openpilot.tools.lib.kbhit import KBHit
 
@@ -137,7 +138,7 @@ def gamepad_loop():
     while True:
       now = time.monotonic()
       cfg = live_cfg.get(now)
-      snap = gamepad.read(cfg, now=now)
+      snap = read_combined_joystick(gamepad, cfg, now=now)
       cruise_emitter.update(snap, cfg, now=now)
 
       joystick_msg = messaging.new_message('testJoystick')

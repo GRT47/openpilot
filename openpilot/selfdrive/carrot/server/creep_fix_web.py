@@ -1613,6 +1613,33 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
+    if path == "/api/bt_joystick/remote_session":
+      if not self._require_bearer_auth():
+        return
+      body = self._read_json_body()
+      if body is None:
+        return
+      client_ip = str(self.client_address[0]) if self.client_address else ""
+      try:
+        self._send_json(_BT_JOYSTICK.create_remote_session(client_ip, body))
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
+      return
+
+    if path == "/api/bt_joystick/remote_input":
+      if not self._require_bearer_auth():
+        return
+      body = self._read_json_body()
+      if body is None:
+        return
+      client_ip = str(self.client_address[0]) if self.client_address else ""
+      try:
+        status, payload = _BT_JOYSTICK.handle_remote_input(client_ip, body)
+        self._send_json(payload, status=status)
+      except Exception as exc:
+        self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
+      return
+
     if path == "/api/bt_joystick/action":
       body = self._read_json_body()
       if body is None:
@@ -1850,6 +1877,8 @@ def main() -> None:
 
   cellular_status.start_background_sampler(30.0)
   jetson_admin_bridge.start_auto_deploy_watcher(12.0)
+  lan_joy_ok = _BT_JOYSTICK.start_lan_server()
+  print(f"[grt_config] lan_joystick udp server: {'listening' if lan_joy_ok else 'bind failed'}", flush=True)
   ts_proxy = tailscale_web_proxy.start_background_proxy(target_port=7000, self_port=args.port)
   funnel_proxy = tailscale_web_proxy.start_background_funnel_proxy(listen_port=7002, target_port=7000, self_port=args.port)
   server = ThreadingHTTPServer((args.host, args.port), CreepFixWebHandler)
@@ -1860,6 +1889,7 @@ def main() -> None:
     pass
   finally:
     jetson_admin_bridge.stop_auto_deploy_watcher()
+    _BT_JOYSTICK.stop_lan_server()
     server.server_close()
     if funnel_proxy is not None:
       funnel_proxy.stop()

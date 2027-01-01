@@ -697,6 +697,30 @@ class UniversalGamepad:
     }
 
 
+def read_combined_joystick(
+  gamepad: UniversalGamepad,
+  cfg: dict,
+  now: float | None = None,
+  lan_shm_path: str | None = None,
+) -> dict:
+  """Merge active GRT Portal LAN controller with local evdev gamepad (safety union)."""
+  from openpilot.tools.joystick import lan_joystick
+  t = time.monotonic() if now is None else float(now)
+  lan_snap = lan_joystick.read_lan_snapshot(cfg, now=t, shm_path=lan_shm_path)
+  ev_snap = gamepad.read(cfg, now=t)
+  if lan_snap is not None and lan_snap.get("connected"):
+    if ev_snap.get("connected"):
+      if ev_snap.get("cancel_pressed"):
+        lan_snap["cancel_pressed"] = True
+      ev_brake = float(ev_snap.get("brake_norm", 0.0))
+      if ev_brake > float(lan_snap.get("brake_norm", 0.0)):
+        lan_snap["brake_norm"] = round(ev_brake, 4)
+        lan_snap["gas_norm"] = 0.0
+        lan_snap["gb_norm"] = round(-ev_brake, 4)
+    return lan_snap
+  return ev_snap
+
+
 _PREVIEW_READER: UniversalGamepad | None = None
 
 
@@ -704,4 +728,4 @@ def sample_once(cfg: dict) -> dict:
   global _PREVIEW_READER
   if _PREVIEW_READER is None:
     _PREVIEW_READER = UniversalGamepad()
-  return _PREVIEW_READER.read(cfg)
+  return read_combined_joystick(_PREVIEW_READER, cfg)

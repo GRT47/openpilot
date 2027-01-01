@@ -16,6 +16,7 @@ import uuid
 
 from openpilot.tools.joystick import bt_gamepad
 from openpilot.tools.joystick import bt_uhid_bridge
+from openpilot.tools.joystick import lan_joystick
 
 AGENT_PATH = "/org/carrot/JoystickBluetoothAgent"
 DEVICE_IFACE = "org.bluez.Device1"
@@ -1620,7 +1621,33 @@ class BtJoystickManager:
     self._loop: asyncio.AbstractEventLoop | None = None
     self._thread: threading.Thread | None = None
     self._client = _AsyncBluezClient()
+    self._lan_server = lan_joystick.LanJoystickServer()
     self._bluez_cache: dict = {"adapters": [], "devices": [], "pair": {"state": "idle"}, "ts": 0.0, "error": ""}
+
+  def start_lan_server(self, port: int = lan_joystick.DEFAULT_UDP_PORT) -> bool:
+    return self._lan_server.start(port=port)
+
+  def stop_lan_server(self) -> None:
+    self._lan_server.stop()
+
+  def create_remote_session(self, client_ip: str, body: dict | None = None) -> dict:
+    payload = body if isinstance(body, dict) else {}
+    device_name = str(payload.get("device_name") or payload.get("dev") or "GRT Portal").strip()
+    self._lan_server.start()
+    sess = self._lan_server.create_session(client_ip=client_ip, device_name=device_name)
+    cfg, _ = self.get_config()
+    return {
+      "ok": True,
+      "sid": sess["sid"],
+      "udp_port": self._lan_server.port,
+      "joystick_mode": _read_param_bool("JoystickDebugMode"),
+      "is_onroad": _read_param_bool("IsOnroad"),
+      "config": cfg,
+      "specs": self._serialize_specs(),
+    }
+
+  def handle_remote_input(self, client_ip: str, body: dict | None = None) -> tuple[int, dict]:
+    return self._lan_server.process_packet(body if isinstance(body, dict) else {}, client_ip)
 
   def _ensure_loop(self) -> asyncio.AbstractEventLoop:
     with self._lock:
@@ -1743,6 +1770,7 @@ class BtJoystickManager:
       "config_path": bt_gamepad.CONFIG_PATH,
       "updated_at": mtime,
       "live": live,
+      "lan_remote": self._lan_server.get_client_summary(now),
       "bluez": {
         "adapters": self._bluez_cache.get("adapters", []),
         "devices": self._bluez_cache.get("devices", []),

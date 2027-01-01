@@ -514,3 +514,139 @@ def test_switch_pro_uhid_handshake_and_0x30_translation():
   assert mgr._parse_hci_ssp_enabled("\tSimple Pairing mode: Disabled\n") is False
   assert mgr._parse_hci_ssp_enabled("unrelated output\n") is None
   assert mgr._is_switch_pro_device({"Name": "Xbox Wireless Controller"}, "AA:BB:CC:11:22:33") is False
+
+
+def test_lan_joystick_session_and_packet_lifecycle():
+  import os
+  import tempfile
+  from openpilot.tools.joystick import lan_joystick as lj
+
+  with tempfile.TemporaryDirectory() as td:
+    shm = os.path.join(td, "lan.bin")
+    srv = lj.LanJoystickServer(shm_path=shm, telemetry_provider=lambda: {
+      "onroad": False, "jmode": False, "en": False, "v_kph": 0.0, "ang_deg": 0.0,
+      "steer_mode": "angle", "max_kph": 25, "max_ang": 120, "deadman_req": True,
+    })
+    # Missing/unknown sid rejected with 401
+    st, rep = srv.process_packet({"t": "joy", "sid": "deadbeef", "seq": 1, "steer": 0.5}, "192.168.1.50", now_mono=100.0)
+    assert st == 401 and rep["code"] == "no_session"
+
+    sess = srv.create_session("192.168.1.50", "GRT Portal Test", now_mono=100.0)
+    sid = sess["sid"]
+    st, rep = srv.process_packet({
+      "t": "joy", "sid": sid, "seq": 1, "ts_ms": 12345,
+      "steer": 0.4, "gas": 0.3, "brake": 0.0,
+      "deadman": True, "engage": True, "cancel": False,
+      "raw": False, "mode": "touch", "dev": "GRT Portal (터치)",
+    }, "192.168.1.50", now_mono=100.1)
+    assert st == 200 and rep["ok"] is True and rep["t"] == "ack" and rep["ts_ms"] == 12345
+
+    snap = lj.read_lan_snapshot(bg.DEFAULT_CONFIG, now=100.15, shm_path=shm)
+    assert snap is not None and snap["connected"] is True
+    assert snap["steer_norm"] == pytest.approx(0.4, abs=1e-3)
+    assert snap["gas_norm"] == pytest.approx(0.3, abs=1e-3)
+    assert snap["brake_norm"] == 0.0
+    assert snap["deadman_held"] is True and snap["engage_pressed"] is True
+    assert snap["profile"] == "lan_touch"
+    assert snap["mac"] == "192.168.1.50"
+
+    # Bye clears immediately
+    st, rep = srv.process_packet({"t": "bye", "sid": sid}, "192.168.1.50", now_mono=100.2)
+    assert st == 200 and rep["t"] == "bye_ack"
+    assert lj.read_lan_snapshot(bg.DEFAULT_CONFIG, now=100.2, shm_path=shm) is None
+
+
+def test_lan_joystick_deadzone_invert_and_brake_override():
+  import os
+  import tempfile
+  from openpilot.tools.joystick import lan_joystick as lj
+
+  with tempfile.TemporaryDirectory() as td:
+    shm = os.path.join(td, "lan.bin")
+    srv = lj.LanJoystickServer(shm_path=shm)
+    sid = srv.create_session("192.168.1.55", "GRT Portal", now_mono=200.0)["sid"]
+
+    # NaN rejected without updating shm
+    st, rep = srv.process_packet({"t": "joy", "sid": sid, "seq": 1, "steer": float("nan")}, "192.168.1.55", now_mono=200.1)
+    assert st == 400 and rep["code"] == "bad_value"
+    assert lj.read_lan_snapshot(bg.DEFAULT_CONFIG, now=200.1, shm_path=shm) is None
+
+    # Valid raw gamepad packet with gas + brake simultaneously -> brake wins unconditionally
+    st, _ = srv.process_packet({
+      "t": "joy", "sid": sid, "seq": 20, "steer": 0.5, "gas": 0.9, "brake": 0.4,
+      "deadman": True, "raw": True, "mode": "gamepad", "dev": "GRT Portal · Pro Controller",
+    }, "192.168.1.55", now_mono=200.2)
+    assert st == 200
+
+    # Stale out-of-order seq dropped (15 < 20 and not reset)
+    st, rep = srv.process_packet({
+      "t": "joy", "sid": sid, "seq": 15, "steer": -0.9, "gas": 0.5, "brake": 0.0,
+      "raw": True, "mode": "gamepad",
+    }, "192.168.1.55", now_mono=200.25)
+    assert st == 200 and rep["seq"] == 20
+
+    cfg = {**bg.DEFAULT_CONFIG, "deadzone_pct": 10, "expo_pct": 0, "steer_invert": True}
+    snap = lj.read_lan_snapshot(cfg, now=200.3, shm_path=shm)
+    assert snap is not None
+    assert snap["profile"] == "lan_gamepad"
+    # raw=True applies deadzone 10% then steer_invert flips sign
+    expected_steer = -bg.apply_deadzone_and_expo(0.5, 10, 0)
+    assert snap["steer_norm"] == pytest.approx(expected_steer, abs=1e-3)
+    assert snap["gas_norm"] == 0.0
+    assert snap["brake_norm"] == pytest.approx(0.4, abs=1e-3)
+    assert snap["gb_norm"] == pytest.approx(-0.4, abs=1e-3)
+
+
+def test_lan_joystick_watchdog_timeout():
+  import os
+  import tempfile
+  from openpilot.tools.joystick import lan_joystick as lj
+
+  class _DummyPad:
+    def read(self, cfg, now=None):
+      return {"connected": False, "name": "", "mac": "", "profile": "", "path": "",
+              "steer_norm": 0.0, "gas_norm": 0.0, "brake_norm": 0.0, "gb_norm": 0.0,
+              "deadman_held": False, "engage_pressed": False, "cancel_pressed": False, "error": ""}
+
+  with tempfile.TemporaryDirectory() as td:
+    shm = os.path.join(td, "lan.bin")
+    lj.write_lan_state(
+      seq=1, raw_steer=0.8, gas=0.5, brake=0.0, deadman_held=True,
+      engage_pressed=False, cancel_pressed=False, updated_mono_ns=int(50.0 * 1e9), shm_path=shm,
+    )
+    assert lj.read_lan_snapshot(bg.DEFAULT_CONFIG, now=50.20, shm_path=shm) is not None
+    assert lj.read_lan_snapshot(bg.DEFAULT_CONFIG, now=50.26, shm_path=shm) is None
+    comb = bg.read_combined_joystick(_DummyPad(), bg.DEFAULT_CONFIG, now=50.30, lan_shm_path=shm)
+    assert comb["connected"] is False
+
+
+def test_combined_joystick_safety_union():
+  import os
+  import tempfile
+  from openpilot.tools.joystick import lan_joystick as lj
+
+  class _FakeEvdev:
+    def __init__(self, snap):
+      self._snap = snap
+    def read(self, cfg, now=None):
+      return dict(self._snap)
+
+  with tempfile.TemporaryDirectory() as td:
+    shm = os.path.join(td, "lan.bin")
+    lj.write_lan_state(
+      seq=1, raw_steer=0.6, gas=0.7, brake=0.0, deadman_held=True,
+      engage_pressed=False, cancel_pressed=False, updated_mono_ns=int(80.0 * 1e9), shm_path=shm,
+    )
+    ev = _FakeEvdev({
+      "connected": True, "name": "BT Pad", "mac": "AA:BB:CC:DD:EE:FF", "profile": "generic",
+      "steer_norm": -0.2, "gas_norm": 0.0, "brake_norm": 0.55, "gb_norm": -0.55,
+      "deadman_held": False, "engage_pressed": False, "cancel_pressed": True, "error": "",
+    })
+    comb = bg.read_combined_joystick(ev, bg.DEFAULT_CONFIG, now=80.05, lan_shm_path=shm)
+    assert comb["connected"] is True
+    assert comb["transport"] == "lan_udp"
+    assert comb["steer_norm"] == pytest.approx(0.6, abs=1e-3)
+    assert comb["cancel_pressed"] is True
+    assert comb["gas_norm"] == 0.0
+    assert comb["brake_norm"] == pytest.approx(0.55, abs=1e-3)
+    assert comb["gb_norm"] == pytest.approx(-0.55, abs=1e-3)

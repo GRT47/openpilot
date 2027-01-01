@@ -4232,6 +4232,10 @@
               <div class="meta-cell__label">차량 / 입력 소스</div>
               <div class="meta-cell__value" id="bj-pad-source">-</div>
             </div>
+            <div class="meta-cell">
+              <div class="meta-cell__label">GRT Portal 로컬 컨트롤러</div>
+              <div class="meta-cell__value" id="bj-lan-remote">UDP 7720 대기 중</div>
+            </div>
           </div>
         </div>
       </section>
@@ -7152,6 +7156,21 @@
           renderBjConfig();
         }
         renderBjLive(d.live, !!d.is_onroad);
+        const lanEl = document.getElementById("bj-lan-remote");
+        if (lanEl) {
+          const lr = d.lan_remote || {};
+          if (lr.connected) {
+            const dev = lr.device_name || "GRT Portal";
+            const ip = lr.client_ip ? ` (${lr.client_ip})` : "";
+            const age = typeof lr.age_ms === "number" ? ` · ${Math.round(lr.age_ms)}ms` : "";
+            lanEl.textContent = `연결됨 · ${dev}${ip}${age}`;
+            lanEl.style.color = "#3bd16f";
+          } else {
+            const p = lr.udp_port || 7720;
+            lanEl.textContent = lr.listening ? `UDP ${p} 대기 중` : `비활성${lr.error ? " (" + lr.error + ")" : ""}`;
+            lanEl.style.color = "";
+          }
+        }
         renderBjDevices(d.bluez);
       } catch (err) {
         if (syncCfg) showToast(`조이스틱 상태 로드 실패: ${err.message}`, true);
