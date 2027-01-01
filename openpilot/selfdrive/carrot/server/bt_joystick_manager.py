@@ -8,12 +8,14 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import uuid
 
 from openpilot.tools.joystick import bt_gamepad
+from openpilot.tools.joystick import bt_uhid_bridge
 
 AGENT_PATH = "/org/carrot/JoystickBluetoothAgent"
 DEVICE_IFACE = "org.bluez.Device1"
@@ -319,6 +321,49 @@ def _set_le_passive_scan(enabled: bool) -> None:
     subprocess.run(args, check=False, timeout=3, stdin=subprocess.DEVNULL, capture_output=True)
 
 
+def _read_uhid_status() -> dict | None:
+  return bt_uhid_bridge.read_status(max_age_s=2.5)
+
+
+def _stop_uhid_bridge(mac: str | None = None) -> None:
+  if mac:
+    st = bt_uhid_bridge.read_status(max_age_s=60.0)
+    if st and bt_gamepad.normalize_mac(st.get("address", "")) != bt_gamepad.normalize_mac(mac):
+      return
+  with suppress(Exception):
+    bt_uhid_bridge.stop_existing_bridge()
+
+
+def _start_uhid_bridge(mac: str, name: str) -> subprocess.Popen:
+  _stop_uhid_bridge()
+  log_file = open("/tmp/carrot_bt_uhid.log", "w", encoding="utf-8")
+  try:
+    env = dict(os.environ)
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+    if "PYTHONPATH" not in env or repo_root not in env["PYTHONPATH"]:
+      env["PYTHONPATH"] = f"{repo_root}:{env.get('PYTHONPATH', '')}".strip(":")
+    return subprocess.Popen(
+      [sys.executable, "-m", "openpilot.tools.joystick.bt_uhid_bridge", "--mac", mac, "--name", name or "Pro Controller"],
+      stdin=subprocess.DEVNULL,
+      stdout=log_file,
+      stderr=subprocess.STDOUT,
+      start_new_session=True,
+      env=env,
+    )
+  finally:
+    log_file.close()
+
+
+def _is_hid_profile_connected(props: dict, call_succeeded: bool, live_sample: dict | None = None) -> bool:
+  """Verify true HID connection; reject dying bare HCI ACL links with empty UUIDs."""
+  if isinstance(live_sample, dict) and live_sample.get("connected"):
+    return True
+  if not call_succeeded or not bool((props or {}).get("Connected", False)):
+    return False
+  uuids = [str(u).lower() for u in ((props or {}).get("UUIDs") or [])]
+  return any(u.startswith("00001124-") or u.startswith("00001812-") for u in uuids)
+
+
 def _is_known_bredr(props: dict, mac: str = "") -> bool:
   techs = [str(t).upper() for t in (props.get("SupportedTechnologies") or [])]
   if "BR/EDR" in techs:
@@ -585,6 +630,8 @@ class _AsyncBluezClient:
 
   async def snapshot(self) -> dict:
     reserved = bt_gamepad.read_reserved_carrot_bt_macs()
+    uhid_st = _read_uhid_status()
+    uhid_mac = bt_gamepad.normalize_mac(uhid_st.get("address", "")) if (uhid_st and uhid_st.get("connected")) else ""
     now = time.monotonic()
     adapters = []
     devices = []
@@ -607,11 +654,12 @@ class _AsyncBluezClient:
         uuids = list(p.get("UUIDs", []) or [])
         icon = str(p.get("Icon", "") or "")
         battery = _props(ifaces.get("org.bluez.Battery1", {})).get("Percentage")
+        is_conn = bool(p.get("Connected", False)) or (bool(uhid_mac) and mac == uhid_mac)
         entry = {
           "address": mac,
           "name": name,
           "paired": bool(p.get("Paired", False)),
-          "connected": bool(p.get("Connected", False)),
+          "connected": is_conn,
           "trusted": bool(p.get("Trusted", False)),
           "rssi": p.get("RSSI"),
           "battery": int(battery) if isinstance(battery, (int, float)) else None,
@@ -627,15 +675,16 @@ class _AsyncBluezClient:
     # Keep recently discovered unbonded gamepads/named devices visible for 5 min after BlueZ prunes them.
     stale_macs = []
     for mac, (seen_t, cached) in self._seen_devices.items():
-      if now - seen_t > _SEEN_CACHE_TTL_S:
+      if now - seen_t > _SEEN_CACHE_TTL_S and mac != uhid_mac:
         stale_macs.append(mac)
         continue
       if mac not in live_macs:
         ghost = dict(cached)
+        is_uhid = bool(uhid_mac) and mac == uhid_mac
         ghost.update({
           "paired": False,
-          "connected": False,
-          "present": False,
+          "connected": is_uhid,
+          "present": is_uhid,
           "is_carrot_remote": mac in reserved,
         })
         devices.append(ghost)
@@ -693,7 +742,17 @@ class _AsyncBluezClient:
       self._pairing_active = True
       adapter_path = None
       le_scan_paused = False
+      btmon_proc = None
       try:
+        with suppress(Exception):
+          with open("/tmp/bt_pair_last.log", "w", encoding="utf-8") as btmon_log:
+            btmon_proc = subprocess.Popen(
+              ["sudo", "-n", "timeout", "28", "btmon", "-T"],
+              stdin=subprocess.DEVNULL,
+              stdout=btmon_log,
+              stderr=subprocess.STDOUT,
+            )
+        _stop_uhid_bridge(norm)
         with _pause_b1_discovery():
           _ensure_radio_powered()
           restarted = _ensure_classic_hid_input_conf()
@@ -726,8 +785,9 @@ class _AsyncBluezClient:
           paired = bool(props.get("Paired", False))
           connected = bool(props.get("Connected", False))
           last_rssi = props.get("RSSI")
+          cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
 
-          if path and connected:
+          if path and _is_hid_profile_connected(props, connected, bt_gamepad.sample_once(cfg)):
             self._target_path = path
             with suppress(Exception):
               await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
@@ -808,8 +868,8 @@ class _AsyncBluezClient:
 
             self._target_path = path
             props = await self._device_props(path)
+            dev_name = str(props.get("Name") or props.get("Alias") or "Pro Controller")
             paired = bool(props.get("Paired", False))
-            connected = bool(props.get("Connected", False))
             if props.get("RSSI") is not None:
               last_rssi = props.get("RSSI")
             known_bredr = known_bredr or _is_known_bredr(props, norm)
@@ -819,37 +879,59 @@ class _AsyncBluezClient:
               _set_le_passive_scan(False)
               le_scan_paused = True
 
-            # Do NOT set Trusted=True before connection/bonding succeeds (avoids stale unbonded cache).
+            # Do NOT set Trusted=True before real HID connection succeeds (avoids stale unbonded cache).
             pair_exc = None
-            if known_bredr and not paired and not connected:
-              # Attempt 1: Unbonded Classic HID (BT_IO_SEC_LOW) matching Windows ProtectionLevelUsed=None.
-              # Essential for Zhuhai Jieli (0x05D6) Switch Pro controllers that stall on Dedicated Bonding (0x02).
+            hid_connected = False
+            bridge_used = False
+            if known_bredr and not paired:
+              # Stage 1: BlueZ unbonded Connect (succeeds cleanly on compliant Classic HID pads).
               self.pair_state = {
                 "state": "connecting",
                 "address": norm,
                 "message": "클래식 HID 직접 연결 중 (무인증 고속 모드)...",
               }
-              with suppress(Exception):
-                await self._call(path, DEVICE_IFACE, "Connect", timeout=14.0)
+              call_ok = False
+              try:
+                await self._call(path, DEVICE_IFACE, "Connect", timeout=9.0)
+                call_ok = True
+              except Exception as exc:
+                if "AlreadyConnected" in str(exc):
+                  call_ok = True
+                else:
+                  pair_exc = exc
               props = await self._device_props(path)
-              connected = bool(props.get("Connected", False))
-              paired = paired or bool(props.get("Paired", False))
-              if not connected:
-                with suppress(Exception):
-                  await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
-                props = await self._device_props(path)
-                connected = bool(props.get("Connected", False))
-                paired = paired or bool(props.get("Paired", False))
+              live_s = bt_gamepad.sample_once(cfg)
+              hid_connected = _is_hid_profile_connected(props, call_ok, live_s)
 
-              # Attempt 2: SSP Just Works bonding fallback for BR/EDR pads requiring encryption (e.g. Xbox One S).
-              if not connected and not paired:
+              # Stage 2: Direct L2CAP (PSM 0x11/0x13) -> /dev/uhid bridge (bypasses BlueZ SDP EIO 5!).
+              if not hid_connected:
+                self.pair_state = {
+                  "state": "connecting",
+                  "address": norm,
+                  "message": "직접 HID 채널(L2CAP→UHID) 연결 중...",
+                }
+                proc = _start_uhid_bridge(norm, dev_name)
+                deadline_b = time.monotonic() + 9.0
+                while time.monotonic() < deadline_b:
+                  if proc.poll() is not None:
+                    break
+                  uhid_st = _read_uhid_status()
+                  live_s = bt_gamepad.sample_once(cfg)
+                  if live_s.get("connected") or (uhid_st and uhid_st.get("connected")):
+                    hid_connected = True
+                    bridge_used = True
+                    break
+                  await asyncio.sleep(0.25)
+
+              # Stage 3: SSP Just Works bonding fallback for encryption-mandatory BR/EDR gamepads (e.g. Xbox).
+              if not hid_connected:
                 self.pair_state = {
                   "state": "pairing",
                   "address": norm,
                   "message": "컨트롤러 보안 페어링(Just Works) 시도 중...",
                 }
                 try:
-                  await self._call(path, DEVICE_IFACE, "Pair", timeout=18.0)
+                  await self._call(path, DEVICE_IFACE, "Pair", timeout=16.0)
                 except Exception as exc:
                   if "AlreadyExists" in str(exc):
                     paired = True
@@ -857,20 +939,30 @@ class _AsyncBluezClient:
                     pair_exc = exc
                 props = await self._device_props(path)
                 paired = paired or bool(props.get("Paired", False))
-                connected = bool(props.get("Connected", False))
-                if not connected:
-                  with suppress(Exception):
-                    await self._call(path, DEVICE_IFACE, "Connect", timeout=14.0)
-                  props = await self._device_props(path)
-                  connected = bool(props.get("Connected", False))
-                  if not connected:
-                    with suppress(Exception):
-                      await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
-                    props = await self._device_props(path)
-                    connected = bool(props.get("Connected", False))
+                call_ok2 = False
+                try:
+                  await self._call(path, DEVICE_IFACE, "Connect", timeout=10.0)
+                  call_ok2 = True
+                except Exception as exc:
+                  if "AlreadyConnected" in str(exc):
+                    call_ok2 = True
+                props = await self._device_props(path)
+                hid_connected = _is_hid_profile_connected(props, call_ok2, bt_gamepad.sample_once(cfg))
+                if not hid_connected:
+                  proc = _start_uhid_bridge(norm, dev_name)
+                  deadline_b = time.monotonic() + 8.0
+                  while time.monotonic() < deadline_b:
+                    if proc.poll() is not None:
+                      break
+                    uhid_st = _read_uhid_status()
+                    if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
+                      hid_connected = True
+                      bridge_used = True
+                      break
+                    await asyncio.sleep(0.25)
             else:
-              # BLE HOGP controllers: Pair first, then Connect.
-              if not paired and not connected:
+              # BLE HOGP controllers or already-paired BR/EDR controllers.
+              if not paired:
                 self.pair_state = {
                   "state": "pairing",
                   "address": norm,
@@ -885,21 +977,39 @@ class _AsyncBluezClient:
                     pair_exc = exc
                 props = await self._device_props(path)
                 paired = paired or bool(props.get("Paired", False))
-                connected = bool(props.get("Connected", False))
 
-              if not connected:
-                self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
-                try:
-                  await self._call(path, DEVICE_IFACE, "Connect", timeout=15.0)
-                except Exception as conn_exc:
-                  if "AlreadyConnected" not in str(conn_exc):
-                    with suppress(Exception):
-                      await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
-                props = await self._device_props(path)
-                connected = bool(props.get("Connected", False))
-                paired = paired or bool(props.get("Paired", False))
+              self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
+              call_ok = False
+              try:
+                await self._call(path, DEVICE_IFACE, "Connect", timeout=15.0)
+                call_ok = True
+              except Exception as conn_exc:
+                if "AlreadyConnected" in str(conn_exc):
+                  call_ok = True
+                else:
+                  with suppress(Exception):
+                    await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
+                    call_ok = True
+              props = await self._device_props(path)
+              hid_connected = _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg))
 
-            if not connected:
+            # Final verification: wait briefly for /dev/input/eventX registration.
+            input_info = {}
+            if hid_connected:
+              input_deadline = time.monotonic() + 2.5
+              while time.monotonic() < input_deadline:
+                input_info = bt_gamepad.sample_once(cfg)
+                if input_info.get("connected"):
+                  break
+                await asyncio.sleep(0.25)
+
+            uhid_final = _read_uhid_status()
+            truly_connected = bool(
+              input_info.get("connected")
+              or (uhid_final and uhid_final.get("connected"))
+              or _is_hid_profile_connected(await self._device_props(path), hid_connected, input_info)
+            )
+            if not truly_connected:
               weak_note = (
                 f" (감지 신호가 매우 약함: {last_rssi} dBm — 콤마 기기 1m 이내로 가까이 이동 후 재시도 권장)"
                 if isinstance(last_rssi, (int, float)) and last_rssi <= -90
@@ -907,33 +1017,31 @@ class _AsyncBluezClient:
               )
               if pair_exc is not None:
                 raise RuntimeError(_format_pair_error(pair_exc) + weak_note) from pair_exc
-              raise RuntimeError("컨트롤러와 연결되지 않았습니다. SYNC 모드 상태에서 다시 시도해 주세요." + weak_note)
+              raise RuntimeError("컨트롤러와 HID 입력 채널을 연결하지 못했습니다. SYNC 모드 상태에서 다시 시도해 주세요." + weak_note)
 
             with suppress(Exception):
               await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
 
-          # Wait briefly for kernel hid-generic /dev/input/eventX creation and fix permissions.
-          cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
-          input_info = {}
-          input_deadline = time.monotonic() + 3.0
-          while time.monotonic() < input_deadline:
-            input_info = bt_gamepad.sample_once(cfg)
+            weak_tag = (
+              f" · 약한 신호({last_rssi} dBm)"
+              if isinstance(last_rssi, (int, float)) and last_rssi <= -90
+              else ""
+            )
+            via_tag = " [UHID]" if bridge_used else ""
             if input_info.get("connected"):
-              break
-            await asyncio.sleep(0.25)
+              pad_name = input_info.get("name") or norm
+              pad_profile = input_info.get("profile") or "evdev"
+              msg = f"연결 완료{via_tag}: {pad_name} ({pad_profile}){weak_tag}"
+            else:
+              msg = f"HID 채널 연결 완료{via_tag} (입력 장치 등록 확인 중){weak_tag}"
+            self.pair_state = {"state": "connected", "address": norm, "message": msg}
+            return
 
-          weak_tag = (
-            f" · 약한 신호({last_rssi} dBm)"
-            if isinstance(last_rssi, (int, float)) and last_rssi <= -90
-            else ""
-          )
-          if input_info.get("connected"):
-            pad_name = input_info.get("name") or norm
-            pad_profile = input_info.get("profile") or "evdev"
-            msg = f"연결 완료: {pad_name} ({pad_profile}){weak_tag}"
-          else:
-            msg = f"블루투스 연결은 완료되었으나 입력 장치(/dev/input) 등록을 대기 중입니다.{weak_tag}"
-          self.pair_state = {"state": "connected", "address": norm, "message": msg}
+          # Already-connected fast path
+          input_info = bt_gamepad.sample_once(cfg)
+          pad_name = input_info.get("name") or norm
+          pad_profile = input_info.get("profile") or "evdev"
+          self.pair_state = {"state": "connected", "address": norm, "message": f"이미 연결됨: {pad_name} ({pad_profile})"}
       except Exception as exc:
         self.pair_state = {"state": "error", "address": norm, "error": str(exc)}
       finally:
@@ -942,6 +1050,9 @@ class _AsyncBluezClient:
             await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
         if le_scan_paused:
           _set_le_passive_scan(True)
+        if btmon_proc is not None and btmon_proc.poll() is None:
+          with suppress(Exception):
+            btmon_proc.terminate()
         self._pairing_active = False
         self._target_path = None
 
@@ -953,6 +1064,7 @@ class _AsyncBluezClient:
       raise ValueError("지원하지 않는 동작입니다.")
     norm = bt_gamepad.normalize_mac(mac)
     if action == "forget":
+      _stop_uhid_bridge(norm)
       self._seen_devices.pop(norm, None)
       path = await self._locate(norm)
       adapter_path = path.rsplit("/", 1)[0]
@@ -970,16 +1082,38 @@ class _AsyncBluezClient:
         _prepare_hci_radio()
         await self.stop_scan(drain_s=0.25)
         path = await self._locate(norm)
+        props = await self._device_props(path)
+        dev_name = str(props.get("Name") or props.get("Alias") or "Pro Controller")
+        cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
+        call_ok = False
         try:
-          await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
+          await self._call(path, DEVICE_IFACE, "Connect", timeout=12.0)
+          call_ok = True
         except Exception as exc:
-          if "AlreadyConnected" not in str(exc):
-            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+          if "AlreadyConnected" in str(exc):
+            call_ok = True
+        props = await self._device_props(path)
+        if not _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg)):
+          proc = _start_uhid_bridge(norm, dev_name)
+          deadline_b = time.monotonic() + 8.0
+          connected_ok = False
+          while time.monotonic() < deadline_b:
+            if proc.poll() is not None:
+              break
+            uhid_st = _read_uhid_status()
+            if bt_gamepad.sample_once(cfg).get("connected") or (uhid_st and uhid_st.get("connected")):
+              connected_ok = True
+              break
+            await asyncio.sleep(0.25)
+          if not connected_ok:
+            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=12.0)
         with suppress(Exception):
           await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
     else:
-      path = await self._locate(norm)
-      await self._call(path, DEVICE_IFACE, "Disconnect", timeout=15.0)
+      _stop_uhid_bridge(norm)
+      with suppress(Exception):
+        path = await self._locate(norm)
+        await self._call(path, DEVICE_IFACE, "Disconnect", timeout=15.0)
 
 
 class BtJoystickManager:

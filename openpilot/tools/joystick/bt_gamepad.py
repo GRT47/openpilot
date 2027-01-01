@@ -84,6 +84,7 @@ BTN_EAST = 305
 BTN_C = 306
 BTN_NORTH = 307
 BTN_WEST = 308
+BTN_Z = 309
 BTN_TL = 310
 BTN_TR = 311
 BTN_TL2 = 312
@@ -276,6 +277,24 @@ def detect_axis_profile(
     brake_keys = (BTN_BASE, BTN_TL2)
     engage_keys = (BTN_TRIGGER, BTN_BASE4, BTN_SOUTH, BTN_START)
     cancel_keys = (BTN_THUMB, BTN_EAST)
+    if abs_ranges.get(ABS_X) == (0, 65535):
+      stick_scale = 1.32
+  elif (
+    (int(vendor) == 0x057E or "pro controller" in name_low or "joy-con" in name_low)
+    and BTN_SOUTH in key_codes
+    and BTN_C in key_codes
+    and ABS_GAS not in abs_ranges
+  ):
+    # Switch Pro 0x3F report descriptor declaring Usage Game Pad (05 01 09 05) under hid-generic.
+    kind = "switch_pro_gamepad_hid"
+    gas_axis = None
+    brake_axis = None
+    right_y = ABS_RY if ABS_RY in abs_ranges else right_y
+    deadman_keys = (BTN_WEST,)   # L (308)
+    gas_keys = (BTN_TR,)         # ZR (311)
+    brake_keys = (BTN_TL,)       # ZL (310)
+    engage_keys = (BTN_SOUTH, BTN_TR2, BTN_START)  # B bottom (304), Plus (313)
+    cancel_keys = (BTN_EAST,)    # A right (305)
     if abs_ranges.get(ABS_X) == (0, 65535):
       stick_scale = 1.32
   elif hid_generic_joy and int(vendor) == 0x054C:

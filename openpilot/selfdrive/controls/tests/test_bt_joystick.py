@@ -375,3 +375,72 @@ def test_bt_manager_format_error_and_b1_discovery_pause(tmp_path=None):
       restored = json.load(f)
     assert restored == {"disabled": False, "selected": "AA:BB:CC:DD:EE:FF"}
     assert not os.path.exists(lock_p)
+
+
+def test_switch_pro_gamepad_hid_0501_0905_profile():
+  # Exact Usage Game Pad (05 01 09 05) mapping emitted by hid-generic for 98:B6:E9:FD:32:D1 (057E:2009)
+  ranges = {
+    bg.ABS_X: (0, 65535),
+    bg.ABS_Y: (0, 65535),
+    bg.ABS_RX: (0, 65535),
+    bg.ABS_RY: (0, 65535),
+    bg.ABS_HAT0X: (-1, 1),
+    bg.ABS_HAT0Y: (-1, 1),
+  }
+  keys = {
+    bg.BTN_SOUTH, bg.BTN_EAST, bg.BTN_C, bg.BTN_NORTH,
+    bg.BTN_WEST, bg.BTN_Z, bg.BTN_TL, bg.BTN_TR, bg.BTN_TL2, bg.BTN_TR2,
+  }
+  prof = bg.detect_axis_profile(0x057E, 0x2009, "Pro Controller", ranges, keys)
+  assert prof["kind"] == "switch_pro_gamepad_hid"
+  assert prof["stick_scale"] == pytest.approx(1.32)
+  assert prof["deadman_keys"] == (bg.BTN_WEST,)
+  assert prof["gas_keys"] == (bg.BTN_TR,)
+  assert prof["brake_keys"] == (bg.BTN_TL,)
+
+  # Neutral center
+  cmd_mid = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 32768, bg.ABS_Y: 32768, bg.ABS_RX: 32768, bg.ABS_RY: 32768}, ranges, set(), bg.DEFAULT_CONFIG
+  )
+  assert cmd_mid["steer_norm"] == 0.0
+  assert cmd_mid["gas_norm"] == 0.0
+  assert cmd_mid["brake_norm"] == 0.0
+
+  # L deadman (BTN_WEST=308) + ZR gas (BTN_TR=311) + + engage (BTN_TR2=313)
+  cmd_go = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 7500, bg.ABS_Y: 32768}, ranges, {bg.BTN_WEST, bg.BTN_TR, bg.BTN_TR2},
+    bg.DEFAULT_CONFIG, digital_gas_ramp=0.75,
+  )
+  assert cmd_go["steer_norm"] == pytest.approx(1.0)
+  assert cmd_go["deadman_held"] is True
+  assert cmd_go["gas_norm"] == pytest.approx(0.75)
+  assert cmd_go["engage_pressed"] is True
+  assert cmd_go["cancel_pressed"] is False
+
+  # ZL brake (BTN_TL=310) + A right cancel (BTN_EAST=305) strictly override gas/engage
+  cmd_stop = bg.compute_gamepad_command(
+    prof, {bg.ABS_X: 58000, bg.ABS_Y: 32768}, ranges, {bg.BTN_TL, bg.BTN_TR, bg.BTN_EAST, bg.BTN_SOUTH},
+    bg.DEFAULT_CONFIG, digital_gas_ramp=0.9, digital_brake_ramp=0.5,
+  )
+  assert cmd_stop["steer_norm"] == pytest.approx(-1.0)
+  assert cmd_stop["gas_norm"] == 0.0
+  assert cmd_stop["brake_norm"] == pytest.approx(0.5)
+  assert cmd_stop["cancel_pressed"] is True
+  assert cmd_stop["engage_pressed"] is False
+
+
+def test_is_hid_profile_connected_rejects_bare_dying_acl():
+  from openpilot.selfdrive.carrot.server import bt_joystick_manager as mgr
+  from openpilot.tools.joystick import bt_uhid_bridge as ub
+
+  # Bare ACL Connected=True with empty UUIDs and failed Connect call MUST be rejected!
+  assert mgr._is_hid_profile_connected({"Connected": True, "UUIDs": []}, False, {"connected": False}) is False
+  assert mgr._is_hid_profile_connected({"Connected": True, "UUIDs": []}, True, {"connected": False}) is False
+  assert mgr._is_hid_profile_connected({"Connected": False, "UUIDs": ["00001124-0000-1000-8000-00805f9b34fb"]}, True, {}) is False
+  # Valid HID UUID or live evdev input MUST pass
+  assert mgr._is_hid_profile_connected({"Connected": True, "UUIDs": ["00001124-0000-1000-8000-00805f9b34fb"]}, True, {}) is True
+  assert mgr._is_hid_profile_connected({"Connected": False, "UUIDs": []}, False, {"connected": True}) is True
+  # Exact 170-byte report descriptor check
+  assert len(ub.SWITCH_PRO_057E_2009_RDESC) == 170
+  pkt = ub.build_uhid_create2("Pro Controller", "98:B6:E9:FD:32:D1", ub.SWITCH_PRO_057E_2009_RDESC)
+  assert len(pkt) == 4 + 128 + 64 + 64 + 2 + 2 + 16 + 170
