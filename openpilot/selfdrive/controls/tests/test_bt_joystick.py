@@ -314,3 +314,63 @@ def test_sony_hid_generic_buttons():
   )
   assert cmd_c["cancel_pressed"] is True
   assert cmd_c["engage_pressed"] is False
+
+
+def test_bt_manager_hci_handle_extraction_and_bytes():
+  from openpilot.selfdrive.carrot.server import bt_joystick_manager as mgr
+
+  dmesg = "\n".join([
+    "[ 7100.100000] Bluetooth: hci0 ACL packet for unknown connection handle 3804",
+    "[ 7589.128587] Bluetooth: hci0 advertising data length corrected",
+    "[ 7958.182137] Bluetooth: hci0 ACL packet for unknown connection handle 3804",
+    "[ 7960.000000] Bluetooth: hci0 ACL packet for unknown connection handle 16",
+    "[ 7961.000000] Bluetooth: hci0 ACL packet for unknown connection handle 16",
+  ])
+  handles = mgr._extract_recent_unknown_handles(dmesg, uptime_s=8000.0, max_age_s=120.0)
+  assert handles == [16, 3804]
+  assert mgr._format_hci_disconnect_bytes(3804) == ("dc", "0e")
+  assert mgr._format_hci_disconnect_bytes(16) == ("10", "00")
+  assert mgr._input_conf_allows_unbonded("#ClassicBondedOnly=true\nClassicBondedOnly=false\n") is True
+  assert mgr._input_conf_allows_unbonded("#ClassicBondedOnly=false\n") is False
+  assert mgr._is_known_bredr({"SupportedTechnologies": ["BR/EDR"]}) is True
+  assert mgr._is_known_bredr({"Class": 0x002508}) is True
+  assert mgr._is_known_bredr({"SupportedTechnologies": ["LE"]}) is False
+
+
+def test_bt_manager_format_error_and_b1_discovery_pause(tmp_path=None):
+  import json
+  import os
+  import tempfile
+  from openpilot.selfdrive.carrot.server import bt_joystick_manager as mgr
+
+  err = mgr._format_pair_error(RuntimeError("org.bluez.Error.AuthenticationTimeout"))
+  assert "SYNC" in err
+  assert "AuthenticationTimeout" in err
+
+  with tempfile.TemporaryDirectory() as td:
+    lock_p = os.path.join(td, "joystick-pairing.lock")
+    disc_p = os.path.join(td, "b1-discovery.json")
+
+    # Case 1: file did not exist -> created temporarily, deleted on exit
+    with mgr._pause_b1_discovery(lock_path=lock_p, discovery_path=disc_p):
+      assert os.path.exists(lock_p)
+      assert os.path.exists(disc_p)
+      with open(disc_p, "r", encoding="utf-8") as f:
+        data = json.load(f)
+      assert data["disabled"] is True
+      assert data["_temp_joystick_pair"] is True
+    assert not os.path.exists(lock_p)
+    assert not os.path.exists(disc_p)
+
+    # Case 2: file existed with disabled=False -> temporarily disabled, restored on exit
+    with open(disc_p, "w", encoding="utf-8") as f:
+      json.dump({"disabled": False, "selected": "AA:BB:CC:DD:EE:FF"}, f)
+    with mgr._pause_b1_discovery(lock_path=lock_p, discovery_path=disc_p):
+      with open(disc_p, "r", encoding="utf-8") as f:
+        patched = json.load(f)
+      assert patched["disabled"] is True
+      assert patched["selected"] == "AA:BB:CC:DD:EE:FF"
+    with open(disc_p, "r", encoding="utf-8") as f:
+      restored = json.load(f)
+    assert restored == {"disabled": False, "selected": "AA:BB:CC:DD:EE:FF"}
+    assert not os.path.exists(lock_p)

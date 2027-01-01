@@ -4204,7 +4204,7 @@
         <div class="settings-list">
           <div class="banner warn">
             <strong>안전 주의:</strong> 반드시 주변에 차량·장애물이 없는 안전한 공터 또는 시험장 저속 환경에서만 시험하세요.<br />
-            1) 아래에서 컨트롤러를 페어링·연결 → 2) 실시간 입력 모니터로 축 방향 확인 → 3) <strong>조이스틱 시험 모드</strong> 켜기 → 4) 정차 중 크루즈 진입(<code>A / Start</code>) 후 <code>L1 / LB</code> 데드맨을 누른 채로 조작 (브레이크와 <code>B / Circle</code> 해제는 데드맨 없이도 즉시 동작)
+            1) 아래에서 컨트롤러를 페어링·연결 → 2) 실시간 입력 모니터로 축 방향 확인 → 3) <strong>조이스틱 시험 모드</strong> 켜기 → 4) 정차 중 크루즈 진입(<code>A / + / Start</code>) 후 <code>L / LB / L1</code> 데드맨을 누른 채로 조작 (브레이크·<code>우측 B/A</code> 해제는 데드맨 없이도 즉시 동작)
           </div>
           <div class="setting-row setting-row--inline">
             <div>
@@ -4295,9 +4295,9 @@
               </div>
             </div>
             <div class="util-row" style="gap:8px;flex-wrap:wrap;">
-              <span class="val-chip" id="bj-chip-deadman">L1/LB 데드맨: 해제</span>
-              <span class="val-chip" id="bj-chip-engage">A/Start 크루즈 시작: 대기</span>
-              <span class="val-chip" id="bj-chip-cancel">B/Circle 즉시 해제: 대기</span>
+              <span class="val-chip" id="bj-chip-deadman">L/LB 데드맨: 해제</span>
+              <span class="val-chip" id="bj-chip-engage">+/Start·하단(A/B) 크루즈 시작: 대기</span>
+              <span class="val-chip" id="bj-chip-cancel">우측(B/A) 즉시 해제: 대기</span>
             </div>
           </div>
         </div>
@@ -4327,10 +4327,10 @@
           </div>
           <div class="setting-row setting-row--inline">
             <div>
-              <div class="row-title">L1/LB 데드맨 안전 버튼 필수<span class="row-key">deadman_required</span></div>
-              <p class="row-desc">켜두면 <code>L1/LB</code>를 누르고 있을 때만 조향·가속이 동작합니다. (브레이크·<code>B</code> 해제는 항상 동작)</p>
+              <div class="row-title">L/LB 데드맨 안전 버튼 필수<span class="row-key">deadman_required</span></div>
+              <p class="row-desc">켜두면 <code>L/LB/L1</code>을 누르고 있을 때만 조향·가속이 동작합니다. (<code>ZR/R2</code> 가속, <code>ZL/L2</code> 감속, 브레이크·<code>우측(B/A)</code> 해제는 항상 동작)</p>
             </div>
-            <label class="switch" aria-label="L1/LB 데드맨 안전 버튼 필수">
+            <label class="switch" aria-label="L/LB 데드맨 안전 버튼 필수">
               <input type="checkbox" id="sw-bj-deadman" />
               <span class="switch__track"></span>
             </label>
@@ -7033,12 +7033,12 @@
       document.getElementById("bj-live-brake-txt").textContent = `${Math.round(brake * 100)}% · -${(brake * Number(c.max_decel_mps2 || 20) * 0.1).toFixed(2)} m/s²`;
 
       const dm = document.getElementById("bj-chip-deadman");
-      dm.textContent = `L1/LB 데드맨: ${l.deadman_held ? "눌림 (동작 가능)" : "해제"}`;
+      dm.textContent = `L/LB 데드맨: ${l.deadman_held ? "눌림 (동작 가능)" : "해제"}`;
       dm.style.borderColor = l.deadman_held ? "#3bd16f" : "";
       const eg = document.getElementById("bj-chip-engage");
-      eg.textContent = `A/Start 크루즈 시작: ${l.engage_pressed ? "눌림" : "대기"}`;
+      eg.textContent = `+/Start·하단(A/B) 크루즈 시작: ${l.engage_pressed ? "눌림" : "대기"}`;
       const cx = document.getElementById("bj-chip-cancel");
-      cx.textContent = `B/Circle 즉시 해제: ${l.cancel_pressed ? "눌림" : "대기"}`;
+      cx.textContent = `우측(B/A) 즉시 해제: ${l.cancel_pressed ? "눌림" : "대기"}`;
     }
     function renderBjDevices(bz) {
       const box = document.getElementById("bj-bt-list");
@@ -7103,7 +7103,18 @@
         `;
         const btns = row.querySelector(".util-row");
         if (!dev.is_carrot_remote) {
-          if (!dev.paired) {
+          if (dev.connected) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-sm"; b.textContent = "해제";
+            b.addEventListener("click", () => bjDeviceAction(dev.address, "disconnect"));
+            btns.appendChild(b);
+          } else if (dev.paired) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "연결";
+            b.disabled = pairBusy;
+            b.addEventListener("click", () => bjDeviceAction(dev.address, "connect"));
+            btns.appendChild(b);
+          } else {
             const b = document.createElement("button");
             const isTargetBusy = pairBusy && pair.address === dev.address;
             b.type = "button";
@@ -7112,19 +7123,8 @@
             b.disabled = pairBusy;
             b.addEventListener("click", () => bjPairDevice(dev.address));
             btns.appendChild(b);
-          } else if (!dev.connected) {
-            const b = document.createElement("button");
-            b.type = "button"; b.className = "btn btn-primary btn-sm"; b.textContent = "연결";
-            b.disabled = pairBusy;
-            b.addEventListener("click", () => bjDeviceAction(dev.address, "connect"));
-            btns.appendChild(b);
-          } else {
-            const b = document.createElement("button");
-            b.type = "button"; b.className = "btn btn-sm"; b.textContent = "해제";
-            b.addEventListener("click", () => bjDeviceAction(dev.address, "disconnect"));
-            btns.appendChild(b);
           }
-          if (dev.paired) {
+          if (dev.paired || dev.trusted) {
             const f = document.createElement("button");
             f.type = "button"; f.className = "btn btn-danger btn-sm"; f.textContent = "삭제";
             f.addEventListener("click", () => bjDeviceAction(dev.address, "forget"));

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -17,6 +18,24 @@ from openpilot.tools.joystick import bt_gamepad
 AGENT_PATH = "/org/carrot/JoystickBluetoothAgent"
 DEVICE_IFACE = "org.bluez.Device1"
 ADAPTER_IFACE = "org.bluez.Adapter1"
+HID_PROFILE_UUID = "00001124-0000-1000-8000-00805f9b34fb"
+INPUT_CONF_PATH = "/etc/bluetooth/input.conf"
+INPUT_CONF_RUNTIME_PATH = "/run/carrot-bluetooth-input.conf"
+B1_DISCOVERY_PATH = os.path.join(
+  os.environ.get("CARROT_DATA_DIR", "/data/carrot"),
+  "b1-discovery.json",
+)
+PAIRING_LOCK_PATH = "/dev/shm/carrot-bluetooth/joystick-pairing.lock"
+_RUNTIME_INPUT_CONF_BODY = (
+  "[General]\n"
+  "IdleTimeout=0\n"
+  "ClassicBondedOnly=false\n"
+  "LEAutoSecurity=true\n"
+)
+_UNKNOWN_HANDLE_RE = re.compile(
+  r"\[\s*(\d+(?:\.\d+)?)\]\s+Bluetooth:.*unknown connection handle\s+(\d+)",
+  re.IGNORECASE,
+)
 ALLOWED_SERVICE_PREFIXES = (
   "00001124-",  # HID
   "00001812-",  # HOGP (BLE HID)
@@ -28,10 +47,9 @@ ALLOWED_SERVICE_PREFIXES = (
   "0000110e-",  # A/V Remote Control
   "0000110c-",  # A/V Remote Control Target
 )
-HID_PROFILE_UUID = "00001124-0000-1000-8000-00805f9b34fb"
 _SEEN_CACHE_TTL_S = 300.0
 _AUTH_TIMEOUT_GUIDE = (
-  "인증 시간 초과: 컨트롤러가 일반 재연결 상태일 수 있습니다. "
+  "인증 시간 초과: 컨트롤러가 일반 재연결 상태이거나 페어링 모드가 해제되었을 수 있습니다. "
   "상단 SYNC(페어링) 버튼을 LED가 좌우로 빠르게 흐를 때까지 3초 이상 길게 누른 상태에서 "
   "다시 [페어링·연결]을 눌러주세요."
 )
@@ -60,9 +78,9 @@ def _ensure_radio_powered() -> None:
   if os.path.exists("/sys/class/bluetooth/hci0"):
     return
   for args, to in (
-    (["sudo", "-n", "mkdir", "-p", "/data/bluetooth"], 3),
-    (["sudo", "-n", "touch", "/data/bluetooth/ENABLED"], 3),
-    (["sudo", "-n", "systemctl", "start", "carrot-bluetooth-radio"], 8),
+    (["sudo", "-n", "timeout", "3", "mkdir", "-p", "/data/bluetooth"], 4),
+    (["sudo", "-n", "timeout", "3", "touch", "/data/bluetooth/ENABLED"], 4),
+    (["sudo", "-n", "timeout", "8", "systemctl", "start", "carrot-bluetooth-radio"], 9),
   ):
     try:
       subprocess.run(args, check=False, timeout=to, stdin=subprocess.DEVNULL, capture_output=True)
@@ -70,11 +88,227 @@ def _ensure_radio_powered() -> None:
       pass
 
 
+def _input_conf_allows_unbonded(text: str) -> bool:
+  for line in str(text or "").splitlines():
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+      continue
+    if stripped.replace(" ", "").lower() == "classicbondedonly=false":
+      return True
+  return False
+
+
+def _ensure_classic_hid_input_conf() -> bool:
+  """Bind-mount ClassicBondedOnly=false onto /etc/bluetooth/input.conf if needed.
+
+  Returns True if bluetooth.service was restarted (callers must reset D-Bus).
+  """
+  if not os.path.exists(INPUT_CONF_PATH):
+    return False
+  try:
+    with open(INPUT_CONF_PATH, "r", encoding="utf-8", errors="ignore") as f:
+      if _input_conf_allows_unbonded(f.read()):
+        return False
+  except OSError:
+    return False
+
+  tmp_path = None
+  try:
+    fd, tmp_path = tempfile.mkstemp(prefix="carrot_bt_input_", suffix=".conf", dir="/tmp")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+      f.write(_RUNTIME_INPUT_CONF_BODY)
+      f.flush()
+      os.fsync(f.fileno())
+    cp_res = subprocess.run(
+      ["sudo", "-n", "timeout", "3", "cp", tmp_path, INPUT_CONF_RUNTIME_PATH],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    if cp_res.returncode != 0:
+      return False
+    subprocess.run(
+      ["sudo", "-n", "timeout", "3", "chmod", "644", INPUT_CONF_RUNTIME_PATH],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    mount_res = subprocess.run(
+      ["sudo", "-n", "timeout", "5", "mount", "--bind", INPUT_CONF_RUNTIME_PATH, INPUT_CONF_PATH],
+      check=False, timeout=6, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    if mount_res.returncode != 0:
+      return False
+    restart_res = subprocess.run(
+      ["sudo", "-n", "timeout", "10", "systemctl", "restart", "bluetooth.service"],
+      check=False, timeout=11, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+    if restart_res.returncode != 0:
+      subprocess.run(
+        ["sudo", "-n", "timeout", "5", "umount", INPUT_CONF_PATH],
+        check=False, timeout=6, stdin=subprocess.DEVNULL, capture_output=True,
+      )
+      return False
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+      chk = subprocess.run(
+        ["busctl", "--system", "status", "org.bluez"],
+        check=False, timeout=2, stdin=subprocess.DEVNULL, capture_output=True,
+      )
+      if chk.returncode == 0:
+        break
+      time.sleep(0.15)
+    return True
+  except Exception:
+    return False
+  finally:
+    if tmp_path and os.path.exists(tmp_path):
+      with suppress(OSError):
+        os.unlink(tmp_path)
+
+
+def _extract_recent_unknown_handles(dmesg_text: str, uptime_s: float, max_age_s: float = 120.0, limit: int = 4) -> list[int]:
+  handles: list[int] = []
+  seen: set[int] = set()
+  bt_lines = [ln for ln in str(dmesg_text or "").splitlines() if "bluetooth" in ln.lower()][-40:]
+  for line in reversed(bt_lines):
+    m = _UNKNOWN_HANDLE_RE.search(line)
+    if not m:
+      continue
+    try:
+      ts = float(m.group(1))
+      handle = int(m.group(2))
+    except ValueError:
+      continue
+    if handle < 0 or handle > 0x0FFF:
+      continue
+    if uptime_s > 0.0 and (uptime_s - ts) > max_age_s:
+      continue
+    if handle not in seen:
+      seen.add(handle)
+      handles.append(handle)
+      if len(handles) >= limit:
+        break
+  return handles
+
+
+def _format_hci_disconnect_bytes(handle: int) -> tuple[str, str]:
+  h = int(handle) & 0x0FFF
+  return f"{h & 0xFF:02x}", f"{(h >> 8) & 0xFF:02x}"
+
+
+def _read_uptime_s() -> float:
+  try:
+    with open("/proc/uptime", "r", encoding="utf-8") as f:
+      return float(f.read().split()[0])
+  except Exception:
+    return 0.0
+
+
+def _prepare_hci_radio() -> None:
+  if not os.path.exists("/sys/class/bluetooth/hci0"):
+    return
+  try:
+    uptime_s = _read_uptime_s()
+    res = subprocess.run(
+      ["dmesg"], check=False, timeout=3, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="ignore",
+    )
+    if res.returncode == 0 and res.stdout:
+      for handle in _extract_recent_unknown_handles(res.stdout, uptime_s):
+        lo_hex, hi_hex = _format_hci_disconnect_bytes(handle)
+        subprocess.run(
+          ["sudo", "-n", "timeout", "3", "hcitool", "cmd", "0x01", "0x0006", lo_hex, hi_hex, "13"],
+          check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+        )
+  except Exception:
+    pass
+  with suppress(Exception):
+    subprocess.run(
+      ["sudo", "-n", "timeout", "3", "hciconfig", "hci0", "pageto", "24000"],
+      check=False, timeout=4, stdin=subprocess.DEVNULL, capture_output=True,
+    )
+
+
+def _acquire_b1_discovery_pause(lock_path: str = PAIRING_LOCK_PATH, discovery_path: str = B1_DISCOVERY_PATH) -> dict:
+  """Create pairing lock and temporarily disable b1_monitor background discovery."""
+  state = {
+    "lock_path": lock_path,
+    "discovery_path": discovery_path,
+    "created_temp": False,
+    "backup_data": None,
+  }
+  with suppress(OSError):
+    os.makedirs(os.path.dirname(lock_path), mode=0o700, exist_ok=True)
+    with open(lock_path, "w", encoding="utf-8") as f:
+      f.write(f"{os.getpid()} {time.time():.3f}\n")
+
+  try:
+    if os.path.exists(discovery_path):
+      with open(discovery_path, "r", encoding="utf-8") as f:
+        existing = json.load(f)
+      if isinstance(existing, dict) and not existing.get("disabled"):
+        state["backup_data"] = dict(existing)
+        patched = dict(existing)
+        patched["disabled"] = True
+        _write_json_atomic(discovery_path, patched)
+    else:
+      _write_json_atomic(discovery_path, {"disabled": True, "_temp_joystick_pair": True})
+      state["created_temp"] = True
+  except Exception:
+    pass
+  return state
+
+
+def _release_b1_discovery_pause(state: dict | None) -> None:
+  if not state:
+    return
+  discovery_path = state.get("discovery_path", B1_DISCOVERY_PATH)
+  lock_path = state.get("lock_path", PAIRING_LOCK_PATH)
+  try:
+    if state.get("backup_data") is not None:
+      _write_json_atomic(discovery_path, state["backup_data"])
+    elif state.get("created_temp") and os.path.exists(discovery_path):
+      with open(discovery_path, "r", encoding="utf-8") as f:
+        current = json.load(f)
+      if isinstance(current, dict) and current.get("_temp_joystick_pair") is True:
+        os.unlink(discovery_path)
+  except Exception:
+    pass
+  with suppress(OSError):
+    if os.path.exists(lock_path):
+      os.unlink(lock_path)
+
+
+@contextmanager
+def _pause_b1_discovery(lock_path: str = PAIRING_LOCK_PATH, discovery_path: str = B1_DISCOVERY_PATH):
+  state = _acquire_b1_discovery_pause(lock_path=lock_path, discovery_path=discovery_path)
+  try:
+    yield state
+  finally:
+    _release_b1_discovery_pause(state)
+
+
 def _format_pair_error(exc: Exception) -> str:
   text = str(exc)
   if "AuthenticationTimeout" in text or "PageTimeout" in text or "ConnectionAttemptFailed" in text:
     return f"{_AUTH_TIMEOUT_GUIDE} ({text})"
   return text
+
+
+def _is_dbus_reconnect_error(exc: Exception) -> bool:
+  if isinstance(exc, (EOFError, BrokenPipeError, ConnectionResetError)):
+    return True
+  text = str(exc)
+  return any(tok in text for tok in ("ServiceUnknown", "NameHasNoOwner", "org.bluez", "Router closed")) and any(
+    tok in text for tok in ("ServiceUnknown", "NameHasNoOwner", "closed", "disconnected", "broken")
+  )
+
+
+def _is_known_bredr(props: dict) -> bool:
+  techs = [str(t).upper() for t in (props.get("SupportedTechnologies") or [])]
+  if "BR/EDR" in techs:
+    return True
+  cls = props.get("Class")
+  if isinstance(cls, int) and ((cls & 0x0500) == 0x0500 or cls == 0x002508):
+    return True
+  icon = str(props.get("Icon", "") or "").lower()
+  return "gaming" in icon
 
 
 def _write_json_atomic(path: str, data: dict) -> float:
@@ -176,6 +410,20 @@ class _AsyncBluezClient:
     self._seen_devices: dict[str, tuple[float, dict]] = {}
     self.pair_state: dict = {"state": "idle"}
 
+  async def _reset_router(self) -> None:
+    if self._agent_task and not self._agent_task.done():
+      self._agent_task.cancel()
+      with suppress(asyncio.CancelledError, Exception):
+        await self._agent_task
+    self._agent_task = None
+    if self._ctx is not None:
+      with suppress(Exception):
+        await self._ctx.__aexit__(None, None, None)
+    self._ctx = None
+    self._router = None
+    self._agent_registered = False
+    self._owner = None
+
   async def _ensure(self) -> None:
     if self._router is not None:
       return
@@ -187,8 +435,17 @@ class _AsyncBluezClient:
   async def _call(self, path: str, iface: str, method: str, sig=None, body=(), timeout: float = 10.0):
     from jeepney import DBusAddress, new_method_call
     from jeepney.wrappers import unwrap_msg
+    await self._ensure()
     msg = new_method_call(DBusAddress(path, bus_name="org.bluez", interface=iface), method, sig, body)
-    return unwrap_msg(await asyncio.wait_for(self._router.send_and_get_reply(msg), timeout))
+    try:
+      return unwrap_msg(await asyncio.wait_for(self._router.send_and_get_reply(msg), timeout))
+    except Exception as exc:
+      if _is_dbus_reconnect_error(exc):
+        await self._reset_router()
+        await self._ensure()
+        msg_retry = new_method_call(DBusAddress(path, bus_name="org.bluez", interface=iface), method, sig, body)
+        return unwrap_msg(await asyncio.wait_for(self._router.send_and_get_reply(msg_retry), timeout))
+      raise
 
   async def _objects(self) -> dict:
     await self._ensure()
@@ -252,7 +509,7 @@ class _AsyncBluezClient:
     )
     self._owner = unwrap_msg(await asyncio.wait_for(self._router.send_and_get_reply(owner_msg), 5))[0]
     try:
-      await self._call("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", (AGENT_PATH, "KeyboardDisplay"))
+      await self._call("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", (AGENT_PATH, "NoInputNoOutput"))
     except Exception as exc:
       if "AlreadyExists" not in str(exc):
         raise
@@ -260,7 +517,7 @@ class _AsyncBluezClient:
       await self._call("/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", "o", (AGENT_PATH,))
     self._agent_registered = True
 
-  async def _set_adapter_pairable(self, adapter_path: str) -> None:
+  async def _set_adapter_pairable(self, adapter_path: str, discoverable: bool = False) -> None:
     with suppress(Exception):
       await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Powered", ("b", True)))
     with suppress(Exception):
@@ -270,9 +527,9 @@ class _AsyncBluezClient:
     with suppress(Exception):
       await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "DiscoverableTimeout", ("u", 180)))
     with suppress(Exception):
-      await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Discoverable", ("b", True)))
+      await self._call(adapter_path, "org.freedesktop.DBus.Properties", "Set", "ssv", (ADAPTER_IFACE, "Discoverable", ("b", bool(discoverable))))
 
-  async def stop_scan(self) -> None:
+  async def stop_scan(self, drain_s: float = 0.25) -> None:
     if self._scan_task and not self._scan_task.done():
       self._scan_task.cancel()
       with suppress(asyncio.CancelledError, Exception):
@@ -285,8 +542,11 @@ class _AsyncBluezClient:
       if discovering:
         with suppress(Exception):
           await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
-    # Drain QCA 115200 UART inquiry traffic completely before ACL paging.
-    await asyncio.sleep(0.45)
+      with suppress(Exception):
+        await self._call(adapter_path, ADAPTER_IFACE, "SetDiscoveryFilter", "a{sv}", ({},))
+    # Drain QCA 115200 UART inquiry traffic before ACL paging while clock_offset stays fresh.
+    if drain_s > 0.0:
+      await asyncio.sleep(drain_s)
 
   async def _device_props(self, path: str) -> dict:
     try:
@@ -368,14 +628,19 @@ class _AsyncBluezClient:
 
   async def start_scan(self, duration_s: float = 20.0) -> None:
     _ensure_radio_powered()
+    restarted = _ensure_classic_hid_input_conf()
+    if restarted:
+      await self._reset_router()
+    _prepare_hci_radio()
     objects = await self._objects()
     adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
     if not adapters:
       raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
     adapter_path = adapters[0]
-    await self._set_adapter_pairable(adapter_path)
+    await self._set_adapter_pairable(adapter_path, discoverable=False)
     if self._scan_task and not self._scan_task.done():
       return
+    pause_state = _acquire_b1_discovery_pause()
     with suppress(Exception):
       await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
 
@@ -385,6 +650,7 @@ class _AsyncBluezClient:
       finally:
         with suppress(Exception):
           await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
+        _release_b1_discovery_pause(pause_state)
 
     self._scan_task = asyncio.create_task(_stop_later())
 
@@ -394,91 +660,197 @@ class _AsyncBluezClient:
       raise ValueError("유효하지 않은 MAC 주소입니다.")
     if self._pair_task and not self._pair_task.done():
       raise RuntimeError("이미 다른 기기와 페어링이 진행 중입니다.")
-    _ensure_radio_powered()
-    await self._ensure()
-    await self._ensure_agent()
-    self.pair_state = {"state": "preparing", "address": norm, "message": "검색 중지 및 컨트롤러 탐색 중..."}
+    self.pair_state = {"state": "preparing", "address": norm, "message": "블루투스 무선 상태 점검 및 준비 중..."}
 
     async def _run_pair():
       self._pairing_active = True
       try:
-        objects = await self._objects()
-        adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
-        if not adapters:
-          raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
-        adapter_path = adapters[0]
-        await self._set_adapter_pairable(adapter_path)
+        with _pause_b1_discovery():
+          _ensure_radio_powered()
+          restarted = _ensure_classic_hid_input_conf()
+          if restarted:
+            await self._reset_router()
+          _prepare_hci_radio()
+          await self._ensure()
+          await self._ensure_agent()
 
-        # 1. Locate device; if BlueZ pruned it after scan stopped, briefly scan up to 10s.
-        path = None
-        try:
-          path = await self._locate(norm)
-        except ValueError:
-          with suppress(Exception):
-            await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
-          for _ in range(20):
-            await asyncio.sleep(0.5)
-            try:
+          objects = await self._objects()
+          adapters = [p for p, ifaces in objects.items() if ADAPTER_IFACE in ifaces]
+          if not adapters:
+            raise RuntimeError("블루투스 어댑터를 찾을 수 없습니다.")
+          adapter_path = adapters[0]
+          await self._set_adapter_pairable(adapter_path, discoverable=False)
+
+          # Stop any active discovery from our own scan task before inspecting/removing stale cache.
+          if self._scan_task and not self._scan_task.done():
+            self._scan_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+              await self._scan_task
+          self._scan_task = None
+
+          path = None
+          props = {}
+          with suppress(ValueError):
+            path = await self._locate(norm)
+            props = await self._device_props(path)
+
+          paired = bool(props.get("Paired", False))
+          connected = bool(props.get("Connected", False))
+
+          if path and connected:
+            self._target_path = path
+            with suppress(Exception):
+              await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
+          else:
+            known_bredr = _is_known_bredr(props)
+            if not known_bredr:
+              cached = self._seen_devices.get(norm)
+              if cached and cached[1].get("is_gamepad"):
+                known_bredr = True
+
+            # Purge unbonded stale Device1 entries so BlueZ performs a fresh inquiry and populates clock_offset.
+            if path and not paired:
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "RemoveDevice", "o", (path,))
+              path = None
+              props = {}
+              await asyncio.sleep(0.2)
+
+            if not paired:
+              self.pair_state = {
+                "state": "preparing",
+                "address": norm,
+                "message": "컨트롤러 신호 탐색 중... 상단 SYNC 버튼을 LED가 좌우로 흐를 때까지 길게 눌러주세요.",
+              }
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
+              await asyncio.sleep(0.15)
+              transport = "bredr" if known_bredr else "auto"
+              with suppress(Exception):
+                await self._call(
+                  adapter_path,
+                  ADAPTER_IFACE,
+                  "SetDiscoveryFilter",
+                  "a{sv}",
+                  ({"Transport": ("s", transport), "DuplicateData": ("b", True)},),
+                )
+              with suppress(Exception):
+                await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
+
+              widened = (transport == "auto")
+              deadline = time.monotonic() + 20.0
+              widen_at = time.monotonic() + 8.0
+              while time.monotonic() < deadline:
+                if not widened and time.monotonic() >= widen_at:
+                  widened = True
+                  with suppress(Exception):
+                    await self._call(adapter_path, ADAPTER_IFACE, "StopDiscovery")
+                  await asyncio.sleep(0.15)
+                  with suppress(Exception):
+                    await self._call(
+                      adapter_path,
+                      ADAPTER_IFACE,
+                      "SetDiscoveryFilter",
+                      "a{sv}",
+                      ({"Transport": ("s", "auto"), "DuplicateData": ("b", True)},),
+                    )
+                  with suppress(Exception):
+                    await self._call(adapter_path, ADAPTER_IFACE, "StartDiscovery")
+                with suppress(ValueError):
+                  path = await self._locate(norm)
+                  break
+                await asyncio.sleep(0.25)
+
+              await self.stop_scan(drain_s=0.25)
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+
+              if path is None:
+                raise RuntimeError(
+                  "컨트롤러 신호가 감지되지 않습니다. 컨트롤러 상단 SYNC(페어링) 버튼을 "
+                  "LED가 좌우로 빠르게 흐를 때까지 길게 누른 뒤 다시 시도해 주세요."
+                )
               path = await self._locate(norm)
-              break
-            except ValueError:
-              continue
-          if path is None:
-            raise RuntimeError(
-              "컨트롤러 신호가 감지되지 않습니다. 컨트롤러의 페어링(SYNC) 버튼을 "
-              "LED가 빠르게 깜빡일 때까지 길게 누른 뒤 다시 시도해 주세요."
-            )
-
-        # 2. Always stop discovery and drain UART before pairing.
-        await self.stop_scan()
-
-        # 3. Re-locate after scan stops and inspect current properties.
-        path = await self._locate(norm)
-        self._target_path = path
-        props = await self._device_props(path)
-        paired = bool(props.get("Paired", False))
-        connected = bool(props.get("Connected", False))
-
-        # 4. Pre-trust BEFORE Pair() for Classic HID gamepads.
-        with suppress(Exception):
-          await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
-
-        # 5. Pair with Classic HID ConnectProfile fallback.
-        if not paired:
-          self.pair_state = {"state": "pairing", "address": norm, "message": "컨트롤러 인증(SSP) 진행 중..."}
-          try:
-            await self._call(path, DEVICE_IFACE, "Pair", timeout=25.0)
-          except Exception as pair_exc:
-            if "AlreadyExists" in str(pair_exc):
-              paired = True
             else:
-              # Fallback: some Classic HID controllers bond via L2CAP HID connect.
-              with suppress(Exception):
-                await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=15.0)
-              with suppress(Exception):
-                await self._call(path, DEVICE_IFACE, "Connect", timeout=15.0)
+              await self.stop_scan(drain_s=0.25)
+              await self._set_adapter_pairable(adapter_path, discoverable=False)
+
+            self._target_path = path
+            props = await self._device_props(path)
+            paired = bool(props.get("Paired", False))
+            connected = bool(props.get("Connected", False))
+
+            # Do NOT set Trusted=True before bonding/connection succeeds (avoids stale unbonded cache).
+            pair_exc = None
+            if not paired and not connected:
+              self.pair_state = {"state": "pairing", "address": norm, "message": "컨트롤러 인증(Just Works) 진행 중..."}
+              try:
+                await self._call(path, DEVICE_IFACE, "Pair", timeout=22.0)
+              except Exception as exc:
+                if "AlreadyExists" in str(exc):
+                  paired = True
+                else:
+                  pair_exc = exc
+
               props = await self._device_props(path)
-              paired = bool(props.get("Paired", False))
+              paired = paired or bool(props.get("Paired", False))
               connected = bool(props.get("Connected", False))
+
+            if not paired and not connected:
+              self.pair_state = {"state": "connecting", "address": norm, "message": "클래식 HID 직접 연결 시도 중..."}
+              with suppress(Exception):
+                await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+              props = await self._device_props(path)
+              connected = bool(props.get("Connected", False))
+              paired = paired or bool(props.get("Paired", False))
+              if not connected:
+                with suppress(Exception):
+                  await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
+                props = await self._device_props(path)
+                connected = bool(props.get("Connected", False))
+                paired = paired or bool(props.get("Paired", False))
               if not (paired or connected):
+                if pair_exc is not None:
+                  raise RuntimeError(_format_pair_error(pair_exc)) from pair_exc
+                raise RuntimeError(_AUTH_TIMEOUT_GUIDE)
+
+            if paired and not connected:
+              self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
+              try:
+                await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
+              except Exception as conn_exc:
+                if "AlreadyConnected" not in str(conn_exc):
+                  with suppress(Exception):
+                    await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+
+            props = await self._device_props(path)
+            paired = paired or bool(props.get("Paired", False))
+            connected = bool(props.get("Connected", False))
+            if not connected:
+              if pair_exc is not None:
                 raise RuntimeError(_format_pair_error(pair_exc)) from pair_exc
+              raise RuntimeError("컨트롤러와 연결되지 않았습니다. SYNC 모드 상태에서 다시 시도해 주세요.")
 
-        # 6. Ensure Trusted=True after bonding.
-        with suppress(Exception):
-          await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
+            with suppress(Exception):
+              await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
 
-        # 7. Connect HID input channel if not already connected.
-        props = await self._device_props(path)
-        connected = bool(props.get("Connected", False))
-        if not connected:
-          self.pair_state = {"state": "connecting", "address": norm, "message": "HID 입력 채널 연결 중..."}
-          try:
-            await self._call(path, DEVICE_IFACE, "Connect", timeout=20.0)
-          except Exception as conn_exc:
-            if "AlreadyConnected" not in str(conn_exc):
-              await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=15.0)
+          # Wait briefly for kernel hid-generic /dev/input/eventX creation and fix permissions.
+          cfg, _ = bt_gamepad.read_config_file(bt_gamepad.CONFIG_PATH)
+          input_info = {}
+          input_deadline = time.monotonic() + 2.5
+          while time.monotonic() < input_deadline:
+            input_info = bt_gamepad.sample_once(cfg)
+            if input_info.get("connected"):
+              break
+            await asyncio.sleep(0.25)
 
-        self.pair_state = {"state": "connected", "address": norm, "message": "페어링 및 연결이 완료되었습니다!"}
+          if input_info.get("connected"):
+            pad_name = input_info.get("name") or norm
+            pad_profile = input_info.get("profile") or "evdev"
+            msg = f"연결 완료: {pad_name} ({pad_profile})"
+          else:
+            msg = "블루투스 연결은 완료되었으나 입력 장치(/dev/input) 등록을 대기 중입니다."
+          self.pair_state = {"state": "connected", "address": norm, "message": msg}
       except Exception as exc:
         self.pair_state = {"state": "error", "address": norm, "error": str(exc)}
       finally:
@@ -498,20 +870,25 @@ class _AsyncBluezClient:
       adapter_path = path.rsplit("/", 1)[0]
       await self._call(adapter_path, ADAPTER_IFACE, "RemoveDevice", "o", (path,))
     elif action == "connect":
-      _ensure_radio_powered()
-      objects = await self._objects()
-      for adapter_path, ifaces in objects.items():
-        if ADAPTER_IFACE in ifaces:
-          await self._set_adapter_pairable(adapter_path)
-      await self.stop_scan()
-      path = await self._locate(norm)
-      with suppress(Exception):
-        await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
-      try:
-        await self._call(path, DEVICE_IFACE, "Connect", timeout=20.0)
-      except Exception as exc:
-        if "AlreadyConnected" not in str(exc):
-          await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=15.0)
+      with _pause_b1_discovery():
+        _ensure_radio_powered()
+        restarted = _ensure_classic_hid_input_conf()
+        if restarted:
+          await self._reset_router()
+        _prepare_hci_radio()
+        objects = await self._objects()
+        for adapter_path, ifaces in objects.items():
+          if ADAPTER_IFACE in ifaces:
+            await self._set_adapter_pairable(adapter_path, discoverable=False)
+        await self.stop_scan(drain_s=0.25)
+        path = await self._locate(norm)
+        try:
+          await self._call(path, DEVICE_IFACE, "Connect", timeout=18.0)
+        except Exception as exc:
+          if "AlreadyConnected" not in str(exc):
+            await self._call(path, DEVICE_IFACE, "ConnectProfile", "s", (HID_PROFILE_UUID,), timeout=18.0)
+        with suppress(Exception):
+          await self._call(path, "org.freedesktop.DBus.Properties", "Set", "ssv", (DEVICE_IFACE, "Trusted", ("b", True)))
     else:
       path = await self._locate(norm)
       await self._call(path, DEVICE_IFACE, "Disconnect", timeout=15.0)

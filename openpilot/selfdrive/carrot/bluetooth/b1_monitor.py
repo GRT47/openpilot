@@ -26,6 +26,7 @@ STATES = ('missing', 'ready', 'sending', 'waiting', 'driver_override', 'error')
 
 
 OTA_LOCK = RUNTIME / 'b1-ota.lock'
+PAIRING_LOCK = RUNTIME / 'joystick-pairing.lock'
 
 
 def maintenance_active():
@@ -325,7 +326,7 @@ class Monitor:
     # Setup is automatic while parked. Only an explicitly selected device can
     # break a tie. Scanning never takes ownership of a HID remote.
     setup = read_json(SETUP, {})
-    if setup.get('disabled') or not parked() or not radio_present() or not await radio_enabled():
+    if setup.get('disabled') or PAIRING_LOCK.exists() or not parked() or not radio_present() or not await radio_enabled():
       return
     await self.client.scan()
     await asyncio.sleep(5)
