@@ -451,9 +451,13 @@ def test_is_hid_profile_connected_rejects_bare_dying_acl():
 
 
 def test_switch_pro_uhid_handshake_and_0x30_translation():
+  import inspect
   import struct
   from openpilot.selfdrive.carrot.server import bt_joystick_manager as mgr
   from openpilot.tools.joystick import bt_uhid_bridge as ub
+
+  # Safe default: never send 0xA2 vendor output reports to Switch Pro clones (crashes 0x05D6)
+  assert inspect.signature(ub.connect_and_serve).parameters["allow_switch_output"].default is False
 
   # 50-byte Switch Pro Bluetooth HID_Interrupt (0xA2) Output Report 0x01 for Player 1 LED
   led_pkt = ub.build_switch_subcmd_output_report(0, 0x30, 0x01)

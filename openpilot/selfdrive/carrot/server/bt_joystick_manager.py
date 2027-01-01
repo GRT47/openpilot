@@ -1385,15 +1385,26 @@ class _AsyncBluezClient:
               props = await self._device_props(path)
               hid_connected = _is_hid_profile_connected(props, call_ok, bt_gamepad.sample_once(cfg))
 
-            # Final verification: wait briefly for /dev/input/eventX registration.
+            # Final verification: wait briefly for /dev/input/eventX registration and UHID stability.
             input_info = {}
             if hid_connected:
-              input_deadline = time.monotonic() + 2.5
-              while time.monotonic() < input_deadline:
-                input_info = bt_gamepad.sample_once(cfg)
-                if input_info.get("connected"):
-                  break
-                await asyncio.sleep(0.25)
+              if bridge_used:
+                stab_deadline = time.monotonic() + 0.6
+                while time.monotonic() < stab_deadline:
+                  uhid_chk = _read_uhid_status()
+                  if not (uhid_chk and uhid_chk.get("connected")):
+                    hid_connected = False
+                    if uhid_chk and uhid_chk.get("error"):
+                      pair_exc = RuntimeError(f"연결 직후 끊어짐: {uhid_chk.get('error')}")
+                    break
+                  await asyncio.sleep(0.15)
+              if hid_connected:
+                input_deadline = time.monotonic() + 2.5
+                while time.monotonic() < input_deadline:
+                  input_info = bt_gamepad.sample_once(cfg)
+                  if input_info.get("connected"):
+                    break
+                  await asyncio.sleep(0.25)
 
             uhid_final = _read_uhid_status()
             truly_connected = bool(
@@ -1661,6 +1672,25 @@ class BtJoystickManager:
       live["source"] = "preview"
     else:
       live["source"] = "onroad"
+
+    # Clear stale "connected" pair_state if the controller dropped after pairing.
+    if (not self._client._pairing_active) and self._client.pair_state.get("state") == "connected":
+      pair_addr = bt_gamepad.normalize_mac(self._client.pair_state.get("address", ""))
+      devices_now = self._bluez_cache.get("devices", []) or []
+      dev_connected = any(
+        bt_gamepad.normalize_mac(d.get("address", "")) == pair_addr and bool(d.get("connected"))
+        for d in devices_now
+      ) if pair_addr else False
+      if not bool(live.get("connected")) and not dev_connected:
+        uhid_last = bt_uhid_bridge.read_status(max_age_s=30.0)
+        if uhid_last and not uhid_last.get("connected") and uhid_last.get("error"):
+          self._client.pair_state = {
+            "state": "idle",
+            "address": pair_addr,
+            "message": f"연결이 해제되었습니다 ({uhid_last.get('error')}).",
+          }
+        else:
+          self._client.pair_state = {"state": "idle"}
 
     is_onroad = _read_param_bool("IsOnroad")
     return {

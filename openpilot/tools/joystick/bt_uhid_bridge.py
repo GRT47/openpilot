@@ -346,6 +346,7 @@ def connect_and_serve(
   rdesc: bytes = SWITCH_PRO_057E_2009_RDESC,
   sec_mode: str = "auto",
   switch_pro: bool = False,
+  allow_switch_output: bool = False,
 ) -> int:
   global _STOP_REQUESTED
   _STOP_REQUESTED = False
@@ -354,6 +355,7 @@ def connect_and_serve(
 
   mac_norm = str(mac or "").strip().upper()
   is_switch = bool(switch_pro or int(vendor) == 0x057E)
+  send_switch_output = bool(is_switch and allow_switch_output)
   stop_existing_bridge()
   with open(UHID_PID_PATH, "w", encoding="utf-8") as f:
     f.write(f"{os.getpid()}\n")
@@ -363,6 +365,9 @@ def connect_and_serve(
   uhid_fd = -1
   used_sec = 0
   connect_failed = False
+  runtime_disconnect = False
+  disconnect_reason = ""
+  disconnect_errno = 0
   try:
     ensure_uhid_access()
     _publish_status(mac_norm, name, 0, False, "connecting L2CAP HID", 0)
@@ -386,8 +391,9 @@ def connect_and_serve(
       _publish_status(mac_norm, name, 0, False, str(last_exc or "L2CAP connect failed"), last_errno)
       return 1
 
-    # Switch Pro Player-1 LED lock & simple HID mode (0x3F) so controller stays awake.
-    if is_switch:
+    # NOTE: Zhuhai Jieli (0x05D6) Switch Pro clones crash immediately when sent 50-byte
+    # 0xA2 0x01 vendor output reports on PSM 0x0013. Only send if explicitly requested.
+    if send_switch_output:
       for pkt_num, subcmd, arg, label in (
         (0, 0x30, 0x01, "SET_PLAYER_LIGHTS=1"),
         (1, 0x03, 0x3F, "SET_INPUT_REPORT_MODE=0x3F"),
@@ -418,7 +424,10 @@ def connect_and_serve(
 
       try:
         readable, _, _ = select.select([ctrl, intr, uhid_fd], [], [], 0.25)
-      except (OSError, ValueError):
+      except (OSError, ValueError) as exc:
+        runtime_disconnect = not _STOP_REQUESTED
+        disconnect_reason = str(exc)
+        disconnect_errno = int(getattr(exc, "errno", 0) or 0)
         break
 
       if intr in readable:
@@ -428,10 +437,15 @@ def connect_and_serve(
           pkt = None
         except OSError as exc:
           print(f"[bt_uhid] intr recv error: {exc}", flush=True)
+          runtime_disconnect = not _STOP_REQUESTED
+          disconnect_reason = str(exc)
+          disconnect_errno = int(getattr(exc, "errno", 0) or 0)
           break
         if pkt is not None:
           if not pkt:
             print("[bt_uhid] intr closed by peer", flush=True)
+            runtime_disconnect = not _STOP_REQUESTED
+            disconnect_reason = "interrupt channel closed by peer"
             break
           if pkt[0] == 0xA1 and len(pkt) > 1:
             raw_rep = pkt[1:]
@@ -458,10 +472,15 @@ def connect_and_serve(
           pkt = None
         except OSError as exc:
           print(f"[bt_uhid] ctrl recv error: {exc}", flush=True)
+          runtime_disconnect = not _STOP_REQUESTED
+          disconnect_reason = str(exc)
+          disconnect_errno = int(getattr(exc, "errno", 0) or 0)
           break
         if pkt is not None:
           if not pkt:
             print("[bt_uhid] ctrl closed by peer", flush=True)
+            runtime_disconnect = not _STOP_REQUESTED
+            disconnect_reason = "control channel closed by peer"
             break
           # Acknowledge HIDP SET_PROTOCOL / SET_IDLE / CONTROL handshakes cleanly.
           if (pkt[0] & 0xF0) in (0x60, 0x70):
@@ -475,13 +494,16 @@ def connect_and_serve(
           buf = b""
         except OSError as exc:
           print(f"[bt_uhid] uhid read error: {exc}", flush=True)
+          runtime_disconnect = not _STOP_REQUESTED
+          disconnect_reason = str(exc)
+          disconnect_errno = int(getattr(exc, "errno", 0) or 0)
           break
         if len(buf) >= 4:
           ev_type = struct.unpack_from("<I", buf, 0)[0]
           if ev_type == UHID_OUTPUT and len(buf) >= 4 + UHID_DATA_MAX + 2:
             size = struct.unpack_from("<H", buf, 4 + UHID_DATA_MAX)[0]
             payload = buf[4:4 + min(size, UHID_DATA_MAX)]
-            if payload:
+            if payload and (not is_switch or allow_switch_output):
               with suppress(OSError):
                 intr.send(b"\xA2" + payload)
           elif ev_type == UHID_GET_REPORT and len(buf) >= 8:
@@ -492,6 +514,8 @@ def connect_and_serve(
             req_id = struct.unpack_from("<I", buf, 4)[0]
             with suppress(OSError):
               os.write(uhid_fd, build_uhid_set_report_reply(req_id, err=0))
+    if runtime_disconnect:
+      _publish_status(mac_norm, name, used_sec, False, disconnect_reason or "disconnected", disconnect_errno)
     return 0
   finally:
     if uhid_fd >= 0:
@@ -503,7 +527,7 @@ def connect_and_serve(
       if sock is not None:
         with suppress(OSError):
           sock.close()
-    if not connect_failed:
+    if not connect_failed and not runtime_disconnect:
       _unlink_quiet(UHID_STATUS_PATH)
     _unlink_quiet(UHID_PID_PATH)
 
@@ -557,7 +581,8 @@ def main(argv=None) -> int:
   parser.add_argument("--mac", default="", help="Target Bluetooth MAC address")
   parser.add_argument("--name", default="Pro Controller", help="Device name")
   parser.add_argument("--sec-mode", choices=("auto", "low", "medium"), default="auto", help="L2CAP security level order")
-  parser.add_argument("--switch-pro", action="store_true", help="Enable Switch Pro LED/report handshake & 0x30->0x3F translation")
+  parser.add_argument("--switch-pro", action="store_true", help="Enable Switch Pro 0x30/0x21->0x3F translation")
+  parser.add_argument("--allow-switch-output", action="store_true", help="Allow 0xA2 output reports to Switch Pro (unsafe on 0x05D6 clones)")
   parser.add_argument("--stop", action="store_true", help="Stop any running bridge")
   parser.add_argument("--self-test", action="store_true", help="Verify /dev/uhid descriptor and bt_gamepad parsing")
   args = parser.parse_args(argv)
@@ -569,7 +594,13 @@ def main(argv=None) -> int:
     return run_self_test()
   if not args.mac:
     parser.error("--mac is required")
-  return connect_and_serve(args.mac, name=args.name, sec_mode=args.sec_mode, switch_pro=args.switch_pro)
+  return connect_and_serve(
+    args.mac,
+    name=args.name,
+    sec_mode=args.sec_mode,
+    switch_pro=args.switch_pro,
+    allow_switch_output=args.allow_switch_output,
+  )
 
 
 if __name__ == "__main__":
