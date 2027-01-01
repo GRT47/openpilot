@@ -538,6 +538,13 @@ def _read_service_logs(lines: int = 80) -> str:
   return (res.stdout or "")[-32_000:]
 
 
+def _read_reality_view_aux_status() -> dict:
+  data = _read_json(_state_dir() / "reality_view_aux_status.json")
+  if not isinstance(data, dict):
+    return {"state": "not_running"}
+  return data
+
+
 def build_status_payload() -> dict:
   storage = _storage_info()
   release = _read_release_info()
@@ -553,6 +560,7 @@ def build_status_payload() -> dict:
     "release": release,
     "optimizations": opts,
     "drift": _compute_drift(release, opts),
+    "reality_view_aux": _read_reality_view_aux_status(),
   }
 
 

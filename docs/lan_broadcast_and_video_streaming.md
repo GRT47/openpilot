@@ -1,10 +1,11 @@
-# 로컬 네트워크 브로드캐스트(UDP 7705) 및 온디맨드 실시간 영상 스트리밍 명세
+# 로컬 네트워크 브로드캐스트(UDP 7705), 리얼리티뷰(UDP 7707/7708 · :7001), 온디맨드 실시간 영상 스트리밍 명세
 
-이 문서는 carrotpilot(`carrot-wip`)이 로컬 네트워크(LAN)에서 송신하는 **UDP `7705` 브로드캐스트(및 연동 포트 `7706`)** 와, 외부 클라이언트가 접속할 때만 송신하는 **온디맨드 실시간 주행영상 스트리밍 경로 3가지**의 프로토콜·와이어 포맷·동작 조건·알려진 이슈를 소스 코드 및 실기기(`comma mici`) 기준으로 정리한 기술 레퍼런스입니다.
+이 문서는 carrotpilot(`grt-wip-test`)이 로컬 네트워크(LAN)에서 송신하는 **UDP `7705` 브로드캐스트(및 연동 포트 `7706`)**, 안드로이드 앱 3D 렌더링용 **리얼리티뷰 실시간 씬 스트림(`UDP 7707` 유니캐스트 / `UDP 7708` Jetson 보조 비전 / `:7001` HTTP·SSE)**, 그리고 외부 클라이언트가 접속할 때만 송신하는 **온디맨드 실시간 주행영상 스트리밍 경로 3가지**의 프로토콜·와이어 포맷·동작 조건·알려진 이슈를 소스 코드 및 실기기(`comma mici`) 기준으로 정리한 기술 레퍼런스입니다.
 
 > **핵심 요약**
 > - 수신자 없이 로컬망에 영상을 상시 뿌리는(UDP 브로드캐스트형) 영상 송신 로직은 **없습니다.**
-> - 상시 로컬망 브로드캐스트는 **UDP `7705` JSON**(기기/주행 요약 + 내비 수신기 탐색 비콘)만 동작합니다.
+> - 상시 로컬망 브로드캐스트는 **UDP `7705` JSON**(기기/주행 요약 + 리얼리티뷰 포트 광고 + 내비 수신기 탐색 비콘)만 동작합니다.
+> - **리얼리티뷰(Reality View) 3D 씬 데이터**는 **구독자가 있을 때만** `UDP 7707` **유니캐스트**(JSON 또는 `RVB1` 초경량 바이너리, 평균 `178 ~ 270 B @ 20Hz`) 또는 `:7001/api/reality_view/*` **HTTP/SSE**(내부망·Tailscale 공용)로 전송됩니다. 미구독 시 CPU/네트워크 부하는 **`0`**입니다.
 > - 실시간 주행영상은 모두 **클라이언트가 요청/접속할 때만 전송되는 온디맨드 방식**이며, 현재 실기기(native `carrot-web`)에서는 `:7000` WebSocket 경로만 활성 상태입니다.
 
 ---
@@ -21,9 +22,18 @@
    - [3.1 경로 1: Carrot Web `:7000` WebSocket (현재 활성 · 권장)](#31-경로-1-carrot-web-7000-websocket-현재-활성--권장)
    - [3.2 경로 2: Carrot Vision WebRTC `:5001` (구형 웹 모드 · 현재 비활성)](#32-경로-2-carrot-vision-webrtc-5001-구형-웹-모드--현재-비활성)
    - [3.3 경로 3: Xiaoge 데이터/비전 서버 (`TCP 7711` + `HTTP 8082`, 현재 비활성)](#33-경로-3-xiaoge-데이터비전-서버-tcp-7711--http-8082-현재-비활성)
-4. [녹화 영상·기타 로컬 탐색/외부 보고 경로](#4-녹화-영상기타-로컬-탐색외부-보고-경로)
-5. [클라이언트 연동 가이드 (최소 예제)](#5-클라이언트-연동-가이드-최소-예제)
-6. [보안 및 네트워크 주의사항](#6-보안-및-네트워크-주의사항)
+4. [리얼리티뷰(Reality View) 실시간 3D 씬 스트리밍 명세 (`UDP 7707` / `7708` / `:7001`)](#4-리얼리티뷰reality-view-실시간-3d-씬-스트리밍-명세-udp-7707--7708--7001)
+   - [4.1 아키텍처 개요 (콤마 단독 vs `+ Jetson` · 미구독 시 부하 0)](#41-아키텍처-개요-콤마-단독-vs--jetson--미구독-시-부하-0)
+   - [4.2 통일 3D 좌표계 및 코드표 (객체 클래스·노면 화살표·신호등)](#42-통일-3d-좌표계-및-코드표-객체-클래스노면-화살표신호등)
+   - [4.3 탐색 → 구독/Keepalive → 해제 프로토콜 (`UDP 7707` / `7706`)](#43-탐색--구독keepalive--해제-프로토콜-udp-7707--7706)
+   - [4.4 JSON 포맷 (`format: "json"`, `navi_debug: 2`)](#44-json-포맷-format-json-navi_debug-2)
+   - [4.5 `RVB1` 바이너리 포맷 (`format: "rvb1"`, 권장 · Little-Endian)](#45-rvb1-바이너리-포맷-format-rvb1-권장--little-endian)
+   - [4.6 HTTP Snapshot / SSE 경로 (`:7001`, LAN · Tailscale 공용)](#46-http-snapshot--sse-경로-7001-lan--tailscale-공용)
+   - [4.7 Jetson 보조 비전 피더 규격 (`UDP 7708`) 및 빅모델 보호 정책](#47-jetson-보조-비전-피더-규격-udp-7708-및-빅모델-보호-정책)
+   - [4.8 안드로이드(Kotlin) 최소 연동 예제 및 60~120fps 보간 팁](#48-안드로이드kotlin-최소-연동-예제-및-60120fps-보간-팁)
+5. [녹화 영상·기타 로컬 탐색/외부 보고 경로](#5-녹화-영상기타-로컬-탐색외부-보고-경로)
+6. [클라이언트 연동 가이드 (최소 예제)](#6-클라이언트-연동-가이드-최소-예제)
+7. [보안 및 네트워크 주의사항](#7-보안-및-네트워크-주의사항)
 
 ---
 
@@ -33,6 +43,8 @@
 flowchart LR
   subgraph Device["comma 기기 (예: 192.168.1.124)"]
     CM["carrot_man.py"]
+    RV["RealityViewServer"]
+    CW7001["creep_fix_web.py (:7001)"]
     CN["carrot_navi.py"]
     CW["carrot-web native (:7000)"]
     WR["carrot_webrtcd (:5001)"]
@@ -41,9 +53,13 @@ flowchart LR
     AV["avahi-daemon (:5353)"]
   end
 
-  CM -- "UDP 7705 (1s / 연결 시 0.2s)" --> LAN["로컬망 (브로드캐스트)"]
+  JET["Jetson Orin Nano (선택)"] -- "UDP 7708 (10Hz 보조 비전)" --> RV
+  CM -- "UDP 7705 (1s / 연결 시 0.2s, rv_port 광고)" --> LAN["로컬망 (브로드캐스트)"]
   CN -- "UDP 7705 (1s, 전 IPv4 I/F)" --> LAN
   APP["휴대폰 내비 / 클라이언트"] -- "UDP 7706 (JSON)" --> CM
+  AND["안드로이드 리얼리티뷰 앱"] <-- "UDP 7707 (구독 + 20Hz 유니캐스트 JSON/RVB1)" --> RV
+  AND <-- "HTTP/SSE :7001 /api/reality_view/*" --> CW7001
+  RV -- "/dev/shm/carrot_reality_view.json" --> CW7001
   APP -. "WS 7714 (지도→기기)" .-> CN
   VIEW["브라우저 / 태블릿 / Jetson"] <-- "WS :7000 /api/v1/drive/video" --> CW
   VIEW <-- "WS :7000 /ws/camera/road" --> CW
@@ -57,7 +73,10 @@ flowchart LR
 |---|---|---|---|---|---|
 | `carrot_man` 상태 요약 | `UDP 7705` | 기기 → LAN (브로드캐스트/유니캐스트) | **활성** | 상시 (`always_run`) | `openpilot/selfdrive/carrot/carrot_man.py` |
 | `carrot_navi` 탐색 비콘 | `UDP 7705` | 기기 → 전 IPv4 I/F (브로드캐스트) | **활성** | 상시 (`--no-beacon` 미지정) | `openpilot/selfdrive/carrot/carrot_navi.py` |
-| `carrot_man` 내비/제어 수신 | `UDP 7706` | 앱 → 기기 | **활성** | 상시 | `openpilot/selfdrive/carrot/carrot_serv.py` |
+| `carrot_man` 내비/제어 수신 | `UDP 7706` | 앱 → 기기 | **활성** | 상시 (`RV_SUBSCRIBE`도 겸용) | `openpilot/selfdrive/carrot/carrot_serv.py` |
+| **리얼리티뷰 (UDP)** | `UDP 7707` | 양방향 (구독 시 20Hz 유니캐스트) | **활성 (대기 0%)** | 구독자 존재 시에만 `can`/`SubMaster` 오픈 | `openpilot/selfdrive/carrot/reality_view.py` |
+| **리얼리티뷰 (Jetson 입력)** | `UDP 7708` | Jetson → 기기 (10Hz 보조 비전) | **활성 (선택)** | Jetson 연동 및 구독 수요 존재 시 | `tools/jetlink/reality_view_aux.py` |
+| **리얼리티뷰 (HTTP/SSE)** | `HTTP 7001` | 온디맨드 Snapshot / SSE | **활성** | LAN 직결 또는 Tailscale Bearer 인증 | `openpilot/selfdrive/carrot/server/creep_fix_web.py` |
 | **영상 경로 1**: Carrot Web | `TCP/WS 7000` | 온디맨드 양방향 (다중 시청자) | **활성** | `CarrotVisionEnabled=1` + native `carrot-web` | `webapp/crates/server/src/http/road.rs`, `feeds/road.rs` |
 | **영상 경로 2**: Carrot WebRTC | `HTTP/WebRTC 5001` | 온디맨드 P2P (단일 소유자) | 비활성 | `CarrotVisionEnabled=1` **AND** `/dev/shm/carrot_web_native` 없음 | `openpilot/system/webrtc/carrot_webrtcd.py`, `carrot_session.py` |
 | **영상 경로 3**: Xiaoge 비전/데이터 | `TCP 7711` / `HTTP 8082` | 온디맨드 서버 / 스냅샷 | 비활성 | `ShareData=1` (데이터는 Tesla CAN 전용) | `openpilot/selfdrive/carrot/xiaoge_data.py`, `xiaoge/v_asm_server.py` |
@@ -89,8 +108,11 @@ flowchart LR
 | `CarrotRouteActive` | `bool` | `self.navi_points_active` | `false` | 내비 경로 활성화 여부 |
 | `ip` | `str` | `socket.gethostbyname(socket.gethostname())` (비PC) | IP 문자열 | 기기 IP (**아래 버그 참고**) |
 | `port` | `int` | `self.carrot_man_port` | `7706` | 기기 UDP 수신 포트 |
-| `navi_debug` | `int` | 상수 | `0` | `carrot_man` 패킷 식별자 |
+| `navi_debug` | `int` | 상수 | `0` | `carrot_man` 패킷 식별자 (`1`=내비 비콘, `2`=리얼리티뷰 JSON 프레임) |
 | `navi_http_port` | `int` | `NAVI_HTTP_PORT` | `7713` | 내비 HTTP 수신 포트 |
+| `rv_port` | `int` | `RV_UDP_PORT` | `7707` | 리얼리티뷰 UDP 구독·유니캐스트 포트 |
+| `rv_http_port` | `int` | `RV_HTTP_PORT` | `7001` | 리얼리티뷰 HTTP Snapshot/SSE 포트 |
+| `rv_ver` | `int` | `RV_VERSION` | `1` | 리얼리티뷰 스키마/RVB1 버전 |
 | `log_carrot` | `str` | `carState.logCarrot` | `""` | Carrot 상태 로그 문자열 |
 | `v_cruise_kph` | `float \| int` | `carState.vCruise` | `0` | 설정 크루즈 속도 (km/h) |
 | `carcruiseSpeed` | `float \| int` | `cruiseState.speed * 3.6` | `0` | 차량 크루즈 속도 (km/h) |
@@ -261,7 +283,270 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
 
 ---
 
-## 4. 녹화 영상·기타 로컬 탐색/외부 보고 경로
+## 4. 리얼리티뷰(Reality View) 실시간 3D 씬 스트리밍 명세 (`UDP 7707` / `7708` / `:7001`)
+
+테슬라 리얼리티뷰와 동일하게 **콤마·Jetson은 센서 융합 및 3D 좌표 벡터만 송출하고, 안드로이드 디바이스 GPU가 `60~120 fps`로 보간 렌더링**하는 분리형 아키텍처입니다.
+
+- **주요 소스**:
+  - 콤마 융합/송출 서버: `openpilot/selfdrive/carrot/reality_view.py`, `openpilot/selfdrive/carrot/carrot_man.py`
+  - HTTP Snapshot / SSE 게이트웨이: `openpilot/selfdrive/carrot/server/creep_fix_web.py` (`:7001`)
+  - Jetson 보조 비전 피더(선택): `tools/jetlink/reality_view_aux.py`, `tools/jetlink/admin/admin_server.py`
+
+### 4.1 아키텍처 개요 (콤마 단독 vs `+ Jetson` · 미구독 시 부하 0)
+
+| 항목 | 콤마 단독 (`jetson: 0`) | `+ Jetson` 확장 (`jetson: 1`) |
+| :--- | :--- | :--- |
+| **객체 위치·속도** | 만도 레이더 `liveTracks`(32슬롯) + 순정 카메라 `bus=1 0x238~0x24f`(8슬롯) 융합 + NMS 중복 제거 | 기존 융합 결과에 광각 카메라(`wideRoadCam`) 근거리 사각지대 객체 병합 (`src: "J"`) |
+| **차종·보행자 분류** | 순정 카메라 `m0[6] & 0x0f` (`승용/SUV/버스/오토바이/보행자/자전거`, 협각 최대 8개) | 개수 제한 없이 전방 광각 전체 분류 (`트럭/라바콘·볼라드` 포함) |
+| **차량 전면 방향 (`yaw`)** | 움직이는 차량(선행·차선변경·주행 대향차 `180°`) = 차선 접선각 + 횡속도 벡터 | 정지 차량(교차로 `±90°` 대기·맞은편 정차 `180°`) 외형 기반 `yaw` 우선 적용 |
+| **바닥 화살표·신호등·정지선** | `carrotNavi` (`laneCurrent`/`laneAhead` `turnInfo[]`, `trafficSignal`)를 `modelV2` 차선에 투영 (`src: "N"`) | Jetson 노면 페인트 IPM 역투영·신호등 인식이 있으면 우선 대체 (`src: "J"`) |
+| **평균 패킷 / 대역폭 (`20Hz`)** | `RVB1` 약 **`210 ~ 280 B`** (`~5 KB/s`), JSON 약 `650 ~ 1,100 B` (`~18 KB/s`) | `RVB1` 약 **`280 ~ 420 B`** (`~7 KB/s`), JSON 단일 MTU `<= 1,400 B` 상한 보장 |
+
+> **부팅·자원 안전 설계**:
+> - `RealityViewServer`는 이미 리틀 코어(`[0, 1, 2]`)에서 동작 중인 `carrot_man.py` 내부 데몬 스레드로 실행되므로 **콜드부팅 시간 증가가 `0초`**입니다.
+> - 활성 구독자(UDP `7707` 리스 또는 `:7001` SSE 수요)가 **`0`명**이면 `can`(`100Hz`) 및 `SubMaster` 소켓을 닫고 `select(timeout=0.25)` 상태로 대기하므로 **CPU 점유율 `0%`, 무선 트래픽 `0 B/s`**입니다.
+> - Wi-Fi 브로드캐스트 병목을 피하기 위해 **탐색만 기존 `UDP 7705`**, **실제 `20 Hz` 씬 데이터는 요청 클라이언트 IP로만 유니캐스트(Unicast)** 전송합니다.
+
+### 4.2 통일 3D 좌표계 및 코드표 (객체 클래스·노면 화살표·신호등)
+
+**좌표계 원점**: 자차 전면 범퍼 중앙 지면 `(0, 0, 0)` (자차 차체는 `x ∈ [-4.55, 0.0]`, `y ∈ [-0.91, +0.91]`)
+
+| 축 / 값 | 방향 및 단위 | 비고 |
+| :--- | :--- | :--- |
+| **`+X`** | 전방 (`m`) | `modelV2`는 카메라 기준이므로 `-1.1m`, `0x238`은 `-0.9m` 보정 완료 |
+| **`+Y` / `-Y`** | **`+Y` = 우측 (`m`)**, `-Y` = 좌측 (`m`) | `liveTracks`/`radarState` ISO `+yRel`(좌측)은 서버에서 부호 반전(`y = -yRel`) 완료 |
+| **`+Z`** | 상방 지면 높이 (`m`) | 도로 노면 데칼은 `z = 0.015 ~ 0.03` 권장 |
+| **`yaw`** | 라디안 (`-π ~ +π`) | `0`=전방 동일방향, **`+π/2`=우향**(좌측 교차도로 대기), **`-π/2`=좌향**(우측 교차도로 대기), **`±π`=대향차** |
+
+**차선 X 격자 (`X_GRID`, 10포인트 고정)**: `[0, 4, 8, 12, 18, 25, 33, 42, 52, 65]` (m)
+
+**객체 클래스 코드 (`cls`)**:
+
+| 코드 | 이름 | 기본 치수 `(L × W)` | 출처 매핑 |
+|---:|---|---|---|
+| `0` | `unknown` | `4.45 × 1.86 m` | 미분류 (보통 `1`로 정규화) |
+| `1` | `car` (승용차) | `4.45 × 1.86 m` | `0x238: 0x1`, 레이더 단독 기본값 |
+| `2` | `bus` (버스/대형) | `9.20 × 2.42 m` | `0x238: 0x2` |
+| `3` | `moto` (오토바이) | `1.90 × 0.72 m` | `0x238: 0x3` |
+| `4` | `truck` (화물트럭) | `6.80 × 2.28 m` | Jetson 비전 |
+| `5` | `ped` (보행자) | `0.55 × 0.55 m` | `0x238: 0x5` |
+| `6` | `bike` (자전거) | `1.90 × 0.72 m` | `0x238: 0x6` |
+| `7` | `suv` (SUV/RV) | `4.55 × 2.02 m` | `0x238: 0x1` 중 `w_avg >= 1.98m` 또는 Jetson |
+| `8` | `cone` (라바콘/규제봉) | `0.45 × 0.45 m` | Jetson 비전 |
+
+**노면 화살표 코드 (`t`)**: `0=none`, `1=직진(↑)`, `2=좌회전(↰)`, `3=우회전(↱)`, `4=직진+좌회전(↑↰)`, `5=직진+우회전(↑↱)`, `6=유턴(↶)`, `7=좌회전+유턴(↰↶)`, `8=횡단보도 예고 마름모(◇)`
+
+**신호등 상태 코드 (`st`)**: `0=unknown`, `1=적색`, `2=황색`, `3=녹색`, `4=좌회전 녹색`, `5=직진+좌회전 녹색`
+
+**센서 출처 코드 (`src`)**: `R`(0)=레이더 단독, `C`(1)=순정 카메라(`0x238`) 단독, `F`(2)=카메라+레이더 융합, `J`(3)=Jetson 광각 비전 보강, `N`(4)=`carrotNavi` 투영
+
+### 4.3 탐색 → 구독/Keepalive → 해제 프로토콜 (`UDP 7707` / `7706`)
+
+1. **탐색**: 안드로이드 앱이 `UDP 7705`에서 `navi_debug: 0` 패킷 수신 시 **`recvfrom`의 송신 IP(`sender_ip`)**와 `rv_port`(`7707`), `rv_http_port`(`7001`), `rv_ver`(`1`)를 확인합니다. *(참고: `ip` 필드에는 `tailscale0` 주소가 들어갈 수 있으므로 `sender_ip` 우선 사용)*
+2. **구독 및 Keepalive (2~3초마다 재전송, 서버 TTL `10.0초`)**: `<sender_ip>:7707` (또는 호환용 `UDP 7706`)으로 아래 JSON 송신:
+   ```json
+   {"cmd": "subscribe", "format": "rvb1", "hz": 20, "reply_port": 0}
+   ```
+   - `format`: `"rvb1"`(권장, 초경량 바이너리) 또는 `"json"`(디버깅용)
+   - `hz`: `1..20` (기본 `20`)
+   - `reply_port`: `0`(요청을 보낸 에페메럴 포트로 수신 — 권장), `7705`(기존 `7705` 소켓에서 `navi_debug: 2`로 함께 수신), 또는 `1024..65535`
+   - 서버 응답 (`reality_view_ack`):
+     ```json
+     {"ok":true,"type":"reality_view_ack","status":"subscribed","ver":1,"format":"rvb1","hz":20,"dest_port":54321,"ttl_s":10.0}
+     ```
+   - 보안 제한: 최대 구독자 `8`명. 브로드캐스트(`255.255.255.255`, `*.255`), 멀티캐스트, 공인 IP, 통신사 `10.0.0.0/8`은 거부(`127.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`, `100.64.0.0/10`만 허용).
+3. **상태 확인 / 해제**:
+   - Ping: `{"cmd": "ping"}` → `{"ok":true,"type":"reality_view_ack","status":"pong","ver":1,"active":true,"subscribers":1,"jetson":false}`
+   - 해제(앱 백그라운드/종료 시 권장): `{"cmd": "unsubscribe", "reply_port": 0}`
+
+### 4.4 JSON 포맷 (`format: "json"`, `navi_debug: 2`)
+
+```json
+{
+  "navi_debug": 2,
+  "type": "reality_view",
+  "ver": 1,
+  "seq": 142,
+  "ts": 1234.567,
+  "jetson": 1,
+  "ego": {"v": 42.3, "vc": 60, "st": -1.2, "brk": 0, "act": 1, "lim": 60},
+  "road": {
+    "l": [[-5.0,-5.0,-4.9,-4.8,-4.7,-4.6,-4.4,-4.2,-4.0,-3.8], [-1.7,-1.7,-1.6,-1.6,-1.5,-1.4,-1.3,-1.2,-1.1,-1.0], [1.7,1.7,1.7,1.8,1.8,1.9,2.0,2.1,2.2,2.3], [5.0,5.0,5.0,5.1,5.1,5.2,5.3,5.4,5.5,5.6]],
+    "lp": [0.42, 0.91, 0.89, 0.35],
+    "e": [[-8.2,-8.2,-8.1,-8.0,-7.9,-7.8,-7.6,-7.4,-7.2,-7.0], [6.8,6.8,6.8,6.9,6.9,7.0,7.1,7.2,7.3,7.4]],
+    "p": [0.0, 0.0, 0.02, 0.05, 0.09, 0.14, 0.21, 0.28, 0.36, 0.45]
+  },
+  "o": [
+    {"id": 12, "cls": 1, "x": 14.8, "y": 0.12, "yaw": 0.02, "v": 11.4, "w": 1.86, "l": 4.45, "brk": 0, "lead": 1, "src": "F"},
+    {"id": 45, "cls": 2, "x": 28.4, "y": -8.9, "yaw": 3.12, "v": -10.8, "w": 2.42, "l": 9.20, "brk": 0, "lead": 0, "src": "J"}
+  ],
+  "ar": [{"x": 18.0, "y": 0.0, "t": 1, "rec": 1, "yaw": 0.02, "src": "N"}],
+  "sg": [{"x": 38.0, "y": 7.7, "st": 3, "rem": 12, "src": "N"}],
+  "sl": [32.0]
+}
+```
+
+- 단일 UDP MTU(`1,400 B`) 초과 시 서버가 `ar` 후반 → 가장 먼 비-선행 객체(`lead == 0`) 순으로 자동 축소해 단편화를 방지합니다.
+- `ego`: `v`(km/h), `vc`(SCC 설정 km/h), `st`(조향각 deg), `brk`(제동등 0/1), `act`(제어 활성 0/1), `lim`(도로 제한속도 km/h, 없으면 0).
+- `o[]`: `id`(추적 ID), `cls`, `x`/`y`(m), `yaw`(rad), `v`(지면 속도 m/s, 음수=대향), `w`/`l`(m), `brk`, `lead`, `src`.
+
+### 4.5 `RVB1` 바이너리 포맷 (`format: "rvb1"`, 권장 · Little-Endian)
+
+안드로이드 앱 프로덕션 연동 시 파싱 비용·대역폭 최소화를 위해 **`RVB1` 바이너리 포맷**을 권장합니다. (Python 기준 `struct.Struct("<4sBBHIdBBBBHHf")` 등)
+
+**① 헤더 (`32 Bytes`, 오프셋 `0..31`)**
+
+| 오프셋 | 크기 | 타입 | 필드 | 설명 |
+|---:|---:|---|---|---|
+| `0` | `4` | ASCII | `magic` | 고정 `"RVB1"` (`0x52 0x56 0x42 0x31`) |
+| `4` | `1` | `uint8` | `ver` | `1` |
+| `5` | `1` | `uint8` | `flags` | `bit0`=Jetson 활성, `bit1`=제어 활성(`act`), `bit2`=자차 브레이크(`brk`) |
+| `6` | `2` | `uint16` | `v_kph_x10` | 자차 속도 (`÷ 10.0` km/h) |
+| `8` | `4` | `uint32` | `seq` | 단조 증가 프레임 번호 |
+| `12` | `8` | `float64` | `ts_s` | 송신 기기 단조 시각 (초) |
+| `20` | `1` | `uint8` | `n_obj` | 객체 개수 (`0..24`) |
+| `21` | `1` | `uint8` | `n_arr` | 노면 화살표 개수 (`0..20`) |
+| `22` | `1` | `uint8` | `n_sig` | 신호등 개수 (`0..6`) |
+| `23` | `1` | `uint8` | `n_stop` | 정지선 개수 (`0..4`) |
+| `24` | `2` | `uint16` | `vc_kph` | 크루즈 설정 속도 (km/h) |
+| `26` | `2` | `uint16` | `lim_kph` | 도로 제한속도 (km/h, `0`=미상) |
+| `28` | `4` | `float32` | `steer_deg` | 조향각 (deg) |
+
+**② 도로 기하 블록 (`144 Bytes`, 오프셋 `32..175`)**: `struct "<70h4B"`
+- `int16[10] × 4`: `l[0..3]` 차선 Y좌표 (`÷ 100.0` m)
+- `int16[10] × 2`: `e[0..1]` 좌·우 도로 경계 Y좌표 (`÷ 100.0` m)
+- `int16[10]`: `p` 주행 계획 궤적 Y좌표 (`÷ 100.0` m)
+- `uint8[4]`: `lp[0..3]` 차선 신뢰도 (`÷ 255.0`)
+
+**③ 가변 배열 블록 (헤더 순서대로 연속 배치)**
+- **객체 (`n_obj × 16 B`, `<HBBhhhHBBbB`)**: `id(u16)`, `cls(u8)`, `flags(u8: bit0=brk, bit1=lead, bits2..4=src_code)`, `x_cm(i16 ÷100)`, `y_cm(i16 ÷100)`, `yaw_mrad(i16 ÷1000)`, `w_cm(u16 ÷100)`, `l_dm(u8 ÷10)`, `reserved(u8)`, `v_half(i8 ÷2.0 m/s, -63.5..+63.5)`, `reserved(u8)`
+- **노면 화살표 (`n_arr × 8 B`, `<hhBBh`)**: `x_cm(i16 ÷100)`, `y_cm(i16 ÷100)`, `kind(u8)`, `rec(u8: 0/1 추천차로)`, `yaw_mrad(i16 ÷1000)`
+- **신호등 (`n_sig × 8 B`, `<hhBBBB`)**: `x_cm(i16 ÷100)`, `y_cm(i16 ÷100)`, `state(u8)`, `remain_s(u8)`, `src_code(u8)`, `reserved(u8)`
+- **정지선 (`n_stop × 2 B`, `<h`)**: `x_cm(i16 ÷100)`
+
+### 4.6 HTTP Snapshot / SSE 경로 (`:7001`, LAN · Tailscale 공용)
+
+UDP 브로드캐스트가 통과하지 않는 **Tailscale 원격 접속** 또는 디버깅 환경에서는 `:7001` HTTP 엔드포인트를 그대로 사용할 수 있습니다(기존 `:7001` LAN 바이패스 및 Tailscale Bearer 인증 정책 적용).
+
+| 엔드포인트 | 응답 | 설명 |
+| :--- | :--- | :--- |
+| `GET :7001/api/reality_view/snapshot?wake=1` | `application/json` | `?wake=1` 지정 시 서버를 깨워 최신 1프레임(`{"ok":true,"ver":1,"rv_port":7707,"scene":{...}}`) 반환 |
+| `GET :7001/api/reality_view/stream?hz=20` | `text/event-stream` | `hz`(`1..20`) 주기로 `data: <scene_json>\n\n` 연속 스트리밍. 연결 종료 시 수요 자동 해제 |
+
+> 안드로이드 앱 권장 전환 정책: **내부망(LAN) 감지 시 `UDP 7707 (RVB1)`**, **내부망 이탈(Tailscale) 시 `:7001/api/reality_view/stream` (SSE)**으로 자동 전환.
+
+### 4.7 Jetson 보조 비전 피더 규격 (`UDP 7708`) 및 빅모델 보호 정책
+
+`Light speed 2` 빅모델(`GPU ~24.2ms`, `50ms` 주기 중 약 `52%` 유휴)과 단일 GPU를 공유하므로, `tools/jetlink/reality_view_aux.py`는 다음 안전 가드를 강제합니다.
+
+- **수요 연동**: `1Hz`로 `{"type":"jetson_rv_ping"}` 전송 → 콤마 응답 `{"type":"jetson_rv_demand","active":true|false,"target_hz":10|0}`. 안드로이드 구독자가 없으면 **`0 Hz`** 유지.
+- **저우선순위 & 온도 히스테리시스**: `os.nice(10)` 구동, `<75°C: 10Hz` / `75~82°C: 5Hz` / `>=82°C: 일시정지(0Hz)` (`<78°C` 복귀). 추론 시간이 `14ms`를 3연속 초과해도 자동 `5Hz` 감속. *(쿨링팬 설정 및 `/opt/carrot-jetlink/current` 미수정)*
+- **송신 페이로드 (`UDP 7708`, 10Hz)**:
+  ```json
+  {
+    "type": "jetson_rv_aux", "ver": 1, "ts": 1234.5, "hz": 10, "temp_c": 64.2, "infer_ms": 5.1,
+    "o": [{"x": 18.2, "y": -10.5, "cls": 1, "yaw": 1.571, "v": 0.0, "w": 1.88, "l": 4.5, "brk": 1}],
+    "ar": [{"x": 20.0, "y": 0.0, "t": 1, "rec": 1, "yaw": 0.0}],
+    "sg": [{"x": 38.0, "y": 7.5, "st": 1, "rem": 15}],
+    "sl": [32.0]
+  }
+  ```
+- 콤마 서버는 `450ms` 동안 새 `jetson_rv_aux`가 없으면 자동으로 `jetson: 0`(콤마 단독 모드)으로 폴백하며, `:7011` Jetson 관리 페이지 상태 API에 `reality_view_aux` 상태가 함께 노출됩니다.
+
+### 4.8 안드로이드(Kotlin) 최소 연동 예제 및 `60~120fps` 보간 팁
+
+```kotlin
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+data class RvObject(
+  val id: Int, val cls: Int, val x: Float, val y: Float, val yaw: Float,
+  val v: Float, val w: Float, val l: Float, val brk: Boolean, val lead: Boolean, val src: Int
+)
+
+fun decodeRvb1(data: ByteArray, length: Int): Pair<Long, List<RvObject>>? {
+  if (length < 176) return null
+  val bb = ByteBuffer.wrap(data, 0, length).order(ByteOrder.LITTLE_ENDIAN)
+  if (bb.get() != 'R'.code.toByte() || bb.get() != 'V'.code.toByte() ||
+      bb.get() != 'B'.code.toByte() || bb.get() != '1'.code.toByte()) return null
+  val ver = bb.get().toInt() and 0xFF
+  val flags = bb.get().toInt() and 0xFF
+  val vKph = (bb.short.toInt() and 0xFFFF) / 10f
+  val seq = bb.int.toLong() and 0xFFFFFFFFL
+  val ts = bb.double
+  val nObj = bb.get().toInt() and 0xFF
+  val nArr = bb.get().toInt() and 0xFF
+  val nSig = bb.get().toInt() and 0xFF
+  val nStop = bb.get().toInt() and 0xFF
+  val vcKph = bb.short.toInt() and 0xFFFF
+  val limKph = bb.short.toInt() and 0xFFFF
+  val steerDeg = bb.float
+
+  // Skip or read 144B road geometry block: l[0..3](40*i16), e[0..1](20*i16), p(10*i16), lp(4*u8)
+  bb.position(bb.position() + 144)
+
+  val objs = ArrayList<RvObject>(nObj)
+  repeat(nObj) {
+    val id = bb.short.toInt() and 0xFFFF
+    val cls = bb.get().toInt() and 0xFF
+    val oFlags = bb.get().toInt() and 0xFF
+    val x = bb.short / 100f
+    val y = bb.short / 100f
+    val yaw = bb.short / 1000f
+    val w = (bb.short.toInt() and 0xFFFF) / 100f
+    val l = (bb.get().toInt() and 0xFF) / 10f
+    bb.get() // reserved
+    val v = bb.get() / 2f
+    bb.get() // reserved
+    objs += RvObject(
+      id, cls, x, y, yaw, v, w, l,
+      brk = (oFlags and 1) != 0,
+      lead = (oFlags and 2) != 0,
+      src = (oFlags shr 2) and 0x07
+    )
+  }
+  return seq to objs
+}
+
+// 구독 및 2.5초 Keepalive 예시 (백그라운드 IO 스레드에서 실행)
+fun runRvSubscriber(commaIp: String, onPacket: (ByteArray, Int) -> Unit) {
+  DatagramSocket().use { sock ->
+    sock.soTimeout = 500
+    val dest = InetAddress.getByName(commaIp)
+    val subMsg = """{"cmd":"subscribe","format":"rvb1","hz":20,"reply_port":0}""".toByteArray()
+    val buf = ByteArray(1500)
+    var nextPing = 0L
+    try {
+      while (!Thread.currentThread().isInterrupted) {
+        val now = System.currentTimeMillis()
+        if (now >= nextPing) {
+          sock.send(DatagramPacket(subMsg, subMsg.size, dest, 7707))
+          nextPing = now + 2500L
+        }
+        try {
+          val pkt = DatagramPacket(buf, buf.size)
+          sock.receive(pkt)
+          if (pkt.length >= 176 && buf[0] == 'R'.code.toByte()) {
+            onPacket(buf, pkt.length)
+          }
+        } catch (_: java.net.SocketTimeoutException) { }
+      }
+    } finally {
+      val unsub = """{"cmd":"unsubscribe","reply_port":0}""".toByteArray()
+      runCatching { sock.send(DatagramPacket(unsub, unsub.size, dest, 7707)) }
+    }
+  }
+}
+```
+
+- **렌더링 보간 권장**: `20 Hz`(`50 ms`) 패킷을 그대로 그리면 다소 끊겨 보일 수 있으므로, 안드로이드 렌더 루프(`60~120 fps`)에서 이전 프레임과 최신 프레임의 같은 `id` 객체를 `x, y` 선형 보간(`lerp`), `yaw` **최단 각도 보간(`wrapPi(b - a)`)**으로 렌더링하면 완전히 부드러운 테슬라급 움직임을 얻을 수 있습니다.
+
+---
+
+## 5. 녹화 영상·기타 로컬 탐색/외부 보고 경로
 
 | 서비스 / 경로 | 포트 / 주소 | 역할 |
 |---|---|---|
@@ -274,7 +559,7 @@ native Rust 서버(`carrot-web`, 포트 `7000`)가 **단일 인코더를 공유*
 
 ---
 
-## 5. 클라이언트 연동 가이드 (최소 예제)
+## 6. 클라이언트 연동 가이드 (최소 예제)
 
 ### A. UDP `7705` 탐색 수신 (Python)
 
@@ -306,9 +591,10 @@ while True:
 
 ---
 
-## 6. 보안 및 네트워크 주의사항
+## 7. 보안 및 네트워크 주의사항
 
-- `UDP 7705` / `7706`, `TCP 7714`, `:7000/ws/camera/road`는 기본적으로 **평문 전송(TLS 없음)** 이므로 신뢰된 로컬망(집 Wi-Fi, 차량 핫스팟, USB 테더링 등)에서만 사용해야 합니다.
+- `UDP 7705` / `7706` / `7707` / `7708`, `TCP 7714`, `:7000/ws/camera/road`는 기본적으로 **평문 전송(TLS 없음)** 이므로 신뢰된 로컬망(집 Wi-Fi, 차량 핫스팟, USB 테더링 등)에서만 사용해야 합니다.
+- `UDP 7707` / `7708`은 브로드캐스트 증폭 및 외부 유입을 막기 위해 `127.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`, `100.64.0.0/10` 대역의 유니캐스트 주소만 허용합니다(셀룰러 `10.0.0.0/8`, 멀티캐스트, `*.255`, 공인 IP 거부).
 - 외부(원격) 접속 시에는 Tailscale 또는 인증 프록시(예: GRT Portal Funnel `:8443` `Authorization: Bearer` / `HttpOnly; Secure` 세션 쿠키)를 통해 보호하세요.
 - `carrot_man`의 `ip` 필드는 Tailscale 활성 시 `100.64.0.0/10` 주소가 들어갈 수 있으므로, 클라이언트 자동 탐색 구현 시 **`recvfrom`의 송신 IP(`sender_ip`) 또는 `navi_debug: 1` 비콘 중 RFC1918 대역(`192.168.x.x` 등)** 을 선택하는 것을 권장합니다.
 - `cweb_push.py`는 `wlan0` IP와 `DongleId`를 외부 서버로 주기 보고하므로, 외부 보고를 원치 않는 환경에서는 별도 정책 확인이 필요합니다.

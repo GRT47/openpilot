@@ -58,6 +58,7 @@ _DEPLOY_FILES = (
   ("configure_fast_boot.py", _JETLINK_DIR / "configure_fast_boot.py"),
   ("configure_utmp_delay.py", _JETLINK_DIR / "configure_utmp_delay.py"),
   ("power_setup.py", _JETLINK_DIR / "power_setup.py"),
+  ("reality_view_aux.py", _JETLINK_DIR / "reality_view_aux.py"),
 )
 
 

@@ -34,6 +34,11 @@ import tailscale_web_proxy
 import trajectory_compare
 import wifi_metered
 
+_CARROT_DIR = os.path.dirname(_THIS_DIR)
+if _CARROT_DIR not in sys.path:
+  sys.path.insert(0, _CARROT_DIR)
+import reality_view  # noqa: E402
+
 _TAILSCALE = TailscaleManager()
 _WEB_HTML_PATH = os.path.join(_ROOT_DIR, "web", "grt_config.html")
 _PARAMS_PATH = os.path.join(
@@ -1134,6 +1139,65 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
       qs = urllib.parse.parse_qs(parsed_url.query)
       check_admin = (qs.get("check_admin") or ["1"])[0] != "0"
       self._send_json(jetson_admin_bridge.get_status(check_admin=check_admin))
+      return
+    if path == "/api/reality_view/snapshot":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      wake = (qs.get("wake") or ["0"])[0] == "1"
+      if wake:
+        reality_view.touch_reality_view_demand()
+        prev = reality_view.read_reality_view_snapshot()
+        prev_seq = prev.get("seq") if isinstance(prev, dict) else None
+        deadline = time.monotonic() + 0.14
+        while time.monotonic() < deadline:
+          cur = reality_view.read_reality_view_snapshot()
+          if isinstance(cur, dict) and cur.get("seq") != prev_seq:
+            prev = cur
+            break
+          time.sleep(0.02)
+        snap = prev
+      else:
+        snap = reality_view.read_reality_view_snapshot()
+      if snap is None:
+        self._send_json({
+          "ok": True,
+          "ver": reality_view.RV_VERSION,
+          "rv_port": reality_view.RV_UDP_PORT,
+          "jetson": False,
+          "scene": None,
+        })
+      else:
+        self._send_json({"ok": True, "ver": reality_view.RV_VERSION, "rv_port": reality_view.RV_UDP_PORT, "scene": snap})
+      return
+    if path == "/api/reality_view/stream":
+      qs = urllib.parse.parse_qs(parsed_url.query)
+      try:
+        hz = max(1, min(reality_view.RV_MAX_HZ, int((qs.get("hz") or ["20"])[0])))
+      except ValueError:
+        hz = reality_view.RV_DEFAULT_HZ
+      interval = 1.0 / hz
+      self.send_response(200)
+      self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+      self.send_header("Cache-Control", "no-cache, no-store")
+      self.send_header("Connection", "keep-alive")
+      self.send_header("X-Accel-Buffering", "no")
+      self.end_headers()
+      last_seq = None
+      last_touch = 0.0
+      try:
+        while True:
+          now = time.monotonic()
+          if now - last_touch >= 1.0:
+            reality_view.touch_reality_view_demand()
+            last_touch = now
+          snap = reality_view.read_reality_view_snapshot()
+          if isinstance(snap, dict) and snap.get("seq") != last_seq:
+            last_seq = snap.get("seq")
+            msg = f"data: {json.dumps(snap, separators=(',', ':'), ensure_ascii=False)}\n\n".encode("utf-8")
+            self.wfile.write(msg)
+            self.wfile.flush()
+          time.sleep(interval)
+      except (BrokenPipeError, ConnectionResetError, OSError):
+        pass
       return
     if path == "/api/jetson/ssh/setup_json":
       qs = urllib.parse.parse_qs(parsed_url.query)

@@ -35,6 +35,7 @@ from openpilot.common.constants import CV
 from openpilot.common.egpu_diagnostics import append_report
 
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
+from openpilot.selfdrive.carrot.reality_view import RV_HTTP_PORT, RV_UDP_PORT, RV_VERSION, RealityViewServer
 from openpilot.selfdrive.carrot.route_speed import (
   RouteGeometry, route_horizon, route_turn_speed_preview,
 )
@@ -304,6 +305,13 @@ class CarrotMan:
 
     threading.Thread(target=self.broadcast_version_info, daemon=True).start()
 
+    self.reality_view_server = None
+    try:
+      self.reality_view_server = RealityViewServer()
+      threading.Thread(target=self.reality_view_server.serve_forever, daemon=True).start()
+    except Exception as e:
+      print(f"[carrot_man] reality_view server skipped: {e}")
+
   def get_broadcast_address(self):
     # Prefer the interface carrying the default route. Ubuntu PCs generally
     # do not have the C3-era br0 interface, while devices normally use wlan0.
@@ -499,6 +507,9 @@ class CarrotMan:
     msg['port'] = self.carrot_man_port
     msg['navi_debug'] = 0
     msg['navi_http_port'] = self.carrot_navi_http_port
+    msg['rv_port'] = RV_UDP_PORT
+    msg['rv_http_port'] = RV_HTTP_PORT
+    msg['rv_ver'] = RV_VERSION
     self.controls_active = False
     self.xState = 0
     self.trafficState = 0
@@ -569,7 +580,12 @@ class CarrotMan:
                 self.remote_addr = remote_addr
                 try:
                   json_obj = json.loads(data.decode())
-                  self.carrot_serv.update(json_obj)
+                  if (isinstance(json_obj, dict) and self.reality_view_server is not None and (
+                      json_obj.get("cmd") in ("rv_subscribe", "rv_unsubscribe") or
+                      json_obj.get("carrotCmd") in ("RV_SUBSCRIBE", "RV_UNSUBSCRIBE"))):
+                    self.reality_view_server.handle_control_dict(json_obj, remote_addr)
+                  else:
+                    self.carrot_serv.update(json_obj)
                 except Exception as e:
                   print(f"carrot_man_thread: json error...: {e}")
                   print(data)
