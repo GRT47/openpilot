@@ -34,7 +34,10 @@ jobs:
       - name: Test, build and verify debug APK
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          # The hosted runner ships API 36 and build-tools, but sdkmanager may not be on PATH.
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
           sh gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
           dir=app/build/outputs/apk/debug
           version="$(jq -er '.elements[0].versionName' "$dir/output-metadata.json")"
