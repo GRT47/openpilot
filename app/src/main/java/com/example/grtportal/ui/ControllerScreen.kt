@@ -252,31 +252,33 @@ fun ControllerScreen(
       },
     )
 
-    // Telemetry strip + optional error/notice pill
-    TelemetryStrip(telemetry = telemetry)
+    // Display notices in the telemetry strip so a message never shifts the controls.
+    Box(Modifier.fillMaxWidth()) {
+      TelemetryStrip(telemetry = telemetry)
 
-    if (telemetry.error != null || telemetry.notice != null) {
-      val isErr = telemetry.error != null
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .background(if (isErr) CwRedSoft else CwGreenSoft)
-          .border(1.dp, if (isErr) CwRed.copy(alpha = 0.4f) else CwGreen.copy(alpha = 0.35f))
-          .clickable { client.clearNotice() }
-          .padding(horizontal = 12.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = telemetry.error ?: telemetry.notice.orEmpty(),
-          color = if (isErr) CwRed else CwGreen,
-          fontSize = 11.5.sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Text("닫기", color = CwSubtle, fontSize = 10.5.sp, modifier = Modifier.padding(start = 8.dp))
+      if (telemetry.error != null || telemetry.notice != null) {
+        val isErr = telemetry.error != null
+        Row(
+          modifier = Modifier
+            .matchParentSize()
+            .background(CwCanvas).background(if (isErr) CwRedSoft else CwGreenSoft)
+            .border(1.dp, if (isErr) CwRed.copy(alpha = 0.4f) else CwGreen.copy(alpha = 0.35f))
+            .clickable { client.clearNotice() }
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = telemetry.error ?: telemetry.notice.orEmpty(),
+            color = if (isErr) CwRed else CwGreen,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Text("닫기", color = CwSubtle, fontSize = 10.5.sp, modifier = Modifier.padding(start = 8.dp))
+        }
       }
     }
 
@@ -287,20 +289,24 @@ fun ControllerScreen(
         .weight(1f)
         .padding(10.dp),
     ) {
-      val isLandscape = maxWidth >= maxHeight
+      val threeColumns = maxWidth >= 540.dp && maxWidth >= maxHeight
+      val shortScreen = maxHeight < 440.dp
+      val twoColumns = !threeColumns && maxHeight < 295.dp
       val displaySteer = telemetry.activeCmd.steer
       val displayGas = telemetry.activeCmd.gas
       val displayBrake = telemetry.activeCmd.brake
 
-      if (isLandscape) {
+      if (threeColumns || twoColumns) {
+        val compact = maxWidth < 680.dp
         Row(
           modifier = Modifier.fillMaxSize(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          // Left 54%: Deadman + Engage + Horizontal Steering
+          // Reserve space even when the camera is off or reconnecting. A pedal or
+          // steering track must not move underneath a held pointer on lens change.
           Column(
             modifier = Modifier
-              .weight(0.54f)
+              .weight(if (twoColumns) 0.56f else if (compact) 0.41f else 0.35f)
               .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
@@ -333,10 +339,19 @@ fun ControllerScreen(
             )
           }
 
-          // Right 46%: Brake (wider) + Gas vertical spring-return pedals
+          // Very small split windows only have room for the original controls.
+          if (threeColumns) {
+            ControllerPreview(
+              client = client,
+              connected = telemetry.connected,
+              onroad = telemetry.isOnroad,
+              modifier = Modifier.weight(if (compact) 0.27f else 0.38f).fillMaxHeight(),
+            )
+          }
+
           Row(
             modifier = Modifier
-              .weight(0.46f)
+              .weight(if (twoColumns) 0.44f else if (compact) 0.32f else 0.27f)
               .fillMaxHeight(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
@@ -373,17 +388,41 @@ fun ControllerScreen(
           }
         }
       } else {
-        // Portrait stacked layout
+        // In short portrait windows place the preview beside the pedals.
+        val gap = if (shortScreen) 5.dp else 10.dp
+        val steeringHeight = when {
+          maxHeight < 350.dp -> 115.dp
+          maxHeight < 520.dp -> 135.dp
+          else -> 175.dp
+        }
+        val previewLimit = (maxWidth * 0.63f + 46.dp).coerceIn(102.dp, 340.dp)
+        val previewHeight = (maxHeight - steeringHeight - 225.dp).coerceIn(102.dp, previewLimit)
         Column(
           modifier = Modifier.fillMaxSize(),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+          verticalArrangement = Arrangement.spacedBy(gap),
         ) {
+          if (!shortScreen) {
+            ControllerPreview(
+              client = client,
+              connected = telemetry.connected,
+              onroad = telemetry.isOnroad,
+              modifier = Modifier.fillMaxWidth().height(previewHeight),
+            )
+          }
           Row(
             modifier = Modifier
               .fillMaxWidth()
               .weight(1.0f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap),
           ) {
+            if (shortScreen) {
+              ControllerPreview(
+                client = client,
+                connected = telemetry.connected,
+                onroad = telemetry.isOnroad,
+                modifier = Modifier.weight(2.1f).fillMaxHeight(),
+              )
+            }
             VerticalPedalCard(
               modifier = Modifier
                 .weight(1.15f)
@@ -432,7 +471,7 @@ fun ControllerScreen(
           SteeringTrackCard(
             modifier = Modifier
               .fillMaxWidth()
-              .height(175.dp),
+              .height(steeringHeight),
             steerNorm = displaySteer,
             touchActive = abs(touchSteer) > 0.001f,
             steerMode = telemetry.config.steerMode,
@@ -855,7 +894,7 @@ private fun SteeringTrackCard(
               .clip(RoundedCornerShape(8.dp))
               .background(if (selected) accentColor else Color.Transparent)
               .clickable(enabled = enabled) { onSelect(sensor) }
-              .padding(horizontal = 13.dp, vertical = 8.dp),
+              .padding(horizontal = 10.dp, vertical = 6.dp),
           )
         }
       }
@@ -1070,13 +1109,13 @@ private fun VerticalPedalCard(
           }
         }
       }
-      .padding(12.dp),
+      .padding(horizontal = 6.dp, vertical = 9.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.SpaceBetween,
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Text(label, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-      Text(subLabel, color = CwSubtle, fontSize = 10.sp)
+      Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+      Text(subLabel, color = CwSubtle, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
     Box(

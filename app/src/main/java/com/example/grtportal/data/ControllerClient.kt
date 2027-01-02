@@ -7,7 +7,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -247,7 +249,17 @@ class ControllerClient(
   }
 
   @Volatile private var touchState = TouchInputState()
+  private val _camera = MutableStateFlow<ControllerCamera?>(null)
+  internal val camera = _camera.asStateFlow()
   @Volatile private var sessionId: String? = null
+    set(value) {
+      field = value
+      _camera.value = value?.let { sid ->
+        ControllerCamera(sid) {
+          (URL(baseUrl() + "/api/bt_joystick/camera").openConnection() as HttpURLConnection).also(::applyAuth)
+        }
+      }
+    }
   @Volatile private var udpPort: Int = DEFAULT_UDP_PORT
   @Volatile private var udpSocket: DatagramSocket? = null
   @Volatile private var targetAddress: InetAddress? = null
@@ -274,6 +286,7 @@ class ControllerClient(
     }
   }
 
+  @Synchronized
   fun start() {
     if (running) return
     running = true
@@ -286,6 +299,7 @@ class ControllerClient(
     txJob = scope.launch { streamLoop() }
   }
 
+  @Synchronized
   fun stop() {
     releaseTilt()
     lastTiltAckMs = 0L
@@ -326,8 +340,8 @@ class ControllerClient(
         }
         runCatching { postJson("/api/bt_joystick/remote_input", JSONObject().put("t", "bye").put("sid", sid)) }
       }
-    } else {
-      runCatching { sock?.close() }
+    } else if (sock != null) {
+      CoroutineScope(Dispatchers.IO).launch { sock.close() }
     }
     _state.update { it.copy(connected = false, rttMs = -1L) }
   }
@@ -400,8 +414,9 @@ class ControllerClient(
   }
 
   private suspend fun streamLoop() {
+    val tx = currentCoroutineContext()
     var consecutiveHttpFail = 0
-    while (scope.isActive && running) {
+    while (tx.isActive && running) {
       if (sessionId.isNullOrBlank()) {
         val ok = openSession()
         if (!ok) {
@@ -410,11 +425,12 @@ class ControllerClient(
         }
       }
 
+      val sid = sessionId ?: continue
+      tx.ensureActive()
       val nowNs = System.nanoTime()
       val dtS = ((nowNs - lastPadTickNs).coerceAtLeast(0L) / 1_000_000_000.0).toFloat()
       lastPadTickNs = nowNs
       val padSnap = gamepadMapper.tick(dtS)
-      val sid = sessionId ?: continue
       val touch = touchState
       val lastAck = lastTiltAckMs
       val tiltReady = running && windowFocused && lastAck > 0L && SystemClock.elapsedRealtime() - lastAck in 0L..250L &&
@@ -427,46 +443,56 @@ class ControllerClient(
       val jsonText = ControllerCommandMerger.encodeJoyJson(sid, seq, tsMs, cmd)
 
       var sentOk = false
+      var sentAt: Long? = null
+      var res: JSONObject? = null
       if (!httpFallbackMode) {
         val sock = udpSocket
         val addr = targetAddress
+        tx.ensureActive()
         if (sock != null && addr != null) {
           val bytes = jsonText.toByteArray(Charsets.UTF_8)
           runCatching {
             sock.send(DatagramPacket(bytes, bytes.size, addr, udpPort))
             sentOk = true
-          }.onFailure {
-            _state.update { st -> st.copy(connected = false, error = "UDP 전송 실패: ${it.message}") }
+          }.onFailure { error ->
+            synchronized(this) {
+              tx.ensureActive()
+              if (sessionId == sid) _state.update { it.copy(connected = false, error = "UDP 전송 실패: ${error.message}") }
+            }
           }
         }
       } else {
-        val sentAt = SystemClock.elapsedRealtime()
-        val res = postJson("/api/bt_joystick/remote_input", JSONObject(jsonText))
-        if (sessionId != sid || !running) continue
+        sentAt = SystemClock.elapsedRealtime()
+        res = postJson("/api/bt_joystick/remote_input", JSONObject(jsonText))
+      }
+
+      synchronized(this) {
+        tx.ensureActive()
+        if (!running || sessionId != sid) return@synchronized
         if (res != null && res.optBoolean("ok", false)) {
           consecutiveHttpFail = 0
           sentOk = true
           applyAck(res, System.currentTimeMillis(), "HTTP 폴백", sentAt)
         } else if (res?.optString("code") == "no_session") {
           sessionId = null
-        } else {
+        } else if (sentAt != null) {
           consecutiveHttpFail++
           if (consecutiveHttpFail >= 5) {
             _state.update { it.copy(connected = false, error = "HTTP 연결 응답 없음") }
           }
         }
-      }
 
-      if (!sentOk) interruptTilt()
-      val ackAge = androidMonoMs() - lastAckMonoMs
-      val linkAlive = sentOk && (ackAge <= ACK_STALE_MS)
-      _state.update {
-        it.copy(
-          connected = linkAlive,
-          activeCmd = cmd,
-          padConnected = padSnap.connected,
-          padName = padSnap.deviceName,
-        )
+        if (!sentOk) interruptTilt()
+        val ackAge = androidMonoMs() - lastAckMonoMs
+        val linkAlive = sentOk && (ackAge <= ACK_STALE_MS)
+        _state.update {
+          it.copy(
+            connected = linkAlive,
+            activeCmd = cmd,
+            padConnected = padSnap.connected,
+            padName = padSnap.deviceName,
+          )
+        }
       }
 
       withTimeoutOrNull(if (httpFallbackMode) 40L else STREAM_INTERVAL_MS) {
@@ -476,50 +502,59 @@ class ControllerClient(
   }
 
   private suspend fun openSession(): Boolean {
+    val tx = currentCoroutineContext()
     interruptTilt()
     val body = JSONObject().put("device_name", "GRT Portal")
     val res = postJson("/api/bt_joystick/remote_session", body)
-    if (res == null || !res.optBoolean("ok", false)) {
-      val err = res?.optString("error")?.takeIf { it.isNotBlank() } ?: "$host:7001 연결 대기 중…"
-      _state.update { it.copy(connected = false, error = err) }
-      return false
-    }
-
-    val sid = res.optString("sid", "").trim()
-    if (sid.isEmpty()) {
-      _state.update { it.copy(connected = false, error = "세션 ID 발급 실패") }
+    tx.ensureActive()
+    val sid = res?.optString("sid", "")?.trim().orEmpty()
+    if (res == null || !res.optBoolean("ok", false) || sid.isEmpty()) {
+      val error = res?.optString("error")?.takeIf { it.isNotBlank() }
+        ?: if (res?.optBoolean("ok", false) == true) "세션 ID 발급 실패" else "$host:7001 연결 대기 중…"
+      synchronized(this) {
+        tx.ensureActive()
+        _state.update { it.copy(connected = false, error = error) }
+      }
       return false
     }
     val port = res.optInt("udp_port", DEFAULT_UDP_PORT).coerceIn(1024, 65535)
     val cfg = JoystickTuningConfig.fromJson(res.optJSONObject("config"))
-    udpPort = port
-    sessionId = sid
-    seqCounter = 0L
+    // Prepare the socket off the lifecycle lock. A pause can cancel this job during DNS.
+    val udp = if (httpFallbackMode) null else runCatching {
+      val addr = InetAddress.getByName(host.trim())
+      addr to DatagramSocket().apply { soTimeout = 250 }
+    }.getOrNull()
 
-    if (!httpFallbackMode) {
-      runCatching {
-        udpSocket?.close()
-        val addr = InetAddress.getByName(host.trim())
-        val sock = DatagramSocket().apply { soTimeout = 250 }
-        targetAddress = addr
-        udpSocket = sock
+    var toClose = udp?.second
+    try {
+      synchronized(this) {
+        // stop() cancels the old job under this lock, even if start() already ran again.
+        tx.ensureActive()
+        if (!running) return false
+        toClose = udpSocket
         rxJob?.cancel()
-        rxJob = scope.launch { udpRxLoop(sock) }
-      }.onFailure {
-        httpFallbackMode = true
+        udpPort = port
+        targetAddress = udp?.first
+        udpSocket = udp?.second
+        httpFallbackMode = udp == null
+        seqCounter = 0L
+        lastAckMonoMs = androidMonoMs()
+        sessionId = sid
+        rxJob = udp?.second?.let { sock -> scope.launch { udpRxLoop(sock) } }
+        _state.update {
+          it.copy(
+            udpPort = port,
+            transport = if (httpFallbackMode) "HTTP 폴백" else "UDP $port",
+            joystickMode = res.optBoolean("joystick_mode", it.joystickMode),
+            isOnroad = res.optBoolean("is_onroad", it.isOnroad),
+            config = cfg,
+            error = null,
+          )
+        }
       }
-    }
-
-    lastAckMonoMs = androidMonoMs()
-    _state.update {
-      it.copy(
-        udpPort = port,
-        transport = if (httpFallbackMode) "HTTP 폴백" else "UDP $port",
-        joystickMode = res.optBoolean("joystick_mode", it.joystickMode),
-        isOnroad = res.optBoolean("is_onroad", it.isOnroad),
-        config = cfg,
-        error = null,
-      )
+    } finally {
+      // Close either the unpublished socket after cancellation, or the replaced one.
+      toClose?.close()
     }
     return true
   }
@@ -530,15 +565,17 @@ class ControllerClient(
     while (running && !sock.isClosed) {
       try {
         sock.receive(pkt)
-        if (sock !== udpSocket || !running) break
         if (pkt.address != targetAddress || pkt.port != udpPort) continue
         val txt = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
         val obj = JSONObject(txt)
-        when (obj.optString("t", "")) {
-          "ack" -> applyAck(obj, System.currentTimeMillis(), "UDP $udpPort")
-          "err" -> if (obj.optString("code") == "no_session") {
-            interruptTilt()
-            sessionId = null
+        synchronized(this) {
+          if (sock !== udpSocket || !running || sessionId == null) return
+          when (obj.optString("t", "")) {
+            "ack" -> applyAck(obj, System.currentTimeMillis(), "UDP $udpPort")
+            "err" -> if (obj.optString("code") == "no_session") {
+              interruptTilt()
+              sessionId = null
+            }
           }
         }
       } catch (_: SocketTimeoutException) {
