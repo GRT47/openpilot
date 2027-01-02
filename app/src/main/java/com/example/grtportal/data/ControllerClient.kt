@@ -1,5 +1,6 @@
 package com.example.grtportal.data
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,15 +51,18 @@ data class MergedControllerCommand(
 )
 
 object ControllerCommandMerger {
-  fun merge(touch: TouchInputState, pad: GamepadInputSnapshot): MergedControllerCommand {
+  fun merge(touch: TouchInputState, pad: GamepadInputSnapshot, tiltSteer: Float? = null): MergedControllerCommand {
     val brake = max(touch.brake.coerceIn(0f, 1f), pad.brake.coerceIn(0f, 1f))
     val cancel = touch.cancel || pad.cancel
     val engage = touch.engage || pad.engage
     val deadman = true
 
-    val useGamepad = !touch.steerActive && !touch.gasActive && pad.connected && pad.active
+    // Like a held touch track, tilt uses normalized axes, never the raw gamepad profile.
+    val useTilt = tiltSteer != null && !touch.steerActive
+    val useGamepad = !cancel && !useTilt && !touch.steerActive && !touch.gasActive && pad.connected && pad.active
     val steer = when {
       touch.steerActive -> touch.steer.coerceIn(-1f, 1f)
+      tiltSteer != null -> if (cancel || !tiltSteer.isFinite()) 0f else tiltSteer.coerceIn(-1f, 1f)
       useGamepad -> pad.steer.coerceIn(-1f, 1f)
       else -> 0f
     }
@@ -67,10 +71,12 @@ object ControllerCommandMerger {
       useGamepad -> pad.gas.coerceIn(0f, 1f)
       else -> 0f
     }
-    val finalGas = if (brake > 0.04f) 0f else rawGas
+    val finalGas = if (cancel || brake > 0.04f) 0f else rawGas
     val mode = if (useGamepad) "gamepad" else "touch"
     val devName = if (useGamepad && pad.deviceName.isNotBlank()) {
       "GRT Portal · ${pad.deviceName}".take(58)
+    } else if (useTilt) {
+      "GRT Portal (기울기)"
     } else {
       "GRT Portal (터치)"
     }
@@ -80,7 +86,7 @@ object ControllerCommandMerger {
       gas = finalGas,
       brake = brake,
       deadman = deadman,
-      engage = engage,
+      engage = engage && !cancel,
       cancel = cancel,
       rawAxes = useGamepad,
       mode = mode,
@@ -216,6 +222,29 @@ class ControllerClient(
 
   private val _state = MutableStateFlow(ControllerTelemetry())
   val state: StateFlow<ControllerTelemetry> = _state.asStateFlow()
+  val tilt = TiltSteering(SystemClock::elapsedRealtimeNanos)
+  @Volatile private var lastTiltAckMs = 0L
+  @Volatile private var windowFocused = false
+
+  fun setControllerFocus(focused: Boolean) {
+    windowFocused = focused
+    if (!focused) {
+      interruptTilt()
+      touchState = TouchInputState()
+      gamepadMapper.reset()
+      wakeTx.trySend(Unit)
+    }
+  }
+
+  fun releaseTilt() {
+    tilt.release()
+    wakeTx.trySend(Unit)
+  }
+
+  private fun interruptTilt() {
+    lastTiltAckMs = 0L
+    tilt.interrupt()
+  }
 
   @Volatile private var touchState = TouchInputState()
   @Volatile private var sessionId: String? = null
@@ -258,6 +287,8 @@ class ControllerClient(
   }
 
   fun stop() {
+    releaseTilt()
+    lastTiltAckMs = 0L
     if (!running) return
     running = false
     touchState = TouchInputState()
@@ -308,8 +339,9 @@ class ControllerClient(
   }
 
   fun updateTouch(updater: (TouchInputState) -> TouchInputState) {
-    val next = updater(touchState)
+    val next = if (windowFocused) updater(touchState) else TouchInputState()
     touchState = next
+    if (next.cancel) tilt.interrupt()
     val flags = (if (next.cancel) 1 else 0) or
       (if (next.engage) 2 else 0) or
       (if (next.brake > 0.05f) 4 else 0)
@@ -334,6 +366,7 @@ class ControllerClient(
   }
 
   fun setJoystickMode(enabled: Boolean) {
+    interruptTilt()
     scope.launch {
       val res = postJson("/api/bt_joystick/mode", JSONObject().put("enabled", enabled))
       if (res != null && res.optBoolean("ok", false)) {
@@ -381,9 +414,14 @@ class ControllerClient(
       val dtS = ((nowNs - lastPadTickNs).coerceAtLeast(0L) / 1_000_000_000.0).toFloat()
       lastPadTickNs = nowNs
       val padSnap = gamepadMapper.tick(dtS)
-      val cmd = ControllerCommandMerger.merge(touchState, padSnap)
-
       val sid = sessionId ?: continue
+      val touch = touchState
+      val lastAck = lastTiltAckMs
+      val tiltReady = running && windowFocused && lastAck > 0L && SystemClock.elapsedRealtime() - lastAck in 0L..250L &&
+        state.value.joystickMode && !padSnap.cancel && !touch.cancel
+      val tiltSteer = tilt.read(tiltReady)
+      val cmd = if (windowFocused) ControllerCommandMerger.merge(touch, padSnap, tiltSteer)
+        else ControllerCommandMerger.merge(TouchInputState(), GamepadInputSnapshot()).copy(deadman = false)
       val seq = ++seqCounter
       val tsMs = System.currentTimeMillis()
       val jsonText = ControllerCommandMerger.encodeJoyJson(sid, seq, tsMs, cmd)
@@ -402,11 +440,13 @@ class ControllerClient(
           }
         }
       } else {
+        val sentAt = SystemClock.elapsedRealtime()
         val res = postJson("/api/bt_joystick/remote_input", JSONObject(jsonText))
+        if (sessionId != sid || !running) continue
         if (res != null && res.optBoolean("ok", false)) {
           consecutiveHttpFail = 0
           sentOk = true
-          applyAck(res, tsMs, "HTTP 폴백")
+          applyAck(res, System.currentTimeMillis(), "HTTP 폴백", sentAt)
         } else if (res?.optString("code") == "no_session") {
           sessionId = null
         } else {
@@ -417,6 +457,7 @@ class ControllerClient(
         }
       }
 
+      if (!sentOk) interruptTilt()
       val ackAge = androidMonoMs() - lastAckMonoMs
       val linkAlive = sentOk && (ackAge <= ACK_STALE_MS)
       _state.update {
@@ -435,6 +476,7 @@ class ControllerClient(
   }
 
   private suspend fun openSession(): Boolean {
+    interruptTilt()
     val body = JSONObject().put("device_name", "GRT Portal")
     val res = postJson("/api/bt_joystick/remote_session", body)
     if (res == null || !res.optBoolean("ok", false)) {
@@ -488,11 +530,14 @@ class ControllerClient(
     while (running && !sock.isClosed) {
       try {
         sock.receive(pkt)
+        if (sock !== udpSocket || !running) break
+        if (pkt.address != targetAddress || pkt.port != udpPort) continue
         val txt = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
         val obj = JSONObject(txt)
         when (obj.optString("t", "")) {
           "ack" -> applyAck(obj, System.currentTimeMillis(), "UDP $udpPort")
           "err" -> if (obj.optString("code") == "no_session") {
+            interruptTilt()
             sessionId = null
           }
         }
@@ -504,10 +549,20 @@ class ControllerClient(
     }
   }
 
-  private fun applyAck(obj: JSONObject, nowWallMs: Long, transportLabel: String) {
+  private fun applyAck(obj: JSONObject, nowWallMs: Long, transportLabel: String, httpSentAt: Long? = null) {
     val txTs = obj.optLong("ts_ms", 0L)
     val rtt = if (txTs > 0L) (nowWallMs - txTs).coerceIn(0L, 9999L) else -1L
     lastAckMonoMs = androidMonoMs()
+    // Only a recent, echoed command authorizes sensor steering. A slow HTTP response
+    // must not refresh the hold just because the stream coroutine was blocked.
+    val now = SystemClock.elapsedRealtime()
+    val age = if (httpSentAt != null) now - httpSentAt else nowWallMs - txTs
+    if (obj.optBoolean("jmode", false) && age in 0L..250L) {
+      if (lastTiltAckMs > 0L && now - lastTiltAckMs > 250L) tilt.interrupt()
+      lastTiltAckMs = now - age
+    } else {
+      interruptTilt()
+    }
     val maxKph = obj.optInt("max_kph", -1)
     val maxAng = obj.optInt("max_ang", -1)
     val steerMode = obj.optString("steer_mode", "")

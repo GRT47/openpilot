@@ -58,7 +58,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -66,7 +65,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -78,6 +76,7 @@ import com.example.grtportal.data.ConnectionMode
 import com.example.grtportal.data.ControllerClient
 import com.example.grtportal.data.ControllerTelemetry
 import com.example.grtportal.data.JoystickTuningConfig
+import com.example.grtportal.data.TiltSteering
 import com.example.grtportal.theme.CwAccent
 import com.example.grtportal.theme.CwAccentFg
 import com.example.grtportal.theme.CwAccentSoft
@@ -123,6 +122,8 @@ fun ControllerScreen(
   val haptic = LocalHapticFeedback.current
   val telemetry by client.state.collectAsState()
 
+  val tilt = rememberTiltInput(client)
+  var useTilt by remember(client) { mutableStateOf(false) }
   var showConfigDialog by rememberSaveable { mutableStateOf(false) }
   var lockLandscape by rememberSaveable { mutableStateOf(true) }
   var engageHeld by remember { mutableStateOf(false) }
@@ -153,6 +154,21 @@ fun ControllerScreen(
     }
   }
 
+  fun updateTouchSteer(value: Float, active: Boolean) {
+    if (active && ((touchSteer > 0.05f && value <= 0f) || (touchSteer < -0.05f && value >= 0f))) {
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    touchSteer = value
+    client.updateTouch { it.copy(steer = value, steerActive = active) }
+  }
+
+  fun selectSteering(sensor: Boolean) {
+    if (sensor == useTilt) return
+    tilt.release()
+    updateTouchSteer(0f, false)
+    useTilt = sensor
+  }
+
   fun resetLocalControls() {
     engageHeld = false
     cancelHeld = false
@@ -167,6 +183,7 @@ fun ControllerScreen(
         engage = false, cancel = false,
       )
     }
+    tilt.release()
   }
 
   // Start/stop UDP 7720 session strictly bound to lifecycle visibility (ON_PAUSE zeroes immediately!)
@@ -212,11 +229,18 @@ fun ControllerScreen(
         client.stop()
         onBack()
       },
-      onToggleOrientation = { lockLandscape = !lockLandscape },
+      onToggleOrientation = {
+        resetLocalControls()
+        lockLandscape = !lockLandscape
+      },
       onToggleMode = { want ->
+        tilt.release()
         client.setJoystickMode(want)
       },
-      onOpenSettings = { showConfigDialog = true },
+      onOpenSettings = {
+        resetLocalControls()
+        showConfigDialog = true
+      },
       onEmergencyCancelDown = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         cancelHeld = true
@@ -300,14 +324,12 @@ fun ControllerScreen(
               touchActive = abs(touchSteer) > 0.001f,
               steerMode = telemetry.config.steerMode,
               maxSteerAngleDeg = telemetry.config.maxSteerAngleDeg,
-              onSteerUpdate = { value, active ->
-                val crossedZero = (touchSteer > 0.05f && value <= 0f) || (touchSteer < -0.05f && value >= 0f)
-                if (crossedZero && active) {
-                  haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                touchSteer = value
-                client.updateTouch { it.copy(steer = value, steerActive = active) }
-              },
+              tilt = tilt,
+              useTilt = useTilt,
+              onSelect = ::selectSteering,
+              connected = telemetry.connected,
+              joystickMode = telemetry.joystickMode,
+              onSteerUpdate = ::updateTouchSteer,
             )
           }
 
@@ -415,10 +437,12 @@ fun ControllerScreen(
             touchActive = abs(touchSteer) > 0.001f,
             steerMode = telemetry.config.steerMode,
             maxSteerAngleDeg = telemetry.config.maxSteerAngleDeg,
-            onSteerUpdate = { value, active ->
-              touchSteer = value
-              client.updateTouch { it.copy(steer = value, steerActive = active) }
-            },
+            tilt = tilt,
+            useTilt = useTilt,
+            onSelect = ::selectSteering,
+            connected = telemetry.connected,
+            joystickMode = telemetry.joystickMode,
+            onSteerUpdate = ::updateTouchSteer,
           )
         }
       }
@@ -776,12 +800,27 @@ private fun SteeringTrackCard(
   touchActive: Boolean,
   steerMode: String,
   maxSteerAngleDeg: Int,
+  tilt: TiltInput,
+  useTilt: Boolean,
+  onSelect: (Boolean) -> Unit,
+  connected: Boolean,
+  joystickMode: Boolean,
   onSteerUpdate: (Float, Boolean) -> Unit,
 ) {
-  var boxSize by remember { mutableStateOf(IntSize.Zero) }
+  val phase by tilt.phase.collectAsState()
+  val active = if (useTilt) phase == TiltSteering.Phase.ACTIVE else touchActive
+  val hint = when {
+    !useTilt -> "좌우로 밀어 조향 · 손을 떼면 중립"
+    !connected -> "기기 연결 대기 중"
+    !joystickMode -> "상단 시험 모드를 켜세요"
+    phase == TiltSteering.Phase.CENTERING -> "중립 보정 중 · 잠시 그대로 유지하세요"
+    phase == TiltSteering.Phase.INTERRUPTED -> "입력 중단 · 손을 떼고 세워서 다시 누르세요"
+    active -> "좌우로 기울이세요 · 손을 떼면 중립"
+    else -> "폰을 세우고 아래 트랙을 길게 눌러 중립 보정"
+  }
   val pct = (steerNorm * 100f).roundToInt()
   val deg = (steerNorm * maxSteerAngleDeg).roundToInt()
-  val accentColor = CwBlue
+  val accentColor = if (useTilt) CwGreen else CwBlue
 
   Column(
     modifier = modifier
@@ -789,10 +828,10 @@ private fun SteeringTrackCard(
       .background(CwSurface)
       .border(
         1.5.dp,
-        if (touchActive) CwBlue else CwBorderDefault,
+        if (active) accentColor else CwBorderDefault,
         RoundedCornerShape(16.dp),
       )
-      .padding(14.dp),
+      .padding(horizontal = 10.dp, vertical = 6.dp),
     verticalArrangement = Arrangement.SpaceBetween,
   ) {
     Row(
@@ -800,13 +839,25 @@ private fun SteeringTrackCard(
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Column {
-        Text("조향 (STEERING)", color = CwFg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(
-          text = if (steerMode == "angle") "각도 추종 · 손을 떼면 0° 자동 복귀" else "토크 직접 · 손을 떼면 0% 자동 복귀",
-          color = CwSubtle,
-          fontSize = 10.5.sp,
-        )
+      Row(
+        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(CwInset).padding(2.dp),
+      ) {
+        for (sensor in listOf(false, true)) {
+          val enabled = !sensor || tilt.available
+          val selected = sensor == useTilt
+          Text(
+            text = if (!sensor) "터치" else if (enabled) "기울기" else "센서 없음",
+            color = if (selected) CwCanvas else if (enabled) CwFg else CwSubtle,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            modifier = Modifier
+              .clip(RoundedCornerShape(8.dp))
+              .background(if (selected) accentColor else Color.Transparent)
+              .clickable(enabled = enabled) { onSelect(sensor) }
+              .padding(horizontal = 13.dp, vertical = 8.dp),
+          )
+        }
       }
       Text(
         text = if (steerMode == "angle") {
@@ -815,21 +866,42 @@ private fun SteeringTrackCard(
           String.format(Locale.US, "%+d%%", pct)
         },
         color = accentColor,
-        fontSize = 16.sp,
+        fontSize = 14.sp,
+        maxLines = 1,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
       )
     }
 
+    Text(
+      text = hint,
+      fontSize = 11.sp,
+      color = if (useTilt && phase == TiltSteering.Phase.INTERRUPTED) CwRed else if (active) accentColor else CwMuted,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.fillMaxWidth(),
+    )
     Box(
       modifier = Modifier
         .fillMaxWidth()
         .weight(1f)
-        .padding(vertical = 8.dp)
-        .onSizeChanged { boxSize = it }
-        .pointerInput(Unit) {
+        .pointerInput(useTilt, tilt) {
           awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (useTilt) {
+              try {
+                tilt.press()
+                while (true) {
+                  val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                  if (!change.pressed) break
+                  change.consume()
+                }
+              } finally {
+                tilt.release()
+              }
+              return@awaitEachGesture
+            }
             val widthPx = size.width.toFloat().coerceAtLeast(1f)
             val half = widthPx * 0.44f
             val center = widthPx * 0.5f
@@ -863,7 +935,7 @@ private fun SteeringTrackCard(
       Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val trackH = (h * 0.46f).coerceIn(44f, 92f)
+        val trackH = (h * 0.55f).coerceIn(40f, 92f).coerceAtMost(h)
         val trackTop = (h - trackH) * 0.5f
         val padX = w * 0.06f
         val trackW = w - padX * 2f
@@ -906,20 +978,20 @@ private fun SteeringTrackCard(
         }
 
         // Thumb puck
-        val puckR = (trackH * 0.48f).coerceIn(22f, 46f)
+        val puckR = trackH * 0.48f
         drawCircle(
-          color = if (touchActive) accentColor else CwRaised,
+          color = if (active) accentColor else CwRaised,
           radius = puckR,
           center = Offset(puckX, cy),
         )
         drawCircle(
-          color = if (touchActive) CwFg else accentColor,
+          color = if (active) CwFg else accentColor,
           radius = puckR,
           center = Offset(puckX, cy),
           style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f),
         )
         drawLine(
-          color = if (touchActive) CwCanvas else CwFg,
+          color = if (active) CwCanvas else CwFg,
           start = Offset(puckX, cy - puckR * 0.38f),
           end = Offset(puckX, cy + puckR * 0.38f),
           strokeWidth = 4f,
@@ -929,13 +1001,13 @@ private fun SteeringTrackCard(
     }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      Text("◀ 좌 (+${maxSteerAngleDeg}°)", color = CwMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+      Text(if (steerMode == "angle") "◀ 좌 (+${maxSteerAngleDeg}°)" else "◀ 좌 (+100%)", color = CwMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
       Text(
-        text = "중앙 0°",
+        text = if (useTilt) "기울기 ±45°" else "중립",
         color = CwSubtle,
         fontSize = 11.sp,
       )
-      Text("우 (-${maxSteerAngleDeg}°) ▶", color = CwMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+      Text(if (steerMode == "angle") "우 (-${maxSteerAngleDeg}°) ▶" else "우 (-100%) ▶", color = CwMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
     }
   }
 }
