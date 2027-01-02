@@ -95,6 +95,7 @@ fun ScannerScreen(
   pairingIsError: Boolean,
   onRescan: () -> Unit,
   onOpenDevice: (ip: String, port: Int) -> Unit,
+  onOpenController: (mode: com.example.grtportal.data.ConnectionMode, host: String) -> Unit,
   onProbeManualIp: (String) -> Unit,
   onRemoveSavedIp: (String) -> Unit,
   onTailscaleEnabledChange: (Boolean) -> Unit,
@@ -264,6 +265,7 @@ fun ScannerScreen(
             isLastConnected = true,
             isChecking = isCheckingLast,
             onOpenPort = { port -> onOpenDevice(lastConnectedIp, port) },
+            onOpenController = { onOpenController(com.example.grtportal.data.ConnectionMode.LAN, lastConnectedIp) },
             onRemove = if (lastDevice == null && !isCheckingLast) ({ onRemoveSavedIp(lastConnectedIp) }) else null,
           )
         }
@@ -275,6 +277,7 @@ fun ScannerScreen(
         DeviceCard(
           device = device,
           onOpenPort = { port -> onOpenDevice(device.ip, port) },
+          onOpenController = { onOpenController(com.example.grtportal.data.ConnectionMode.LAN, device.ip) },
           onRemove = if (device.isManual && !device.hasAnyPort) ({ onRemoveSavedIp(device.ip) }) else null,
         )
       }
@@ -298,6 +301,10 @@ fun ScannerScreen(
           onAutoSwitchChange = onAutoSwitchEnabledChange,
           onProbe = onProbeTailscale,
           onOpenPort = onOpenTailscale,
+          onOpenController = {
+            val clean = NetworkScanner.normalizeTailscaleHost(tailscaleHost)
+            if (clean.isNotEmpty()) onOpenController(com.example.grtportal.data.ConnectionMode.TAILSCALE, clean)
+          },
           onScanQr = onScanQr,
           onSubmitPairingCode = onSubmitPairingCode,
         )
@@ -372,6 +379,7 @@ fun ScannerScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
               MiniPortButton(label = "7000") { onOpenDevice(ip, NetworkScanner.PORT_CARROT_WEB) }
               MiniPortButton(label = "7001") { onOpenDevice(ip, NetworkScanner.PORT_GRT_CONFIG) }
+              MiniPortButton(label = "패드") { onOpenController(com.example.grtportal.data.ConnectionMode.LAN, ip) }
               Icon(
                 painter = painterResource(R.drawable.ic_close),
                 contentDescription = "삭제",
@@ -503,6 +511,7 @@ private fun TailscaleCard(
   onAutoSwitchChange: (Boolean) -> Unit,
   onProbe: () -> Unit,
   onOpenPort: (Int) -> Unit,
+  onOpenController: () -> Unit,
   onScanQr: () -> Unit,
   onSubmitPairingCode: (String) -> Unit,
 ) {
@@ -920,6 +929,11 @@ private fun TailscaleCard(
             onClick = { onOpenPort(NetworkScanner.PORT_GRT_CONFIG) },
           )
         }
+        ControllerLaunchStrip(
+          accentColor = CwBlue,
+          subtitle = "원격/Tailscale · UDP 7720 (Funnel은 HTTP 폴백)",
+          onClick = onOpenController,
+        )
       }
     }
   }
@@ -931,6 +945,7 @@ private fun DeviceCard(
   isLastConnected: Boolean = false,
   isChecking: Boolean = false,
   onOpenPort: (Int) -> Unit,
+  onOpenController: () -> Unit,
   onRemove: (() -> Unit)?,
 ) {
   Column(
@@ -1044,6 +1059,59 @@ private fun DeviceCard(
         checking = isChecking,
         primary = device.hasPort7001,
         onClick = { onOpenPort(NetworkScanner.PORT_GRT_CONFIG) },
+      )
+    }
+
+    ControllerLaunchStrip(
+      accentColor = CwGreen,
+      subtitle = "UDP 7720 · 터치 조향/페달 및 폰 연결 게임패드",
+      onClick = onOpenController,
+    )
+  }
+}
+
+@Composable
+private fun ControllerLaunchStrip(
+  accentColor: androidx.compose.ui.graphics.Color,
+  subtitle: String,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(11.dp))
+      .background(CwInset)
+      .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(11.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 12.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.weight(1f)) {
+      Text(
+        text = "로컬 컨트롤러 열기",
+        color = accentColor,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Text(
+        text = subtitle,
+        color = CwSubtle,
+        fontSize = 10.5.sp,
+        fontFamily = FontFamily.Monospace,
+      )
+    }
+    Surface(
+      shape = RoundedCornerShape(8.dp),
+      color = CwRaised,
+      border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+    ) {
+      Text(
+        text = "조이스틱",
+        color = accentColor,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
       )
     }
   }

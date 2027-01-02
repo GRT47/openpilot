@@ -102,6 +102,7 @@ fun WebViewerScreen(
   onSelectPort: (Int) -> Unit,
   onSwitchMode: (ConnectionMode, String?) -> Unit,
   onDismissNotice: () -> Unit,
+  onOpenController: () -> Unit,
   onBackToScanner: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -275,6 +276,24 @@ fun WebViewerScreen(
           selected = port == NetworkScanner.PORT_GRT_CONFIG,
           detected = hasPort7001,
           onClick = { onSelectPort(NetworkScanner.PORT_GRT_CONFIG) },
+        )
+      }
+
+      Box(
+        modifier = Modifier
+          .height(34.dp)
+          .clip(RoundedCornerShape(9.dp))
+          .background(CwGreenSoft)
+          .border(1.dp, CwGreen.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+          .clickable(onClick = onOpenController)
+          .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "패드",
+          color = CwGreen,
+          fontSize = 11.5.sp,
+          fontWeight = FontWeight.Bold,
         )
       }
 

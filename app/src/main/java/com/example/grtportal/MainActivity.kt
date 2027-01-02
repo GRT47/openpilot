@@ -7,6 +7,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,16 +29,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.example.grtportal.data.AutoSwitchState
 import com.example.grtportal.data.ConnectionMode
+import com.example.grtportal.data.ControllerClient
 import com.example.grtportal.data.DiscoveredDevice
 import com.example.grtportal.data.NetworkScanner
 import com.example.grtportal.data.PairingClient
 import com.example.grtportal.data.PairingResult
+import com.example.grtportal.data.PhoneGamepadMapper
 import com.example.grtportal.data.PortalPreferences
 import com.example.grtportal.data.ScanProgress
 import com.example.grtportal.data.SwitchAction
 import com.example.grtportal.data.TailscaleStatus
 import com.example.grtportal.theme.CwCanvas
 import com.example.grtportal.theme.GRTPortalTheme
+import com.example.grtportal.ui.ControllerScreen
 import com.example.grtportal.ui.ScannerScreen
 import com.example.grtportal.ui.WebViewerScreen
 import com.journeyapps.barcodescanner.ScanContract
@@ -49,8 +54,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
+  @Volatile private var controllerActive = false
+  @Volatile private var activeControllerClient: ControllerClient? = null
+  private lateinit var gamepadMapper: PhoneGamepadMapper
+
+  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+    if (controllerActive && ::gamepadMapper.isInitialized && gamepadMapper.onGenericMotionEvent(ev)) {
+      return true
+    }
+    return super.dispatchGenericMotionEvent(ev)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (controllerActive && ::gamepadMapper.isInitialized && gamepadMapper.onKeyEvent(event)) {
+      activeControllerClient?.notifyPadEdge()
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    gamepadMapper = PhoneGamepadMapper(applicationContext)
 
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -82,6 +107,10 @@ class MainActivity : ComponentActivity() {
         var pairingIsError by remember { mutableStateOf(false) }
 
         var inViewer by rememberSaveable { mutableStateOf(false) }
+        var inController by rememberSaveable { mutableStateOf(false) }
+        var controllerReturnToViewer by rememberSaveable { mutableStateOf(false) }
+        var controllerModeName by rememberSaveable { mutableStateOf(ConnectionMode.LAN.name) }
+        var controllerHost by rememberSaveable { mutableStateOf("") }
         var activeModeName by rememberSaveable { mutableStateOf(prefs.getLastMode().name) }
         val activeMode = if (activeModeName == ConnectionMode.TAILSCALE.name) ConnectionMode.TAILSCALE else ConnectionMode.LAN
         var activeLanIp by rememberSaveable { mutableStateOf<String?>(savedIps.firstOrNull()) }
@@ -432,8 +461,53 @@ class MainActivity : ComponentActivity() {
           }
         }
 
+        fun openController(targetMode: ConnectionMode, targetHost: String, fromViewer: Boolean) {
+          val clean = if (targetMode == ConnectionMode.TAILSCALE) {
+            NetworkScanner.normalizeTailscaleHost(targetHost)
+          } else {
+            targetHost.trim()
+          }
+          if (clean.isEmpty()) return
+          if (targetMode == ConnectionMode.LAN) {
+            prefs.rememberIp(clean)
+            savedIps = prefs.getSavedIps()
+            activeLanIp = clean
+          }
+          controllerModeName = targetMode.name
+          controllerHost = clean
+          controllerReturnToViewer = fromViewer
+          inController = true
+        }
+
         Surface(modifier = Modifier.fillMaxSize(), color = CwCanvas) {
-          if (inViewer) {
+          controllerActive = inController
+          if (inController) {
+            val ctrlMode = if (controllerModeName == ConnectionMode.TAILSCALE.name) ConnectionMode.TAILSCALE else ConnectionMode.LAN
+            val client = remember(ctrlMode, controllerHost, tailscaleApiKey) {
+              ControllerClient(
+                mode = ctrlMode,
+                host = controllerHost,
+                apiKey = tailscaleApiKey,
+                gamepadMapper = gamepadMapper,
+              )
+            }
+            DisposableEffect(client) {
+              activeControllerClient = client
+              onDispose {
+                if (activeControllerClient === client) activeControllerClient = null
+                client.dispose()
+              }
+            }
+            ControllerScreen(
+              mode = ctrlMode,
+              host = controllerHost,
+              client = client,
+              onBack = {
+                inController = false
+                inViewer = controllerReturnToViewer
+              },
+            )
+          } else if (inViewer) {
             val lanInfo: DiscoveredDevice? = lanCandidate?.let { ip -> scanState.devices.firstOrNull { it.ip == ip } }
             val has7000 = if (activeMode == ConnectionMode.TAILSCALE) tailscaleStatus?.hasPort7000 ?: true else lanInfo?.hasPort7000 ?: true
             val has7001 = if (activeMode == ConnectionMode.TAILSCALE) tailscaleStatus?.hasPort7001 ?: true else lanInfo?.hasPort7001 ?: true
@@ -471,6 +545,9 @@ class MainActivity : ComponentActivity() {
               },
               onSwitchMode = { target, fromUrl -> switchMode(target, fromUrl) },
               onDismissNotice = { switchNotice = null },
+              onOpenController = {
+                openController(activeMode, displayHost, fromViewer = true)
+              },
               onBackToScanner = {
                 inViewer = false
                 switchNotice = null
@@ -504,6 +581,7 @@ class MainActivity : ComponentActivity() {
                 }
               },
               onOpenDevice = { targetIp, targetPort -> openLan(targetIp, targetPort) },
+              onOpenController = { targetMode, targetHost -> openController(targetMode, targetHost, fromViewer = false) },
               onProbeManualIp = { probeManualIp(it) },
               onRemoveSavedIp = { removeSavedIp(it) },
               onTailscaleEnabledChange = { enabled ->
