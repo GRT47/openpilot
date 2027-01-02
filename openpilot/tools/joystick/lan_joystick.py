@@ -383,6 +383,7 @@ class LanJoystickServer:
       sess = {
         "sid": sid,
         "client_ip": ip,
+        "camera_peer": str(client_ip or "").strip(),  # immutable, unlike the UDP source address
         "device_name": dev,
         "created_mono": now,
         "last_seen_mono": now,
@@ -392,6 +393,14 @@ class LanJoystickServer:
       self._sessions[sid] = sess
       self._last_client_mono = now
     return dict(sess)
+
+  def camera_session_active(self, sid: str, client_ip: str, now_mono: float | None = None) -> bool:
+    """Read-only check. Video never renews a session or feeds the joystick watchdog."""
+    now = time.monotonic() if now_mono is None else float(now_mono)
+    with self._lock:
+      sess = self._sessions.get(sid)
+      return bool(sess and client_ip and sess["camera_peer"] == client_ip and sid == self._active_sid
+                  and sess["packets_rx"] > 0 and 0 <= now - sess["last_seen_mono"] <= 1.0)
 
   def _build_ack(self, seq: int, ts_ms: int) -> dict:
     with self._lock:

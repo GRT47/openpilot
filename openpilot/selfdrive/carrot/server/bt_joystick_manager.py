@@ -1649,6 +1649,12 @@ class BtJoystickManager:
   def handle_remote_input(self, client_ip: str, body: dict | None = None) -> tuple[int, dict]:
     return self._lan_server.process_packet(body if isinstance(body, dict) else {}, client_ip)
 
+  def serve_camera(self, handler, body: dict) -> None:
+    from openpilot.selfdrive.carrot.server.joystick_camera import serve_preview
+    peer = str(handler.client_address[0])
+    serve_preview(handler, body, lambda sid: self._lan_server.camera_session_active(sid, peer) and _read_param_bool("IsOnroad"),
+                  lambda: _read_param_bool("CarrotVisionEnabled"))
+
   def _ensure_loop(self) -> asyncio.AbstractEventLoop:
     with self._lock:
       if self._loop is None or not self._loop.is_running():

@@ -1626,6 +1626,12 @@ class CreepFixWebHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": False, "error": str(exc) or exc.__class__.__name__}, status=500)
       return
 
+    if path == "/api/bt_joystick/camera":
+      body = self._read_json_body()
+      if body is not None:
+        _BT_JOYSTICK.serve_camera(self, body)
+      return
+
     if path == "/api/bt_joystick/remote_input":
       if not self._require_bearer_auth():
         return
