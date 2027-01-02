@@ -1,0 +1,53 @@
+name: Finder APK release
+
+on:
+  push:
+    branches: [finder]
+    paths: ['.github/workflows/finder-release.yml', 'release-notes/*.md']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'GRT47/openpilot' && startsWith(github.event.head_commit.message, 'release: finder-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check release request
+        run: |
+          set -euo pipefail
+          tag="$(git log -1 --format=%s | sed -n 's/^release: //p')"
+          [[ "$tag" =~ ^finder-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -s "release-notes/$tag.md"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Test, build and verify debug APK
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          sh gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          dir=app/build/outputs/apk/debug
+          version="$(jq -er '.elements[0].versionName' "$dir/output-metadata.json")"
+          test "$TAG" = "finder-v$version"
+          apk="GRT-Portal-v$version.apk"
+          cp "$dir/app-debug.apk" "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          cp "release-notes/$TAG.md" "$RUNNER_TEMP/notes.md"
+          printf '\n### SHA-256\n\n`%s`\n' "$(sha256sum "$apk" | cut -d' ' -f1)" >> "$RUNNER_TEMP/notes.md"
+          echo "APK=$apk" >> "$GITHUB_ENV"
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" \
+            --title "GRT Portal ${TAG#finder-} (finder)" --notes-file "$RUNNER_TEMP/notes.md"
